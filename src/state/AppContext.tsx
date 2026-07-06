@@ -1,0 +1,284 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { COUNTRIES } from '../data/countries';
+import { LS_PRIO, LS_SAVED, LS_THEME, type SectionKey } from '../lib/constants';
+import type { OppCategory, ThemeName } from '../types';
+
+type View = 'globe' | 'country';
+type MarkMap = Record<string, boolean>;
+
+export interface AppState {
+  theme: ThemeName;
+  view: View;
+  selected: string | null;
+  section: SectionKey;
+  oppCat: OppCategory;
+  query: string;
+  region: string;
+  filters: Record<string, boolean>;
+  newsId: string | null;
+  saved: MarkMap;
+  prio: MarkMap;
+  listOpen: boolean;
+  toast: string | null;
+}
+
+export interface AppActions {
+  toggleTheme: () => void;
+  selectCountry: (name: string) => void;
+  goGlobe: () => void;
+  setSection: (key: SectionKey) => void;
+  setOppCat: (name: OppCategory) => void;
+  setQuery: (q: string) => void;
+  setRegion: (r: string) => void;
+  toggleFilter: (key: string) => void;
+  clearFilters: () => void;
+  openNews: (id: string) => void;
+  closeNews: () => void;
+  toggleSave: () => void;
+  togglePrio: () => void;
+  openList: () => void;
+  closeList: () => void;
+  openFromList: (id: string) => void;
+  openCountryFromNews: (name: string) => void;
+}
+
+export type AppContextValue = AppState & AppActions;
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+function readJSON(key: string): MarkMap {
+  try {
+    return JSON.parse(localStorage.getItem(key) || '{}') as MarkMap;
+  } catch {
+    return {};
+  }
+}
+
+function readTheme(): ThemeName {
+  try {
+    return (localStorage.getItem(LS_THEME) as ThemeName) || 'warm';
+  } catch {
+    return 'warm';
+  }
+}
+
+function persist(key: string, value: MarkMap) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [theme, setTheme] = useState<ThemeName>(readTheme);
+  const [view, setView] = useState<View>('globe');
+  const [selected, setSelected] = useState<string | null>(null);
+  const [section, setSectionState] = useState<SectionKey>('opportunities');
+  const [oppCat, setOppCatState] = useState<OppCategory>('Companies');
+  const [query, setQueryState] = useState('');
+  const [region, setRegionState] = useState('All Regions');
+  const [filters, setFilters] = useState<Record<string, boolean>>({});
+  const [newsId, setNewsId] = useState<string | null>(null);
+  const [saved, setSaved] = useState<MarkMap>(() => readJSON(LS_SAVED));
+  const [prio, setPrio] = useState<MarkMap>(() => readJSON(LS_PRIO));
+  const [listOpen, setListOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Current open news id, readable from stable toggle callbacks.
+  const newsIdRef = useRef<string | null>(newsId);
+  newsIdRef.current = newsId;
+
+  // Persist theme.
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_THEME, theme);
+    } catch {
+      /* ignore */
+    }
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((t) => (t === 'navy' ? 'warm' : 'navy'));
+  }, []);
+
+  const openCountry = useCallback((name: string) => {
+    setView('country');
+    setSelected(name);
+    setSectionState('opportunities');
+    setOppCatState('Companies');
+  }, []);
+
+  const selectCountry = useCallback(
+    (name: string) => {
+      // Profiled countries open the dossier; others flash a transient toast.
+      if (COUNTRIES[name]) {
+        setToast(null);
+        openCountry(name);
+      } else {
+        setToast(name);
+        if (toastTimer.current) clearTimeout(toastTimer.current);
+        toastTimer.current = setTimeout(() => setToast(null), 2600);
+      }
+    },
+    [openCountry],
+  );
+
+  const goGlobe = useCallback(() => {
+    setView('globe');
+    setSelected(null);
+  }, []);
+
+  const setSection = useCallback((key: SectionKey) => setSectionState(key), []);
+  const setOppCat = useCallback((name: OppCategory) => setOppCatState(name), []);
+  const setQuery = useCallback((q: string) => setQueryState(q), []);
+  const setRegion = useCallback((r: string) => setRegionState(r), []);
+
+  const toggleFilter = useCallback((key: string) => {
+    setFilters((f) => {
+      const next = { ...f, [key]: !f[key] };
+      if (!next[key]) delete next[key];
+      return next;
+    });
+  }, []);
+
+  const clearFilters = useCallback(() => {
+    setFilters({});
+    setQueryState('');
+    setRegionState('All Regions');
+  }, []);
+
+  const openNews = useCallback((id: string) => setNewsId(id), []);
+  const closeNews = useCallback(() => setNewsId(null), []);
+
+  const toggleSave = useCallback(() => {
+    const id = newsIdRef.current;
+    if (!id) return;
+    setSaved((s) => {
+      const next = { ...s, [id]: !s[id] };
+      if (!next[id]) delete next[id];
+      persist(LS_SAVED, next);
+      return next;
+    });
+  }, []);
+
+  const togglePrio = useCallback(() => {
+    const id = newsIdRef.current;
+    if (!id) return;
+    setPrio((p) => {
+      const next = { ...p, [id]: !p[id] };
+      if (!next[id]) delete next[id];
+      persist(LS_PRIO, next);
+      return next;
+    });
+  }, []);
+
+  const openList = useCallback(() => setListOpen(true), []);
+  const closeList = useCallback(() => setListOpen(false), []);
+
+  const openFromList = useCallback((id: string) => {
+    setListOpen(false);
+    setNewsId(id);
+  }, []);
+
+  const openCountryFromNews = useCallback(
+    (name: string) => {
+      if (!COUNTRIES[name]) return;
+      setNewsId(null);
+      openCountry(name);
+    },
+    [openCountry],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+    };
+  }, []);
+
+  const value = useMemo<AppContextValue>(
+    () => ({
+      theme,
+      view,
+      selected,
+      section,
+      oppCat,
+      query,
+      region,
+      filters,
+      newsId,
+      saved,
+      prio,
+      listOpen,
+      toast,
+      toggleTheme,
+      selectCountry,
+      goGlobe,
+      setSection,
+      setOppCat,
+      setQuery,
+      setRegion,
+      toggleFilter,
+      clearFilters,
+      openNews,
+      closeNews,
+      toggleSave,
+      togglePrio,
+      openList,
+      closeList,
+      openFromList,
+      openCountryFromNews,
+    }),
+    [
+      theme,
+      view,
+      selected,
+      section,
+      oppCat,
+      query,
+      region,
+      filters,
+      newsId,
+      saved,
+      prio,
+      listOpen,
+      toast,
+      toggleTheme,
+      selectCountry,
+      goGlobe,
+      setSection,
+      setOppCat,
+      setQuery,
+      setRegion,
+      toggleFilter,
+      clearFilters,
+      openNews,
+      closeNews,
+      toggleSave,
+      togglePrio,
+      openList,
+      closeList,
+      openFromList,
+      openCountryFromNews,
+    ],
+  );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used within AppProvider');
+  return ctx;
+}

@@ -1,0 +1,325 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import { useApp } from '../state/AppContext';
+import { COUNTRIES, SCORE_TIERS } from '../data/countries';
+import { BRIEF } from '../data/uaeData';
+import { OPP_ORDER, SECTIONS } from '../lib/constants';
+import { actionDotHex, chartGeometry, toneCls } from '../lib/scoring';
+
+export function CountryView() {
+  const { selected, section, setSection, oppCat, setOppCat, goGlobe } = useApp();
+
+  const pillRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [thumb, setThumb] = useState({ left: 0, width: 0 });
+
+  const activeIdx = SECTIONS.findIndex((s) => s.key === section);
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = pillRefs.current[activeIdx];
+      if (el) setThumb({ left: el.offsetLeft, width: el.offsetWidth });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [activeIdx, selected]);
+
+  if (!selected || !COUNTRIES[selected]) return null;
+  const c = COUNTRIES[selected];
+  const t = SCORE_TIERS[c.score];
+  const b = BRIEF[selected];
+
+  return (
+    <div className={`cview t-${c.score}`}>
+      <div className="cwrap">
+        <button className="cback" onClick={goGlobe}>
+          ← Globe
+        </button>
+
+        <div className="chead">
+          <div className="cnamewrap">
+            <div className="cnamerow">
+              <span className="cname">{selected}</span>
+              <span className="ccode">{c.code}</span>
+            </div>
+            <div className="cregion">{c.region}</div>
+            <div className="ctag">{c.tagline}</div>
+          </div>
+          <div className="cbadge">
+            <div>
+              <div className="cbnum">{c.value}</div>
+            </div>
+            <div>
+              <div className="cblbl">{t.label}</div>
+              <div className="cbsub">News Relevance Score · 0–100</div>
+            </div>
+          </div>
+        </div>
+
+        {b && (
+          <>
+            <div className="briefband">
+              <div className="briefmain">
+                <div className="briefk">UAE Intelligence Brief — Current Situation</div>
+                <div className="briefsit">{b.situation}</div>
+                <div className="briefactrow">
+                  <div className="briefaction">
+                    <span className="bad" style={{ background: actionDotHex(b.action) }} />
+                    <span className="lbl">Suggested UAE Action</span> {b.action}
+                  </div>
+                  <div className="briefaction">
+                    <span className="lbl">UAE Relevance</span> {b.relevanceLevel}
+                  </div>
+                </div>
+              </div>
+              <div className="briefmetrics">
+                <div className="bmetric">
+                  <span className="bmk">Risk Level</span>
+                  <span className={`bmv ${toneCls('risk', b.risk)}`}>{b.risk}</span>
+                </div>
+                <div className="bmetric">
+                  <span className="bmk">Deal Potential</span>
+                  <span className={`bmv ${toneCls('deal', b.deal)}`}>{b.deal}</span>
+                </div>
+                <div className="bmetric">
+                  <span className="bmk">Region</span>
+                  <span className="bmv">{c.region}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="relnav">
+              <div className="relnav-grid">
+                <div>
+                  <div className="rnk">Trade Relationship</div>
+                  <div className="rnv">{b.trade}</div>
+                </div>
+                <div>
+                  <div className="rnk">Investment Potential</div>
+                  <div className="rnv">{b.investment}</div>
+                </div>
+                <div>
+                  <div className="rnk">UAE Relevance</div>
+                  <div className="rnv">{b.relevance}</div>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        <div className="pillbar">
+          <div className="pthumb" style={{ left: thumb.left, width: thumb.width }} />
+          {SECTIONS.map((s, i) => (
+            <button
+              key={s.key}
+              className={`pill ${section === s.key ? 'on' : ''}`}
+              ref={(el) => {
+                pillRefs.current[i] = el;
+              }}
+              onClick={() => setSection(s.key)}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+
+        {section === 'opportunities' && (
+          <div className="section">
+            <div className="chips">
+              {OPP_ORDER.map((cat) => (
+                <button
+                  key={cat}
+                  className={`chip ${oppCat === cat ? 'on' : ''}`}
+                  onClick={() => setOppCat(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+            <div className="sechd">{oppCat} · Top 20</div>
+            <div className="secsub">Highest-conviction targets in {selected}</div>
+            <div className="opplist">
+              {(c.opportunities[oppCat] || []).slice(0, 5).map((o, i) => (
+                <div className="ocard" key={o.name + i}>
+                  <span className="ocnum">{String(i + 1).padStart(2, '0')}</span>
+                  <div>
+                    <div className="ocn">{o.name}</div>
+                    <div className="ocd">{o.detail}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="opnote">Showing 5 of 20 ranked entries · full list in dossier</div>
+          </div>
+        )}
+
+        {section === 'signals' && (
+          <div className="section">
+            <div className="sechd">Live Market Signals</div>
+            <div className="secsub">Real-time capital, corporate and wealth-movement events</div>
+            <div className="feed">
+              {c.signals.map((s, i) => (
+                <div className="fcard" key={s.title + i}>
+                  <span className="fdate">{s.date}</span>
+                  <div className="fmain">
+                    <div className="ftoprow">
+                      <span className="ftag">{s.type}</span>
+                    </div>
+                    <div className="ftitle">{s.title}</div>
+                    <div className="fdetail">{s.detail}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {section === 'intel' && (
+          <div className="section">
+            <div className="sechd">Financial Centre Intelligence</div>
+            <div className="secsub">Regulatory, tax and policy developments shaping the centre</div>
+            <div className="feed">
+              {c.intelligence.map((s, i) => (
+                <div className="fcard" key={s.title + i}>
+                  <span className="fdate">{s.date}</span>
+                  <div className="fmain">
+                    <div className="ftoprow">
+                      <span className="ftag">{s.category}</span>
+                    </div>
+                    <div className="ftitle">{s.title}</div>
+                    <div className="fdetail">{s.detail}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {section === 'snapshot' && <SnapshotSection country={c} sectors={b?.sectors ?? []} />}
+
+        {section === 'relationships' && (
+          <div className="section">
+            <div className="sechd">Relationship Intelligence</div>
+            <div className="secsub">Engagement history and recommended next moves</div>
+            <div className="statusband">
+              <span className="sbdot" />
+              <span className="sbl">Engagement Status</span>
+              <span className="sbv">{c.relationships.status}</span>
+            </div>
+            <div className="relgrid">
+              <RelBlock title="Existing Relationships" items={c.relationships.relationships} />
+              <RelBlock title="Previous Chairman Visits" items={c.relationships.visits} />
+              <RelBlock title="Previous Meetings" items={c.relationships.meetings} />
+              <RelBlock title="MOUs Signed" items={c.relationships.mous} />
+              <div className="recblock">
+                <div className="relhd">Recommended Next Engagements</div>
+                <div className="recgrid">
+                  {c.relationships.recommended.map((r, i) => (
+                    <div className="reccard" key={r.name + i}>
+                      <div className="rectag">
+                        <span className="tdotr" />
+                        Recommended
+                      </div>
+                      <div className="recn">{r.name}</div>
+                      <div className="recd">{r.detail}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="recblock">
+                <div className="relhd">Recent Agreements &amp; Diplomatic Activity</div>
+                <div style={{ marginTop: 4 }}>
+                  {(b?.agreements ?? []).map((a, i) => (
+                    <div className="agree" key={a.text + i}>
+                      <span className="agreed">{a.date}</span>
+                      <span className="agreet">{a.text}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RelBlock({
+  title,
+  items,
+}: {
+  title: string;
+  items: { name: string; detail: string }[];
+}) {
+  return (
+    <div className="relblock">
+      <div className="relhd">{title}</div>
+      {items.map((r, i) => (
+        <div className="relitem" key={r.name + i}>
+          <span className="reldot" />
+          <div>
+            <div className="reln">{r.name}</div>
+            <div className="reld">{r.detail}</div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SnapshotSection({
+  country,
+  sectors,
+}: {
+  country: (typeof COUNTRIES)[string];
+  sectors: { k: string; v: string; note: string }[];
+}) {
+  const ch = chartGeometry(country.snapshot.chart);
+  return (
+    <div className="section">
+      <div className="sechd">Market Snapshot</div>
+      <div className="secsub">Headline indicators and wealth concentration</div>
+      <div className="stats">
+        {country.snapshot.stats.map((st) => (
+          <div className="stat" key={st.k}>
+            <div className="statk">{st.k}</div>
+            <div className="statv">{st.v}</div>
+          </div>
+        ))}
+        <div className="chartcard">
+          <div className="chartlabel">{country.snapshot.chartLabel}</div>
+          <svg className="chart" viewBox="0 0 600 168" preserveAspectRatio="xMidYMid meet">
+            {ch.gridlines.map((g, i) => (
+              <line className="gridline" key={i} x1="8" x2="592" y1={g.y} y2={g.y} />
+            ))}
+            <polyline className="cline" points={ch.points} />
+            <circle className="cdot" cx={ch.dotStart.x} cy={ch.dotStart.y} r="3.6" />
+            <circle className="cdot" cx={ch.dotEnd.x} cy={ch.dotEnd.y} r="3.6" />
+          </svg>
+          <div className="chartfoot">
+            <span>12 MONTHS AGO</span>
+            <span>NOW</span>
+          </div>
+        </div>
+      </div>
+      <div className="sectorwrap">
+        <div className="sechd">Key Sectors · UAE Interest</div>
+        <div className="secsub">
+          Energy, AI, logistics, tourism, real estate, defense, finance and food security
+        </div>
+        <div className="sectorgrid">
+          {sectors.map((s) => (
+            <div className="sectorcard" key={s.k}>
+              <div className="sectk">
+                <span className={`sectdot ${s.v}`} />
+                {s.k}
+                <span className="sectv">{s.v}</span>
+              </div>
+              <div className="sectn">{s.note}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

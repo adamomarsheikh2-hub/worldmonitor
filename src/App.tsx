@@ -1,0 +1,32 @@
+import { useApp } from './state/AppContext';
+import { TopBar } from './components/TopBar';
+import { FilterBar } from './components/FilterBar';
+import { Globe } from './components/Globe';
+import { RightRail } from './components/RightRail';
+import { Legend } from './components/Legend';
+import { Toast } from './components/Toast';
+import { CountryView } from './components/CountryView';
+import { NewsModal } from './components/NewsModal';
+import { MyListDrawer } from './components/MyListDrawer';
+
+export function App() {
+  const { theme, view } = useApp();
+
+  return (
+    <div className={`app ${theme === 'navy' ? 'navy' : ''}`}>
+      <div className="bgwash" />
+
+      <TopBar />
+      <FilterBar />
+      <Globe />
+      <RightRail />
+      <Legend />
+      <Toast />
+
+      {view === 'country' && <CountryView />}
+
+      <NewsModal />
+      <MyListDrawer />
+    </div>
+  );
+}
