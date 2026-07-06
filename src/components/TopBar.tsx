@@ -47,10 +47,6 @@ export function TopBar() {
             ))}
           </select>
         </div>
-        <div className="live">
-          <span className="livedot" />
-          <span className="livet">Live</span>
-        </div>
         <button className="themebtn" onClick={toggleTheme}>
           <span className="themesw" />
           {theme === 'navy' ? 'Navy' : 'Warm'}
