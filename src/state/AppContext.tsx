@@ -11,6 +11,7 @@ import {
 import { COUNTRIES } from '../data/countries';
 import { LS_PRIO, LS_SAVED, LS_THEME, type SectionKey } from '../lib/constants';
 import type { OppCategory, ThemeName } from '../types';
+import * as api from '../services/api';
 
 type View = 'globe' | 'country';
 type MarkMap = Record<string, boolean>;
@@ -95,9 +96,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Current open news id, readable from stable toggle callbacks.
+  // Current values, readable from stable toggle callbacks.
   const newsIdRef = useRef<string | null>(newsId);
   newsIdRef.current = newsId;
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
+  const prioRef = useRef(prio);
+  prioRef.current = prio;
 
   // Persist theme.
   useEffect(() => {
@@ -107,6 +112,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
       /* ignore */
     }
   }, [theme]);
+
+  // Hydrate My List from the backend; falls back to the localStorage seed if offline.
+  useEffect(() => {
+    let alive = true;
+    api
+      .getList()
+      .then((res) => {
+        if (!alive) return;
+        setSaved(res.saved);
+        setPrio(res.prio);
+        persist(LS_SAVED, res.saved);
+        persist(LS_PRIO, res.prio);
+      })
+      .catch(() => {
+        /* offline / no backend — keep the localStorage-seeded state */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const toggleTheme = useCallback(() => {
     setTheme((t) => (t === 'navy' ? 'warm' : 'navy'));
@@ -164,23 +189,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const toggleSave = useCallback(() => {
     const id = newsIdRef.current;
     if (!id) return;
+    const nextVal = !savedRef.current[id];
     setSaved((s) => {
-      const next = { ...s, [id]: !s[id] };
-      if (!next[id]) delete next[id];
+      const next = { ...s };
+      if (nextVal) next[id] = true;
+      else delete next[id];
       persist(LS_SAVED, next);
       return next;
     });
+    // Persist to the backend; localStorage retains the optimistic state if offline.
+    api.setMark(id, { saved: nextVal }).catch(() => {});
   }, []);
 
   const togglePrio = useCallback(() => {
     const id = newsIdRef.current;
     if (!id) return;
+    const nextVal = !prioRef.current[id];
     setPrio((p) => {
-      const next = { ...p, [id]: !p[id] };
-      if (!next[id]) delete next[id];
+      const next = { ...p };
+      if (nextVal) next[id] = true;
+      else delete next[id];
       persist(LS_PRIO, next);
       return next;
     });
+    api.setMark(id, { prio: nextVal }).catch(() => {});
   }, []);
 
   const openList = useCallback(() => setListOpen(true), []);

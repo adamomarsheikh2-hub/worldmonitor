@@ -4,24 +4,37 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Asteria Sentinel — Country Intelligence Dashboard (UAE lens)",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev": "concurrently -k -n server,client -c blue,green \"npm:dev:server\" \"npm:dev:client\"",
+    "dev:client": "vite",
+    "dev:server": "PORT=8080 tsx watch server/src/index.ts",
+    "build": "tsc -b && tsc -p tsconfig.server.json --noEmit && vite build",
+    "start": "tsx server/src/index.ts",
     "preview": "vite preview",
-    "typecheck": "tsc -b --noEmit"
+    "typecheck": "tsc -b && tsc -p tsconfig.server.json --noEmit"
   },
   "dependencies": {
     "d3": "^7.9.0",
+    "express": "^4.21.2",
+    "pg": "^8.13.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "topojson-client": "^3.1.0"
+    "topojson-client": "^3.1.0",
+    "tsx": "^4.19.2"
   },
   "devDependencies": {
     "@types/d3": "^7.4.3",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.11.10",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@types/topojson-client": "^3.1.5",
     "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
   }

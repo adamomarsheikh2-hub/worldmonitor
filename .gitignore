@@ -7,6 +7,14 @@ dist-ssr
 # TypeScript incremental build cache
 *.tsbuildinfo
 
+# Env files
+.env
+.env.*
+!.env.example
+
+# Local JSON-file store (dev fallback when there is no Postgres)
+server/.data
+
 # Editor / IDE
 .vscode/*
 !.vscode/extensions.json
