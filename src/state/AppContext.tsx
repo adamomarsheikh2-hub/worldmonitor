@@ -65,10 +65,11 @@ function readJSON(key: string): MarkMap {
 }
 
 function readTheme(): ThemeName {
+  // Dark (navy) is the default on first load; an explicit choice is still persisted.
   try {
-    return (localStorage.getItem(LS_THEME) as ThemeName) || 'warm';
+    return (localStorage.getItem(LS_THEME) as ThemeName) || 'navy';
   } catch {
-    return 'warm';
+    return 'navy';
   }
 }
 
