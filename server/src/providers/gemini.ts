@@ -97,7 +97,7 @@ async function callGemini(item: NewsItem, key: string, model: string): Promise<E
           responseMimeType: 'application/json',
           responseSchema: RESPONSE_SCHEMA,
           temperature: 0.35,
-          maxOutputTokens: 900,
+          maxOutputTokens: 1400,
           thinkingConfig: { thinkingBudget: 0 },
         },
       }),
@@ -121,7 +121,7 @@ async function callGemini(item: NewsItem, key: string, model: string): Promise<E
 export async function enrichNews(item: NewsItem): Promise<Partial<NewsItem> | null> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return null;
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite';
 
   let e = await callGemini(item, key, model);
   if (!e) {

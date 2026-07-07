@@ -22,11 +22,28 @@ export function Intro() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   useIntroGlobe(boxRef, canvasRef, light);
 
-  // Enter: fade the text, zoom + centre the globe, then hand off to the monitor.
+  // Enter: fade the text, then shrink + move the globe to exactly where the
+  // dashboard globe sits, so the monitor builds around it seamlessly.
   const enterMonitor = () => {
     if (exiting) return;
+    const box = boxRef.current;
+    if (box) {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      // Dashboard globe geometry (mirrors the .stage layout + D3 sizing).
+      const stageRight = vw >= 1180 ? 392 : 0;
+      const stageW = vw - stageRight;
+      const dashCx = stageW / 2;
+      const dashCy = vh / 2;
+      const dashR = Math.min(stageW, vh) / 2 - 26;
+      // Intro globe geometry (mirrors useIntroGlobe.sizeCanvas).
+      const introCx = vw * (vw < 820 ? 1.02 : 0.985);
+      const introCy = vh / 2;
+      const introR = Math.max(220, Math.min(vh * 0.62, vw * 0.6));
+      box.style.transform = `translate(${dashCx - introCx}px, ${dashCy - introCy}px) scale(${dashR / introR})`;
+    }
     setExiting(true);
-    window.setTimeout(() => navigate('/app'), 560);
+    window.setTimeout(() => navigate('/app'), 700);
   };
 
   useEffect(() => {

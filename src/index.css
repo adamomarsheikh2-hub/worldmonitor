@@ -83,18 +83,51 @@ body {
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   letter-spacing: -0.01em;
-  /* entrance: zoom-in continuation from the intro globe hand-off */
-  animation: appin 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
-@keyframes appin {
+
+/* Entrance: the globe is handed off from the intro already in place, so the
+   monitor chrome fades/slides in around it. */
+@keyframes chrometop {
   from {
     opacity: 0;
-    transform: scale(1.12);
+    transform: translateY(-10px);
   }
   to {
     opacity: 1;
     transform: none;
   }
+}
+@keyframes chromeright {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes chromebottom {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.app .topbar {
+  animation: chrometop 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both 0.18s;
+}
+.app .subbar {
+  animation: chrometop 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both 0.26s;
+}
+.app .rail {
+  animation: chromeright 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) both 0.22s;
+}
+.app .legend {
+  animation: chromebottom 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both 0.3s;
 }
 .bgwash {
   position: absolute;
