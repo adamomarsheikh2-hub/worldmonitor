@@ -54,6 +54,26 @@ export async function getCountries(): Promise<CountriesResponse> {
   return (await res.json()) as CountriesResponse;
 }
 
+export interface SourceState {
+  ok: boolean;
+  lastOk: number | null;
+}
+
+export interface StatusResponse {
+  news: SourceState;
+  economics: SourceState;
+  llm: SourceState & { enabled: boolean };
+  updatedAt: number | null;
+  refreshing: boolean;
+}
+
+/** Live source health from the last ingest cycle. */
+export async function getStatus(): Promise<StatusResponse> {
+  const res = await fetch(`${BASE}/status`);
+  if (!res.ok) throw new Error(`GET /status ${res.status}`);
+  return (await res.json()) as StatusResponse;
+}
+
 export interface MarkPatch {
   saved?: boolean;
   prio?: boolean;

@@ -1,0 +1,119 @@
+import { useEffect, useRef, useState } from 'react';
+import * as api from '../services/api';
+
+type Tone = 'ok' | 'warn' | 'down' | 'off';
+
+function ago(ts: number | null): string {
+  if (!ts) return '—';
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.round(h / 24)}d ago`;
+}
+
+/** Top-bar source-health indicator, reflecting the last real ingest cycle. */
+export function HealthStatus() {
+  const [status, setStatus] = useState<api.StatusResponse | null>(null);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      api
+        .getStatus()
+        .then((s) => {
+          if (alive) setStatus(s);
+        })
+        .catch(() => {});
+    load();
+    const poll = setInterval(load, 60000);
+    return () => {
+      alive = false;
+      clearInterval(poll);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [open]);
+
+  const rows: { name: string; tone: Tone; label: string; ts: number | null }[] = status
+    ? [
+        {
+          name: 'News · Google News',
+          tone: status.news.ok ? 'ok' : 'down',
+          label: status.news.ok ? 'Operational' : 'Unavailable',
+          ts: status.news.lastOk,
+        },
+        {
+          name: 'Economics · World Bank',
+          tone: status.economics.ok ? 'ok' : 'down',
+          label: status.economics.ok ? 'Operational' : 'Unavailable',
+          ts: status.economics.lastOk,
+        },
+        {
+          name: 'AI Analysis · Gemini',
+          tone: !status.llm.enabled ? 'off' : status.llm.ok ? 'ok' : 'warn',
+          label: !status.llm.enabled ? 'Disabled' : status.llm.ok ? 'Operational' : 'Limited',
+          ts: status.llm.lastOk,
+        },
+      ]
+    : [];
+
+  let overall: Tone = 'warn';
+  if (status) {
+    const coreDown = !status.news.ok && !status.economics.ok;
+    const someDown = !status.news.ok || !status.economics.ok;
+    if (!status.updatedAt) overall = 'warn';
+    else if (coreDown) overall = 'down';
+    else if (someDown || (status.llm.enabled && !status.llm.ok)) overall = 'warn';
+    else overall = 'ok';
+  }
+  const overallLabel =
+    overall === 'ok'
+      ? 'All systems live'
+      : overall === 'down'
+        ? 'Sources down'
+        : status?.updatedAt
+          ? 'Partly degraded'
+          : 'Checking…';
+
+  return (
+    <div className="health" ref={ref}>
+      <button
+        className="healthbtn"
+        onClick={() => setOpen((v) => !v)}
+        title={overallLabel}
+        aria-label={`Source health: ${overallLabel}`}
+      >
+        <span className={`hdot ${overall}`} />
+        Sources
+      </button>
+      {open && (
+        <div className="healthpop glass">
+          <div className="healthhd">{overallLabel}</div>
+          {rows.map((r) => (
+            <div className="healthrow" key={r.name}>
+              <span className={`hdot ${r.tone}`} />
+              <span className="healthname">{r.name}</span>
+              <span className={`healthstate ${r.tone}`}>{r.label}</span>
+              <span className="healthago">{ago(r.ts)}</span>
+            </div>
+          ))}
+          <div className="healthfoot">
+            Updated {ago(status?.updatedAt ?? null)}
+            {status?.refreshing ? ' · refreshing…' : ''}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -37,6 +37,14 @@ interface IngestCache {
 }
 
 const cache: IngestCache = { news: [], economics: {}, countries: {}, updatedAt: null };
+
+// Per-source health, updated from real fetch results each ingest cycle.
+const status = {
+  news: { ok: false, lastOk: null as number | null },
+  economics: { ok: false, lastOk: null as number | null },
+  llm: { enabled: false, ok: false, lastOk: null as number | null },
+};
+
 let refreshing = false;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -91,6 +99,13 @@ async function refresh(): Promise<void> {
     }
     const news = [...byId.values()].sort((a, b) => b.score - a.score).slice(0, TOTAL_CAP);
 
+    // Record source health from this cycle's real results.
+    status.news.ok = news.length > 0;
+    if (status.news.ok) status.news.lastOk = Date.now();
+    const econOk = Object.values(economics).some((e) => Object.keys(e).length > 0);
+    status.economics.ok = econOk;
+    if (econOk) status.economics.lastOk = Date.now();
+
     // Apply any already-cached enrichment, then PUBLISH immediately so the API
     // serves real headlines fast (the LLM pass below upgrades them in place).
     for (const item of news) {
@@ -107,6 +122,7 @@ async function refresh(): Promise<void> {
 
     // Background LLM pass over the top un-enriched items (throttled under the
     // free-tier RPM; mutates the published objects in place as each completes).
+    status.llm.enabled = geminiEnabled();
     if (geminiEnabled()) {
       let enriched = 0;
       for (const item of news.slice(0, ENRICH_TOP)) {
@@ -117,9 +133,13 @@ async function refresh(): Promise<void> {
           enrichCache.set(item.id, patch);
           Object.assign(item, patch);
           enriched += 1;
+          status.llm.ok = true;
+          status.llm.lastOk = Date.now();
         }
         await sleep(ENRICH_DELAY_MS);
       }
+      // Already-cached enrichments also mean the LLM path is working.
+      if (enrichCache.size > 0) status.llm.ok = true;
       while (enrichCache.size > ENRICH_CACHE_CAP) {
         const oldest = enrichCache.keys().next().value;
         if (oldest === undefined) break;
@@ -159,4 +179,14 @@ export function getCountries(): {
   updatedAt: number | null;
 } {
   return { countries: cache.countries, updatedAt: cache.updatedAt };
+}
+
+export function getStatus() {
+  return {
+    news: status.news,
+    economics: status.economics,
+    llm: status.llm,
+    updatedAt: cache.updatedAt,
+    refreshing,
+  };
 }

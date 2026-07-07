@@ -4,6 +4,7 @@ import { useData } from '../state/DataContext';
 import { useClock } from '../hooks/useClock';
 import { REGIONS } from '../data/uaeData';
 import { BookmarkIcon, SearchIcon } from './icons';
+import { HealthStatus } from './HealthStatus';
 
 export function TopBar() {
   const { query, setQuery, region, setRegion, theme, toggleTheme, openList, saved, prio } = useApp();
@@ -48,6 +49,7 @@ export function TopBar() {
             ))}
           </select>
         </div>
+        <HealthStatus />
         <button className="themebtn" onClick={toggleTheme}>
           <span className="themesw" />
           {theme === 'navy' ? 'Navy' : 'Warm'}

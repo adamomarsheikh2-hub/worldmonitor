@@ -16,10 +16,18 @@ function readIntroTheme(): boolean {
 export function Intro() {
   const navigate = useNavigate();
   const [light, setLight] = useState<boolean>(readIntroTheme);
+  const [exiting, setExiting] = useState(false);
 
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   useIntroGlobe(boxRef, canvasRef, light);
+
+  // Enter: fade the text, zoom + centre the globe, then hand off to the monitor.
+  const enterMonitor = () => {
+    if (exiting) return;
+    setExiting(true);
+    window.setTimeout(() => navigate('/app'), 560);
+  };
 
   useEffect(() => {
     try {
@@ -30,7 +38,10 @@ export function Intro() {
   }, [light]);
 
   return (
-    <div className={`${styles.stage} ${light ? styles.light : ''}`} data-screen-label="Intro">
+    <div
+      className={`${styles.stage} ${light ? styles.light : ''} ${exiting ? styles.exiting : ''}`}
+      data-screen-label="Intro"
+    >
       <div className={styles.globeBox} ref={boxRef}>
         <div className={styles.glow} />
         <div className={styles.sphereFallback} />
@@ -58,7 +69,7 @@ export function Intro() {
           Strategic news and country intelligence, read through a UAE lens — every signal scored,
           ranked, and surfaced the moment it moves.
         </p>
-        <button className={styles.cta} onClick={() => navigate('/app')}>
+        <button className={styles.cta} onClick={enterMonitor}>
           <span>Enter the monitor</span>
           <span className={styles.ln} />
         </button>
