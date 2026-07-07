@@ -2,9 +2,20 @@
 // Today it only covers the persisted "My List". When real data sources are
 // added later, their endpoints (e.g. getCountries / getNews) belong here too.
 
-import type { NewsItem } from '../types';
+import type { Agreement, IntelItem, NewsItem, Signal } from '../types';
 
 const BASE = '/api';
+
+export interface CountryData {
+  signals: Signal[];
+  intelligence: IntelItem[];
+  agreements: Agreement[];
+}
+
+export interface CountriesResponse {
+  countries: Record<string, CountryData>;
+  updatedAt: number | null;
+}
 
 export interface ListMaps {
   saved: Record<string, true>;
@@ -34,6 +45,13 @@ export async function getEconomics(): Promise<EconomicsResponse> {
   const res = await fetch(`${BASE}/economics`);
   if (!res.ok) throw new Error(`GET /economics ${res.status}`);
   return (await res.json()) as EconomicsResponse;
+}
+
+/** Per-country dossier feeds (signals, intelligence, agreements) from real news. */
+export async function getCountries(): Promise<CountriesResponse> {
+  const res = await fetch(`${BASE}/countries`);
+  if (!res.ok) throw new Error(`GET /countries ${res.status}`);
+  return (await res.json()) as CountriesResponse;
 }
 
 export interface MarkPatch {

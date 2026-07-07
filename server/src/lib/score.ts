@@ -204,3 +204,20 @@ export function scoreArticle(article: RawArticle, countryName: string): NewsItem
     tags,
   };
 }
+
+// --- Small helpers reused when building the per-country dossier feeds ---
+
+export function articleType(title: string): string {
+  return pickType(pad(title));
+}
+
+export function topSector(title: string): string {
+  const hay = pad(title);
+  const found = SECTOR_KEYWORDS.find(([, kw]) => matchAny(hay, kw));
+  return found ? found[0] : 'Finance';
+}
+
+export function monthYear(ms: number): string {
+  const d = new Date(ms);
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}

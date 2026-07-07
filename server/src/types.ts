@@ -38,3 +38,29 @@ export interface RawArticle {
   url: string;
   publishedMs: number;
 }
+
+// Per-country dossier feeds derived from real news (mirror the frontend types).
+export interface Signal {
+  date: string;
+  type: string;
+  title: string;
+  detail: string;
+}
+
+export interface IntelItem {
+  date: string;
+  category: string;
+  title: string;
+  detail: string;
+}
+
+export interface Agreement {
+  date: string;
+  text: string;
+}
+
+export interface CountryData {
+  signals: Signal[];
+  intelligence: IntelItem[];
+  agreements: Agreement[];
+}

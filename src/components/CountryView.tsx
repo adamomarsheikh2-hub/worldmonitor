@@ -8,7 +8,7 @@ import { actionDotHex, chartGeometry, toneCls } from '../lib/scoring';
 
 export function CountryView() {
   const { selected, section, setSection, oppCat, setOppCat, goGlobe } = useApp();
-  const { statOverride } = useData();
+  const { statOverride, countryData } = useData();
 
   const pillRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [thumb, setThumb] = useState({ left: 0, width: 0 });
@@ -29,6 +29,12 @@ export function CountryView() {
   const c = COUNTRIES[selected];
   const t = SCORE_TIERS[c.score];
   const b = BRIEF[selected];
+
+  // Prefer live per-country feeds when present, else the static fixtures.
+  const cData = countryData(selected);
+  const signalsList = cData?.signals.length ? cData.signals : c.signals;
+  const intelList = cData?.intelligence.length ? cData.intelligence : c.intelligence;
+  const agreementsList = cData?.agreements.length ? cData.agreements : b?.agreements ?? [];
 
   return (
     <div className={`cview t-${c.score}`}>
@@ -159,7 +165,7 @@ export function CountryView() {
             <div className="sechd">Live Market Signals</div>
             <div className="secsub">Real-time capital, corporate and wealth-movement events</div>
             <div className="feed">
-              {c.signals.map((s, i) => (
+              {signalsList.map((s, i) => (
                 <div className="fcard" key={s.title + i}>
                   <span className="fdate">{s.date}</span>
                   <div className="fmain">
@@ -180,7 +186,7 @@ export function CountryView() {
             <div className="sechd">Financial Centre Intelligence</div>
             <div className="secsub">Regulatory, tax and policy developments shaping the centre</div>
             <div className="feed">
-              {c.intelligence.map((s, i) => (
+              {intelList.map((s, i) => (
                 <div className="fcard" key={s.title + i}>
                   <span className="fdate">{s.date}</span>
                   <div className="fmain">
@@ -237,7 +243,7 @@ export function CountryView() {
               <div className="recblock">
                 <div className="relhd">Recent Agreements &amp; Diplomatic Activity</div>
                 <div style={{ marginTop: 4 }}>
-                  {(b?.agreements ?? []).map((a, i) => (
+                  {agreementsList.map((a, i) => (
                     <div className="agree" key={a.text + i}>
                       <span className="agreed">{a.date}</span>
                       <span className="agreet">{a.text}</span>

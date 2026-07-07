@@ -6,21 +6,37 @@
 import { COUNTRIES } from './data/countries';
 import { fetchNews } from './providers/googleNews';
 import { fetchEconomics } from './providers/worldbank';
+import { enrichNews, geminiEnabled } from './providers/gemini';
 import { scoreArticle } from './lib/score';
-import type { EconStats, NewsItem } from './types';
+import { buildAgreements, buildIntelligence, buildSignals } from './lib/feeds';
+import type { CountryData, EconStats, NewsItem } from './types';
 
 const PER_COUNTRY = 6;
 const TOTAL_CAP = 48;
 const REFRESH_MS = 30 * 60 * 1000; // 30 min
 const THROTTLE_MS = 700; // politeness delay between news queries
+const ENRICH_TOP = 12; // only the top items get an LLM pass
+const MAX_NEW_ENRICH = 12; // cap new LLM calls per refresh (free-tier friendly)
+const ENRICH_DELAY_MS = 6500; // ~9/min, under the free-tier RPM limit
+const ENRICH_CACHE_CAP = 300;
+
+// Query fragments for the per-country dossier feeds.
+const SIGNAL_TERMS =
+  '(acquisition OR merger OR "fund launch" OR raises OR IPO OR relocation OR "family office" OR stake OR "private equity" OR investment)';
+const INTEL_TERMS =
+  '(regulation OR tax OR license OR licensing OR framework OR "central bank" OR reform OR policy OR authority OR "sovereign wealth")';
+
+// LLM enrichment cached by news id so each article is enriched at most once.
+const enrichCache = new Map<string, Partial<NewsItem>>();
 
 interface IngestCache {
   news: NewsItem[];
   economics: Record<string, EconStats>;
+  countries: Record<string, CountryData>;
   updatedAt: number | null;
 }
 
-const cache: IngestCache = { news: [], economics: {}, updatedAt: null };
+const cache: IngestCache = { news: [], economics: {}, countries: {}, updatedAt: null };
 let refreshing = false;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -30,18 +46,32 @@ async function refresh(): Promise<void> {
   refreshing = true;
   const collected: NewsItem[] = [];
   const economics: Record<string, EconStats> = {};
+  const countryData: Record<string, CountryData> = {};
 
   try {
     for (const c of COUNTRIES) {
+      let scoredAll: NewsItem[] = [];
       try {
         const raw = await fetchNews(c.query);
-        const scored = raw
-          .map((a) => scoreArticle(a, c.name))
-          .sort((a, b) => b.score - a.score)
-          .slice(0, PER_COUNTRY);
-        collected.push(...scored);
+        scoredAll = raw.map((a) => scoreArticle(a, c.name)).sort((a, b) => b.score - a.score);
+        collected.push(...scoredAll.slice(0, PER_COUNTRY));
       } catch (err) {
         console.error(`[ingest] news failed for ${c.name}`, err);
+      }
+      await sleep(THROTTLE_MS);
+
+      // Per-country dossier feeds from real news.
+      try {
+        const sig = await fetchNews(`${c.term} ${SIGNAL_TERMS}`);
+        await sleep(THROTTLE_MS);
+        const intel = await fetchNews(`${c.term} ${INTEL_TERMS}`);
+        countryData[c.name] = {
+          signals: buildSignals(sig),
+          intelligence: buildIntelligence(intel),
+          agreements: buildAgreements(scoredAll),
+        };
+      } catch (err) {
+        console.error(`[ingest] dossier failed for ${c.name}`, err);
       }
 
       try {
@@ -61,12 +91,45 @@ async function refresh(): Promise<void> {
     }
     const news = [...byId.values()].sort((a, b) => b.score - a.score).slice(0, TOTAL_CAP);
 
+    // Apply any already-cached enrichment, then PUBLISH immediately so the API
+    // serves real headlines fast (the LLM pass below upgrades them in place).
+    for (const item of news) {
+      const patch = enrichCache.get(item.id);
+      if (patch) Object.assign(item, patch);
+    }
     if (news.length > 0) cache.news = news;
     if (Object.keys(economics).length > 0) cache.economics = economics;
+    if (Object.keys(countryData).length > 0) cache.countries = countryData;
     cache.updatedAt = Date.now();
     console.log(
-      `[ingest] refreshed: ${cache.news.length} news items, economics for ${Object.keys(cache.economics).length} countries`,
+      `[ingest] published ${cache.news.length} news items, dossier for ${Object.keys(cache.countries).length} countries, economics for ${Object.keys(cache.economics).length} countries`,
     );
+
+    // Background LLM pass over the top un-enriched items (throttled under the
+    // free-tier RPM; mutates the published objects in place as each completes).
+    if (geminiEnabled()) {
+      let enriched = 0;
+      for (const item of news.slice(0, ENRICH_TOP)) {
+        if (enrichCache.has(item.id)) continue;
+        if (enriched >= MAX_NEW_ENRICH) break;
+        const patch = await enrichNews(item);
+        if (patch) {
+          enrichCache.set(item.id, patch);
+          Object.assign(item, patch);
+          enriched += 1;
+        }
+        await sleep(ENRICH_DELAY_MS);
+      }
+      while (enrichCache.size > ENRICH_CACHE_CAP) {
+        const oldest = enrichCache.keys().next().value;
+        if (oldest === undefined) break;
+        enrichCache.delete(oldest);
+      }
+      if (enriched > 0) {
+        cache.updatedAt = Date.now();
+        console.log(`[ingest] enriched ${enriched} items (${enrichCache.size} cached)`);
+      }
+    }
   } finally {
     refreshing = false;
   }
@@ -89,4 +152,11 @@ export function getEconomics(): {
   updatedAt: number | null;
 } {
   return { countries: cache.economics, updatedAt: cache.updatedAt };
+}
+
+export function getCountries(): {
+  countries: Record<string, CountryData>;
+  updatedAt: number | null;
+} {
+  return { countries: cache.countries, updatedAt: cache.updatedAt };
 }

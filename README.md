@@ -34,14 +34,20 @@ The backend ingests **real data** from free/keyless sources and serves it to the
 
 - **News** — Google News RSS per country → a rule-based "UAE lens" scorer (`server/src/lib/score.ts`)
   assigns tags, sectors, relevance/deal/risk levels, a recommended action, a 0–100 score and tier.
-  Real headline/source/date/link are live; the long-form modal prose is templated from the detected
-  signals (the natural next upgrade is an LLM analysis pass).
+- **LLM analysis pass (optional)** — if `GEMINI_API_KEY` is set, the top items are enriched by Google
+  Gemini (`server/src/providers/gemini.ts`) with genuine written analysis: Full Detail, Why-it-matters,
+  Opportunity, Risk, recommended action, and refined levels. Cached by item id, throttled under the
+  free-tier RPM. Without a key it falls back to templated rule-based prose.
+- **Per-country dossier** — Live Market Signals, Financial Centre Intelligence and Agreements are built
+  from targeted per-country news (`server/src/lib/feeds.ts`).
 - **Economics** — World Bank Open Data for real GDP, GDP growth and FDI, overlaid on the Market
-  Snapshot. Wealth stats with no free API (UHNWIs, billionaires, family offices) stay curated.
+  Snapshot. Wealth stats with no free API (UHNWIs, billionaires, family offices) stay curated. So do
+  Opportunities (target company lists) and Relationship history — those are curated/first-party.
 
 Ingestion runs on server boot and every 30 min, cached in memory (no DB persistence yet — on restart
-it simply re-fetches). The frontend loads it via `DataProvider` and **falls back to the static
-fixtures** if the feed is empty or unreachable, so the UI is never blank.
+it re-fetches). It **publishes real headlines immediately**, then upgrades them with the LLM pass in
+the background. The frontend loads it via `DataProvider` (polling every 90s) and **falls back to the
+static fixtures** if the feed is empty or unreachable, so the UI is never blank.
 
 ## Backend & persistence
 
@@ -53,8 +59,9 @@ API:
 | Method | Route              | Purpose                                        |
 | ------ | ------------------ | ---------------------------------------------- |
 | GET    | `/api/health`      | Health check (used by Railway)                 |
-| GET    | `/api/news`        | Live UAE-lens-scored news feed                 |
+| GET    | `/api/news`        | Live UAE-lens-scored news feed (LLM-enriched)  |
 | GET    | `/api/economics`   | Real per-country GDP / growth / FDI overrides  |
+| GET    | `/api/countries`   | Per-country signals / intelligence / agreements |
 | GET    | `/api/list`        | Load `{ saved, prio, notes }` maps             |
 | PATCH  | `/api/list/:id`    | Upsert `{ saved?, prio?, note? }`; returns maps |
 

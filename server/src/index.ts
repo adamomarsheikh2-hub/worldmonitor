@@ -4,7 +4,14 @@ import express, { type Request, type Response } from 'express';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { createStore, type Mark } from './store';
-import { getEconomics, getNews, startIngestion } from './ingest';
+import { getCountries, getEconomics, getNews, startIngestion } from './ingest';
+
+// Load a local .env in development; in production the platform injects env vars.
+try {
+  process.loadEnvFile();
+} catch {
+  /* no .env file — env comes from the platform (e.g. Railway) */
+}
 
 const store = createStore();
 const app = express();
@@ -24,6 +31,11 @@ api.get('/news', (_req: Request, res: Response) => {
 
 api.get('/economics', (_req: Request, res: Response) => {
   res.json(getEconomics());
+});
+
+// Per-country dossier feeds (signals, financial-centre intelligence, agreements).
+api.get('/countries', (_req: Request, res: Response) => {
+  res.json(getCountries());
 });
 
 api.get('/list', async (_req: Request, res: Response) => {
