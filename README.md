@@ -28,16 +28,33 @@ npm run typecheck  # types only, client + server
 Open http://localhost:5173. In dev, Vite proxies `/api` to the backend, so there's no CORS setup.
 Copy `.env.example` to `.env` if you want to point local dev at a real Postgres.
 
+## Live data
+
+The backend ingests **real data** from free/keyless sources and serves it to the frontend:
+
+- **News** — Google News RSS per country → a rule-based "UAE lens" scorer (`server/src/lib/score.ts`)
+  assigns tags, sectors, relevance/deal/risk levels, a recommended action, a 0–100 score and tier.
+  Real headline/source/date/link are live; the long-form modal prose is templated from the detected
+  signals (the natural next upgrade is an LLM analysis pass).
+- **Economics** — World Bank Open Data for real GDP, GDP growth and FDI, overlaid on the Market
+  Snapshot. Wealth stats with no free API (UHNWIs, billionaires, family offices) stay curated.
+
+Ingestion runs on server boot and every 30 min, cached in memory (no DB persistence yet — on restart
+it simply re-fetches). The frontend loads it via `DataProvider` and **falls back to the static
+fixtures** if the feed is empty or unreachable, so the UI is never blank.
+
 ## Backend & persistence
 
-The only server-side state today is the user's **My List** (bookmarks + high-priority flags, with a
-`note` column reserved for later). It's stored per the single-principal model — no auth.
+The user's **My List** (bookmarks + high-priority flags, with a `note` column reserved for later) is
+persisted server-side per the single-principal model — no auth.
 
 API:
 
 | Method | Route              | Purpose                                        |
 | ------ | ------------------ | ---------------------------------------------- |
 | GET    | `/api/health`      | Health check (used by Railway)                 |
+| GET    | `/api/news`        | Live UAE-lens-scored news feed                 |
+| GET    | `/api/economics`   | Real per-country GDP / growth / FDI overrides  |
 | GET    | `/api/list`        | Load `{ saved, prio, notes }` maps             |
 | PATCH  | `/api/list/:id`    | Upsert `{ saved?, prio?, note? }`; returns maps |
 

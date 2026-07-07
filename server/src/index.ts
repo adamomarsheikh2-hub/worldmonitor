@@ -4,6 +4,7 @@ import express, { type Request, type Response } from 'express';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { createStore, type Mark } from './store';
+import { getEconomics, getNews, startIngestion } from './ingest';
 
 const store = createStore();
 const app = express();
@@ -14,6 +15,15 @@ const api = express.Router();
 
 api.get('/health', (_req: Request, res: Response) => {
   res.json({ ok: true, store: store.kind });
+});
+
+// Real ingested data (news + economics), UAE-lens scored.
+api.get('/news', (_req: Request, res: Response) => {
+  res.json(getNews());
+});
+
+api.get('/economics', (_req: Request, res: Response) => {
+  res.json(getEconomics());
 });
 
 api.get('/list', async (_req: Request, res: Response) => {
@@ -59,6 +69,7 @@ store
   .then(() => {
     app.listen(port, () => {
       console.log(`Asteria Sentinel server listening on :${port} (store: ${store.kind})`);
+      startIngestion();
     });
   })
   .catch((err) => {

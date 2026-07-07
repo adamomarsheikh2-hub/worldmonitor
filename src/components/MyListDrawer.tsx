@@ -1,16 +1,17 @@
 import { useApp } from '../state/AppContext';
-import { HIGH_IMPACT } from '../data/uaeData';
+import { useData } from '../state/DataContext';
 import { actClass, tierFromScore, tintHex } from '../lib/scoring';
 import { BookmarkIcon, StarIcon } from './icons';
 import type { NewsItem } from '../types';
 
 export function MyListDrawer() {
   const { listOpen, closeList, saved, prio, openFromList } = useApp();
+  const { news } = useData();
 
   if (!listOpen) return null;
 
-  const prioItems = HIGH_IMPACT.filter((n) => prio[n.id]);
-  const savedItems = HIGH_IMPACT.filter((n) => saved[n.id]);
+  const prioItems = news.filter((n) => prio[n.id]);
+  const savedItems = news.filter((n) => saved[n.id]);
 
   const Row = ({ n }: { n: NewsItem }) => (
     <div className={`lrow t-${tierFromScore(n.score)}`} onClick={() => openFromList(n.id)}>

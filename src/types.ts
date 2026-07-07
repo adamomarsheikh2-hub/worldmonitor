@@ -143,6 +143,8 @@ export interface NewsItem {
   date: string;
   time: string;
   source: string;
+  /** Link to the source article (present for ingested/live items). */
+  url?: string;
   headline: string;
   summary: string;
   detail: string;

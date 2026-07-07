@@ -2,12 +2,38 @@
 // Today it only covers the persisted "My List". When real data sources are
 // added later, their endpoints (e.g. getCountries / getNews) belong here too.
 
+import type { NewsItem } from '../types';
+
 const BASE = '/api';
 
 export interface ListMaps {
   saved: Record<string, true>;
   prio: Record<string, true>;
   notes: Record<string, string>;
+}
+
+export interface NewsResponse {
+  items: NewsItem[];
+  updatedAt: number | null;
+}
+
+export interface EconomicsResponse {
+  countries: Record<string, Record<string, string>>;
+  updatedAt: number | null;
+}
+
+/** Live, UAE-lens-scored news feed (empty until the first ingest completes). */
+export async function getNews(): Promise<NewsResponse> {
+  const res = await fetch(`${BASE}/news`);
+  if (!res.ok) throw new Error(`GET /news ${res.status}`);
+  return (await res.json()) as NewsResponse;
+}
+
+/** Real economic stat overrides per country (World Bank). */
+export async function getEconomics(): Promise<EconomicsResponse> {
+  const res = await fetch(`${BASE}/economics`);
+  if (!res.ok) throw new Error(`GET /economics ${res.status}`);
+  return (await res.json()) as EconomicsResponse;
 }
 
 export interface MarkPatch {

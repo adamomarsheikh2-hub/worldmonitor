@@ -2092,6 +2092,18 @@ body {
   color: var(--ink);
   text-wrap: pretty;
 }
+.msrclink {
+  display: inline-block;
+  margin-top: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--navy);
+  text-decoration: none;
+}
+.msrclink:hover {
+  text-decoration: underline;
+}
 .mblock {
   margin-top: 20px;
 }

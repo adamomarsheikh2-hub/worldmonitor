@@ -1,19 +1,20 @@
 import { useMemo } from 'react';
 import { useApp } from '../state/AppContext';
+import { useData } from '../state/DataContext';
 import { useClock } from '../hooks/useClock';
-import { COUNTRIES } from '../data/countries';
-import { HIGH_IMPACT, REGIONS } from '../data/uaeData';
+import { REGIONS } from '../data/uaeData';
 import { BookmarkIcon, SearchIcon } from './icons';
-
-// Static counts (data is fixed; only the marks change at runtime).
-const GLOBAL_NEWS_COUNT =
-  HIGH_IMPACT.length +
-  Object.values(COUNTRIES).reduce((s, c) => s + c.signals.length + c.intelligence.length, 0);
-const HIGH_PRI_COUNT = HIGH_IMPACT.filter((n) => n.tags.includes('high')).length;
 
 export function TopBar() {
   const { query, setQuery, region, setRegion, theme, toggleTheme, openList, saved, prio } = useApp();
+  const { news } = useData();
   const clock = useClock();
+
+  const globalNewsCount = news.length;
+  const highPriCount = useMemo(
+    () => news.filter((n) => n.tags.includes('high')).length,
+    [news],
+  );
 
   const markCount = useMemo(
     () =>
@@ -61,11 +62,11 @@ export function TopBar() {
         </button>
         <div className="tchips">
           <div className="tchip nav">
-            <div className="tchipv">{GLOBAL_NEWS_COUNT}</div>
+            <div className="tchipv">{globalNewsCount}</div>
             <div className="tchipk">Global News</div>
           </div>
           <div className="tchip hi">
-            <div className="tchipv">{HIGH_PRI_COUNT}</div>
+            <div className="tchipv">{highPriCount}</div>
             <div className="tchipk">High Priority</div>
           </div>
         </div>

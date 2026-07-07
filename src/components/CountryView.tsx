@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useApp } from '../state/AppContext';
+import { useData } from '../state/DataContext';
 import { COUNTRIES, SCORE_TIERS } from '../data/countries';
 import { BRIEF } from '../data/uaeData';
 import { OPP_ORDER, SECTIONS } from '../lib/constants';
@@ -7,6 +8,7 @@ import { actionDotHex, chartGeometry, toneCls } from '../lib/scoring';
 
 export function CountryView() {
   const { selected, section, setSection, oppCat, setOppCat, goGlobe } = useApp();
+  const { statOverride } = useData();
 
   const pillRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [thumb, setThumb] = useState({ left: 0, width: 0 });
@@ -194,7 +196,14 @@ export function CountryView() {
           </div>
         )}
 
-        {section === 'snapshot' && <SnapshotSection country={c} sectors={b?.sectors ?? []} />}
+        {section === 'snapshot' && (
+          <SnapshotSection
+            country={c}
+            sectors={b?.sectors ?? []}
+            countryName={selected}
+            statOverride={statOverride}
+          />
+        )}
 
         {section === 'relationships' && (
           <div className="section">
@@ -270,9 +279,13 @@ function RelBlock({
 function SnapshotSection({
   country,
   sectors,
+  countryName,
+  statOverride,
 }: {
   country: (typeof COUNTRIES)[string];
   sectors: { k: string; v: string; note: string }[];
+  countryName: string;
+  statOverride: (country: string, key: string) => string | undefined;
 }) {
   const ch = chartGeometry(country.snapshot.chart);
   return (
@@ -283,7 +296,7 @@ function SnapshotSection({
         {country.snapshot.stats.map((st) => (
           <div className="stat" key={st.k}>
             <div className="statk">{st.k}</div>
-            <div className="statv">{st.v}</div>
+            <div className="statv">{statOverride(countryName, st.k) ?? st.v}</div>
           </div>
         ))}
         <div className="chartcard">

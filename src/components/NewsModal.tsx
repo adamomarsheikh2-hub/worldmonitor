@@ -1,6 +1,6 @@
 import { useApp } from '../state/AppContext';
+import { useData } from '../state/DataContext';
 import { COUNTRIES, SCORE_TIERS } from '../data/countries';
-import { HIGH_IMPACT } from '../data/uaeData';
 import { actClass, levelScore, tierFromScore, tintHex } from '../lib/scoring';
 
 export function NewsModal() {
@@ -13,9 +13,10 @@ export function NewsModal() {
     togglePrio,
     openCountryFromNews,
   } = useApp();
+  const { newsById } = useData();
 
   if (!newsId) return null;
-  const n = HIGH_IMPACT.find((x) => x.id === newsId);
+  const n = newsById(newsId);
   if (!n) return null;
 
   const tier = tierFromScore(n.score);
@@ -73,6 +74,12 @@ export function NewsModal() {
 
         <div className="mbody">
           <div className="msummary">{n.summary}</div>
+
+          {n.url && (
+            <a className="msrclink" href={n.url} target="_blank" rel="noopener noreferrer">
+              Read at source ↗
+            </a>
+          )}
 
           <div className="mblock">
             <div className="mblabel">

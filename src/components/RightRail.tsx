@@ -1,17 +1,18 @@
 import { useMemo } from 'react';
 import { useApp } from '../state/AppContext';
+import { useData } from '../state/DataContext';
 import { COUNTRIES } from '../data/countries';
-import { HIGH_IMPACT } from '../data/uaeData';
 import { UPCOMING, UPDATES } from '../lib/constants';
 import { actClass, tierFromScore, tintHex } from '../lib/scoring';
 import { matchNews } from '../lib/filters';
 
 export function RightRail() {
   const { query, region, filters, openNews, selectCountry } = useApp();
+  const { news } = useData();
 
   const hi = useMemo(
-    () => HIGH_IMPACT.filter((n) => matchNews(n, { query, region, filters })),
-    [query, region, filters],
+    () => news.filter((n) => matchNews(n, { query, region, filters })),
+    [news, query, region, filters],
   );
 
   const topOpps = useMemo(
