@@ -1,0 +1,250 @@
+/* Asteria Sentinel — intro / landing screen. CSS-module scoped to avoid
+   colliding with the dashboard's global .stage / .topbar classes. */
+
+.stage {
+  --accent: #6d86d6;
+  --ink: #eef1f5;
+  --muted: #7f8ca3;
+  --line: rgba(255, 255, 255, 0.14);
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: radial-gradient(135% 125% at 72% 40%, #18294a 0%, #0e1830 46%, #080e1c 100%);
+  color: var(--ink);
+  font-family: 'Schibsted Grotesk', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.globeBox {
+  position: absolute;
+  z-index: 2;
+  left: 58%;
+  top: calc(50% - 29vh);
+  width: 58vh;
+  height: 58vh;
+}
+.glow {
+  position: absolute;
+  inset: -13%;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(78, 116, 205, 0.3),
+    rgba(78, 116, 205, 0.06) 46%,
+    transparent 64%
+  );
+  filter: blur(28px);
+  pointer-events: none;
+}
+.sphereFallback {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 40%, #243a66, #0d1730 72%);
+  box-shadow:
+    0 0 90px rgba(78, 116, 205, 0.22),
+    inset 0 0 70px rgba(8, 14, 32, 0.55);
+}
+.globeCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.globeCanvas:active {
+  cursor: grabbing;
+}
+
+.topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 26px clamp(22px, 4vw, 52px);
+  pointer-events: none;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  pointer-events: auto;
+}
+.mk {
+  color: var(--accent);
+  font-size: 19px;
+  line-height: 1;
+}
+.bname {
+  font-weight: 700;
+  font-size: 17px;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.navyToggle {
+  position: absolute;
+  z-index: 7;
+  left: clamp(22px, 4vw, 52px);
+  bottom: 26px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 8px 15px 8px 12px;
+  cursor: pointer;
+  transition: background 0.2s;
+  font-family: inherit;
+}
+.navyToggle:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+.nd {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+.nl {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  color: var(--ink);
+}
+
+.content {
+  position: absolute;
+  z-index: 5;
+  left: clamp(28px, 7vw, 116px);
+  top: 50%;
+  transform: translateY(-52%);
+  max-width: min(560px, 54vw);
+}
+.tick {
+  display: block;
+  width: 40px;
+  height: 2px;
+  background: var(--accent);
+  opacity: 0.85;
+  margin-bottom: 24px;
+  border-radius: 2px;
+  animation: rise 0.6s ease both;
+}
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 22px;
+  animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both 0.1s;
+}
+.sep {
+  color: var(--accent);
+  opacity: 0.8;
+  margin: 0 0.55em;
+  font-weight: 600;
+}
+.headline {
+  margin: 0;
+  font-weight: 800;
+  font-size: clamp(40px, 5.6vw, 82px);
+  line-height: 1.02;
+  letter-spacing: -0.022em;
+  color: var(--ink);
+  animation: rise 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both 0.22s;
+}
+.sub {
+  margin: 22px 0 0;
+  max-width: 452px;
+  font-size: 16px;
+  line-height: 1.55;
+  color: #aeb8c9;
+  font-weight: 400;
+  animation: rise 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both 0.36s;
+}
+.cta {
+  margin-top: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 24px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-family: 'Schibsted Grotesk', sans-serif;
+  font-weight: 600;
+  font-size: 15px;
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  transition:
+    background 0.25s,
+    border-color 0.25s;
+  animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both 0.5s;
+}
+.cta:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.ln {
+  width: 32px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px;
+  transition: width 0.3s;
+}
+.cta:hover .ln {
+  width: 52px;
+}
+
+/* Light theme */
+.stage.light {
+  --ink: #17203a;
+  --muted: #5c6678;
+  --line: rgba(0, 0, 0, 0.12);
+  background: radial-gradient(135% 125% at 72% 40%, #eef2f8 0%, #e2e8f1 48%, #d4dae4 100%);
+}
+.light .sphereFallback {
+  background: radial-gradient(circle at 38% 40%, #e6ecf5, #cdd6e4 72%);
+  box-shadow:
+    0 0 80px rgba(78, 116, 205, 0.14),
+    inset 0 0 60px rgba(120, 140, 180, 0.28);
+}
+.light .glow {
+  background: radial-gradient(circle at 50% 50%, rgba(90, 120, 190, 0.18), transparent 62%);
+}
+.light .navyToggle {
+  background: rgba(0, 0, 0, 0.04);
+}
+.light .cta {
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.12);
+}
+.light .sub {
+  color: #4b5568;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
