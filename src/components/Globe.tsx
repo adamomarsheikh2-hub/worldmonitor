@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import * as d3 from 'd3';
-import { feature } from 'topojson-client';
 import { useApp } from '../state/AppContext';
 import { COUNTRIES, SCORE_TIERS } from '../data/countries';
 import { GLOBE_THEME, NEUTRAL_TINT, fillFor, tierKey } from '../lib/scoring';
 import { anyConstraint, matchCountry } from '../lib/filters';
+import { globeHandoff } from '../lib/globeHandoff';
+import { loadWorldFeatures, worldFeatures } from '../lib/worldAtlas';
 import type { ThemeName } from '../types';
 
 interface CountryFeature {
@@ -60,8 +61,8 @@ export function Globe() {
       );
   };
 
-  // --- init once ---
-  useEffect(() => {
+  // --- init once (synchronous when the atlas is already preloaded → no flash) ---
+  useLayoutEffect(() => {
     let cancelled = false;
     const host = hostRef.current;
     if (!host) return;
@@ -113,144 +114,154 @@ export function Globe() {
       if (tipRef.current) tipRef.current.classList.remove('show');
     };
 
-    d3.json('/countries-110m.json')
-      .then((world: any) => {
-        if (cancelled || !world) return;
-        const features = (feature(world, world.objects.countries) as any)
-          .features as CountryFeature[];
+    const build = (features: CountryFeature[]) => {
+      if (cancelled || !host) return;
+      const w = host.clientWidth;
+      const h = host.clientHeight;
+      const svg = d3.select(host).append('svg').attr('width', w).attr('height', h);
 
-        const w = host.clientWidth;
-        const h = host.clientHeight;
-        const svg = d3.select(host).append('svg').attr('width', w).attr('height', h);
+      const defs = svg.append('defs');
+      const og = defs
+        .append('radialGradient')
+        .attr('id', 'ocean')
+        .attr('cx', '38%')
+        .attr('cy', '32%')
+        .attr('r', '72%');
+      const oStops = [
+        og.append('stop').attr('offset', '0%').attr('stop-color', gt0.ocean[0]),
+        og.append('stop').attr('offset', '60%').attr('stop-color', gt0.ocean[1]),
+        og.append('stop').attr('offset', '100%').attr('stop-color', gt0.ocean[2]),
+      ];
 
-        const defs = svg.append('defs');
-        const og = defs
-          .append('radialGradient')
-          .attr('id', 'ocean')
-          .attr('cx', '38%')
-          .attr('cy', '32%')
-          .attr('r', '72%');
-        const oStops = [
-          og.append('stop').attr('offset', '0%').attr('stop-color', gt0.ocean[0]),
-          og.append('stop').attr('offset', '60%').attr('stop-color', gt0.ocean[1]),
-          og.append('stop').attr('offset', '100%').attr('stop-color', gt0.ocean[2]),
-        ];
+      const g = svg.append('g');
+      const proj = d3.geoOrthographic().clipAngle(90);
+      const path = d3.geoPath(proj);
+      const sphere = g
+        .append('path')
+        .datum({ type: 'Sphere' } as any)
+        .attr('fill', 'url(#ocean)')
+        .attr('stroke', gt0.sphere)
+        .attr('stroke-width', 1);
+      const grat = g
+        .append('path')
+        .datum(d3.geoGraticule10() as any)
+        .attr('fill', 'none')
+        .attr('stroke', gt0.grat)
+        .attr('stroke-width', 0.6);
+      const cg = g.append('g');
 
-        const g = svg.append('g');
-        const proj = d3.geoOrthographic().clipAngle(90);
-        const path = d3.geoPath(proj);
-        const sphere = g
-          .append('path')
-          .datum({ type: 'Sphere' } as any)
-          .attr('fill', 'url(#ocean)')
-          .attr('stroke', gt0.sphere)
-          .attr('stroke-width', 1);
-        const grat = g
-          .append('path')
-          .datum(d3.geoGraticule10() as any)
-          .attr('fill', 'none')
-          .attr('stroke', gt0.grat)
-          .attr('stroke-width', 0.6);
-        const cg = g.append('g');
-
-        cg.selectAll('path')
-          .data(features as any[])
-          .join('path')
-          .attr('class', (d: any) => (COUNTRIES[d.properties.name] ? 'country prof' : 'country'))
-          .attr('fill', (d: any) => fillFor(d.properties.name, themeRef.current))
-          .attr('stroke', gt0.stroke)
-          .attr('stroke-width', 0.5)
-          .on('mouseenter', (_ev: any, d: any) => enter(d))
-          .on('mouseleave', () => leave())
-          .on('click', (_ev: any, d: any) => {
-            if (!inst.current?.dragged) selectRef.current(d.properties.name);
-          });
-
-        svg.on('mousemove', (ev: MouseEvent) => {
-          const tip = tipRef.current;
-          if (tip) {
-            const [x, y] = d3.pointer(ev, host);
-            tip.style.left = `${x}px`;
-            tip.style.top = `${y}px`;
-          }
+      cg.selectAll('path')
+        .data(features as any[])
+        .join('path')
+        .attr('class', (d: any) => (COUNTRIES[d.properties.name] ? 'country prof' : 'country'))
+        .attr('fill', (d: any) => fillFor(d.properties.name, themeRef.current))
+        .attr('stroke', gt0.stroke)
+        .attr('stroke-width', 0.5)
+        .on('mouseenter', (_ev: any, d: any) => enter(d))
+        .on('mouseleave', () => leave())
+        .on('click', (_ev: any, d: any) => {
+          if (!inst.current?.dragged) selectRef.current(d.properties.name);
         });
 
-        inst.current = {
-          svg,
-          proj,
-          path,
-          sphere,
-          grat,
-          cg,
-          oStops,
-          rotation: [-46, -16],
-          sens: 0.5,
-          timer: null,
-          dragging: false,
-          dragged: false,
-          hover: null,
-        };
-
-        layout();
-        if (loadRef.current) loadRef.current.style.display = 'none';
-
-        let v0: [number, number] = [0, 0];
-        let r0: [number, number] = [-46, -16];
-        const drag = d3
-          .drag<SVGSVGElement, unknown>()
-          .on('start', (ev: any) => {
-            const g2 = inst.current;
-            if (!g2) return;
-            g2.dragging = true;
-            g2.dragged = false;
-            v0 = [ev.x, ev.y];
-            r0 = [g2.rotation[0], g2.rotation[1]];
-          })
-          .on('drag', (ev: any) => {
-            const g2 = inst.current;
-            if (!g2) return;
-            const dx = ev.x - v0[0];
-            const dy = ev.y - v0[1];
-            if (Math.abs(dx) + Math.abs(dy) > 4) g2.dragged = true;
-            const s = g2.sens;
-            g2.rotation = [r0[0] + dx * s, Math.max(-72, Math.min(72, r0[1] - dy * s))];
-            renderGlobe();
-          })
-          .on('end', () => {
-            const g2 = inst.current;
-            if (!g2) return;
-            g2.dragging = false;
-            setTimeout(() => {
-              if (inst.current) inst.current.dragged = false;
-            }, 60);
-          });
-
-        svg
-          .call(drag as any)
-          .style('cursor', 'grab')
-          .on('mousedown.cur', () => svg.style('cursor', 'grabbing'))
-          .on('mouseup.cur', () => svg.style('cursor', 'grab'));
-
-        const timer = d3.timer(() => {
-          const g2 = inst.current;
-          if (!g2) return;
-          if (g2.dragging || g2.hover) return;
-          g2.rotation[0] += 0.045;
-          renderGlobe();
-        });
-        inst.current.timer = timer;
-
-        // apply any pre-existing filter constraint
-        applyOpacity(inst.current, filterRef.current);
-
-        window.addEventListener('resize', onResize);
-      })
-      .catch(() => {
-        if (loadRef.current) {
-          loadRef.current.textContent =
-            'Globe data unavailable — use the side panel to open countries.';
+      svg.on('mousemove', (ev: MouseEvent) => {
+        const tip = tipRef.current;
+        if (tip) {
+          const [x, y] = d3.pointer(ev, host);
+          tip.style.left = `${x}px`;
+          tip.style.top = `${y}px`;
         }
       });
+
+      // Continue from the intro globe's rotation so the handoff is seamless.
+      const startRotation: [number, number] = globeHandoff.rotation
+        ? [globeHandoff.rotation[0], globeHandoff.rotation[1]]
+        : [-46, -16];
+
+      inst.current = {
+        svg,
+        proj,
+        path,
+        sphere,
+        grat,
+        cg,
+        oStops,
+        rotation: startRotation,
+        sens: 0.5,
+        timer: null,
+        dragging: false,
+        dragged: false,
+        hover: null,
+      };
+
+      layout();
+      if (loadRef.current) loadRef.current.style.display = 'none';
+
+      let v0: [number, number] = [0, 0];
+      let r0: [number, number] = [startRotation[0], startRotation[1]];
+      const drag = d3
+        .drag<SVGSVGElement, unknown>()
+        .on('start', (ev: any) => {
+          const g2 = inst.current;
+          if (!g2) return;
+          g2.dragging = true;
+          g2.dragged = false;
+          v0 = [ev.x, ev.y];
+          r0 = [g2.rotation[0], g2.rotation[1]];
+        })
+        .on('drag', (ev: any) => {
+          const g2 = inst.current;
+          if (!g2) return;
+          const dx = ev.x - v0[0];
+          const dy = ev.y - v0[1];
+          if (Math.abs(dx) + Math.abs(dy) > 4) g2.dragged = true;
+          const s = g2.sens;
+          g2.rotation = [r0[0] + dx * s, Math.max(-72, Math.min(72, r0[1] - dy * s))];
+          renderGlobe();
+        })
+        .on('end', () => {
+          const g2 = inst.current;
+          if (!g2) return;
+          g2.dragging = false;
+          setTimeout(() => {
+            if (inst.current) inst.current.dragged = false;
+          }, 60);
+        });
+
+      svg
+        .call(drag as any)
+        .style('cursor', 'grab')
+        .on('mousedown.cur', () => svg.style('cursor', 'grabbing'))
+        .on('mouseup.cur', () => svg.style('cursor', 'grab'));
+
+      const timer = d3.timer(() => {
+        const g2 = inst.current;
+        if (!g2) return;
+        if (g2.dragging || g2.hover) return;
+        g2.rotation[0] += 0.045;
+        renderGlobe();
+      });
+      inst.current.timer = timer;
+
+      applyOpacity(inst.current, filterRef.current);
+      window.addEventListener('resize', onResize);
+    };
+
+    // Build synchronously if the atlas was already preloaded (came from intro),
+    // else fetch first. Synchronous build in useLayoutEffect paints before the
+    // browser shows the frame → no empty gap / flash on the handoff.
+    const cached = worldFeatures();
+    if (cached) {
+      build(cached);
+    } else {
+      loadWorldFeatures()
+        .then((f) => build(f))
+        .catch(() => {
+          if (loadRef.current) {
+            loadRef.current.textContent =
+              'Globe data unavailable — use the side panel to open countries.';
+          }
+        });
+    }
 
     return () => {
       cancelled = true;

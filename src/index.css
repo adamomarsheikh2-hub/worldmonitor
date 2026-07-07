@@ -83,16 +83,6 @@ body {
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   letter-spacing: -0.01em;
-  /* soft fade-in on mount so the route swap from the intro doesn't flash */
-  animation: appfade 0.26s ease both;
-}
-@keyframes appfade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 
 /* Entrance: the globe is handed off from the intro already in place, so the

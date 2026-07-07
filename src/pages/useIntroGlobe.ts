@@ -1,6 +1,7 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import * as d3 from 'd3';
-import { feature } from 'topojson-client';
+import { loadWorldFeatures } from '../lib/worldAtlas';
+import { globeHandoff } from '../lib/globeHandoff';
 
 type Palette = Record<string, string>;
 
@@ -183,6 +184,8 @@ export function useIntroGlobe(
         state.rotation[0] -= SPEED * dt;
         state.proj.rotate(state.rotation);
       }
+      // hand the live rotation to the dashboard globe for a seamless handoff
+      globeHandoff.rotation = [state.rotation[0], state.rotation[1]];
       draw();
     };
 
@@ -219,10 +222,9 @@ export function useIntroGlobe(
     sizeCanvas();
     raf = requestAnimationFrame(animate);
 
-    fetch('/countries-110m.json')
-      .then((res) => res.json())
-      .then((w: any) => {
-        state.countries = (feature(w, w.objects.countries) as any).features;
+    loadWorldFeatures()
+      .then((f) => {
+        state.countries = f;
       })
       .catch(() => {});
 
