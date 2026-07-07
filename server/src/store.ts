@@ -127,8 +127,12 @@ class JsonFileStore implements Store {
   }
 }
 
-export function createStore(): Store {
-  const url = process.env.DATABASE_URL;
-  if (url) return new PostgresStore(url);
+function jsonStore(): Store {
   return new JsonFileStore(path.join(process.cwd(), 'server', '.data', 'list.json'));
+}
+
+export function createStore(preferPostgres = true): Store {
+  const url = process.env.DATABASE_URL;
+  if (preferPostgres && url) return new PostgresStore(url);
+  return jsonStore();
 }

@@ -13,7 +13,7 @@ try {
   /* no .env file — env comes from the platform (e.g. Railway) */
 }
 
-const store = createStore();
+let store = createStore();
 const app = express();
 app.use(express.json());
 
@@ -76,15 +76,26 @@ if (existsSync(distDir)) {
 
 const port = Number(process.env.PORT) || 8080;
 
-store
-  .init()
-  .then(() => {
-    app.listen(port, () => {
-      console.log(`Asteria Sentinel server listening on :${port} (store: ${store.kind})`);
-      startIngestion();
-    });
-  })
-  .catch((err) => {
-    console.error('Store initialisation failed', err);
-    process.exit(1);
+async function boot() {
+  try {
+    await store.init();
+  } catch (err) {
+    // A bad/unreachable DATABASE_URL must not take the whole app down — fall
+    // back to the local store so news, dossier and the UI still serve.
+    console.error(`Store init failed (${store.kind}); falling back to json-file store`, err);
+    if (store.kind === 'postgres') {
+      store = createStore(false);
+      try {
+        await store.init();
+      } catch (err2) {
+        console.error('Fallback store init also failed', err2);
+      }
+    }
+  }
+  app.listen(port, () => {
+    console.log(`Asteria Sentinel server listening on :${port} (store: ${store.kind})`);
+    startIngestion();
   });
+}
+
+boot();
