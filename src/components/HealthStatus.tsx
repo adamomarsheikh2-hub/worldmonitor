@@ -89,16 +89,15 @@ export function HealthStatus() {
   return (
     <div className="health" ref={ref}>
       <button
-        className="healthbtn"
+        className={`healthbtn ${overall}`}
         onClick={() => setOpen((v) => !v)}
         title={overallLabel}
         aria-label={`Source health: ${overallLabel}`}
       >
-        <span className={`hdot ${overall}`} />
         Sources
       </button>
       {open && (
-        <div className="healthpop glass">
+        <div className="healthpop">
           <div className="healthhd">{overallLabel}</div>
           {rows.map((r) => (
             <div className="healthrow" key={r.name}>

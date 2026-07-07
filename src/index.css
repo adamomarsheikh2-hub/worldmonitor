@@ -83,6 +83,16 @@ body {
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   letter-spacing: -0.01em;
+  /* soft fade-in on mount so the route swap from the intro doesn't flash */
+  animation: appfade 0.26s ease both;
+}
+@keyframes appfade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* Entrance: the globe is handed off from the intro already in place, so the
@@ -180,6 +190,10 @@ body {
   flex-direction: column;
   gap: 3px;
   flex-shrink: 0;
+  cursor: pointer;
+}
+.wm:hover .wmk {
+  color: var(--navy);
 }
 .wmk {
   font-weight: 800;
@@ -422,6 +436,15 @@ body {
   border-color: var(--navyline);
   color: var(--navy);
 }
+/* subtle status tint on the button (no glowing dot) */
+.healthbtn.warn {
+  color: #c2a04e;
+  border-color: rgba(194, 160, 78, 0.4);
+}
+.healthbtn.down {
+  color: #bb755d;
+  border-color: rgba(187, 117, 93, 0.45);
+}
 .hdot {
   width: 8px;
   height: 8px;
@@ -452,6 +475,14 @@ body {
   border-radius: 16px;
   padding: 13px 15px;
   z-index: 60;
+  /* opaque so the content is readable over the globe */
+  background: var(--modalbg);
+  border: 1px solid var(--line);
+  box-shadow:
+    0 24px 60px -24px rgba(0, 0, 0, 0.6),
+    0 0 0 1px var(--line2);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   animation: modalin 0.18s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 .healthhd {

@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
 import { useClock } from '../hooks/useClock';
@@ -10,6 +11,7 @@ export function TopBar() {
   const { query, setQuery, region, setRegion, theme, toggleTheme, openList, saved, prio } = useApp();
   const { news } = useData();
   const clock = useClock();
+  const navigate = useNavigate();
 
   const globalNewsCount = news.length;
   const highPriCount = useMemo(
@@ -25,7 +27,16 @@ export function TopBar() {
 
   return (
     <header className="topbar glass">
-      <div className="wm">
+      <div
+        className="wm"
+        onClick={() => navigate('/')}
+        role="button"
+        tabIndex={0}
+        title="Back to intro"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') navigate('/');
+        }}
+      >
         <span className="wmk">Asteria Sentinel</span>
         <span className="wms">Strategic News &amp; Country Intelligence</span>
       </div>
