@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import * as d3 from 'd3';
 import { useApp } from '../state/AppContext';
+import { useData } from '../state/DataContext';
 import { COUNTRIES, SCORE_TIERS } from '../data/countries';
 import { GLOBE_THEME, NEUTRAL_TINT, fillFor, tierKey } from '../lib/scoring';
 import { anyConstraint, matchCountry } from '../lib/filters';
@@ -34,6 +35,16 @@ interface GlobeInstance {
 
 export function Globe() {
   const { theme, query, region, filters, selectCountry } = useApp();
+  const { wfviTier } = useData();
+
+  // WFVI alert tier overrides the static news tint for monitored countries, so
+  // high-flight-risk markets glow red on the globe (spec's alert-status map).
+  const wfviTierRef = useRef<Record<string, 'red' | 'yellow' | 'green'>>(wfviTier);
+  wfviTierRef.current = wfviTier;
+  const paint = (name: string, th: ThemeName): string => {
+    const tier = wfviTierRef.current[name];
+    return tier ? SCORE_TIERS[tier].tint : fillFor(name, th);
+  };
 
   const hostRef = useRef<HTMLDivElement>(null);
   const loadRef = useRef<HTMLDivElement>(null);
@@ -154,7 +165,7 @@ export function Globe() {
         .data(features as any[])
         .join('path')
         .attr('class', (d: any) => (COUNTRIES[d.properties.name] ? 'country prof' : 'country'))
-        .attr('fill', (d: any) => fillFor(d.properties.name, themeRef.current))
+        .attr('fill', (d: any) => paint(d.properties.name, themeRef.current))
         .attr('stroke', gt0.stroke)
         .attr('stroke-width', 0.5)
         .on('mouseenter', (_ev: any, d: any) => enter(d))
@@ -289,11 +300,21 @@ export function Globe() {
     g.grat.attr('stroke', gt.grat);
     g.cg
       .selectAll('path')
-      .attr('fill', (d: CountryFeature) => fillFor(d.properties.name, theme))
+      .attr('fill', (d: CountryFeature) => paint(d.properties.name, theme))
       .attr('stroke', gt.stroke);
     applyOpacity(g, filterRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [theme]);
+
+  // --- re-tint when live WFVI alert tiers arrive/change ---
+  useEffect(() => {
+    const g = inst.current;
+    if (!g) return;
+    g.cg
+      .selectAll('path')
+      .attr('fill', (d: CountryFeature) => paint(d.properties.name, themeRef.current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wfviTier]);
 
   // --- re-apply filter opacity on filter/query/region change ---
   useEffect(() => {

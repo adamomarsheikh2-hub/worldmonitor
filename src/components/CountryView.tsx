@@ -5,6 +5,7 @@ import { COUNTRIES, SCORE_TIERS } from '../data/countries';
 import { BRIEF } from '../data/uaeData';
 import { OPP_ORDER, SECTIONS } from '../lib/constants';
 import { actionDotHex, chartGeometry, toneCls } from '../lib/scoring';
+import { WfviPanel } from './WfviPanel';
 
 export function CountryView() {
   const { selected, section, setSection, oppCat, setOppCat, goGlobe } = useApp();
@@ -62,6 +63,8 @@ export function CountryView() {
             </div>
           </div>
         </div>
+
+        <WfviPanel country={selected} />
 
         {b && (
           <>

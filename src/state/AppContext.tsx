@@ -29,6 +29,7 @@ export interface AppState {
   saved: MarkMap;
   prio: MarkMap;
   listOpen: boolean;
+  intelOpen: boolean;
   toast: string | null;
 }
 
@@ -48,6 +49,8 @@ export interface AppActions {
   togglePrio: () => void;
   openList: () => void;
   closeList: () => void;
+  openIntel: () => void;
+  closeIntel: () => void;
   openFromList: (id: string) => void;
   openCountryFromNews: (name: string) => void;
 }
@@ -94,6 +97,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [saved, setSaved] = useState<MarkMap>(() => readJSON(LS_SAVED));
   const [prio, setPrio] = useState<MarkMap>(() => readJSON(LS_PRIO));
   const [listOpen, setListOpen] = useState(false);
+  const [intelOpen, setIntelOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -218,6 +222,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const openList = useCallback(() => setListOpen(true), []);
   const closeList = useCallback(() => setListOpen(false), []);
+  const openIntel = useCallback(() => setIntelOpen(true), []);
+  const closeIntel = useCallback(() => setIntelOpen(false), []);
 
   const openFromList = useCallback((id: string) => {
     setListOpen(false);
@@ -253,6 +259,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       saved,
       prio,
       listOpen,
+      intelOpen,
       toast,
       toggleTheme,
       selectCountry,
@@ -269,6 +276,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       togglePrio,
       openList,
       closeList,
+      openIntel,
+      closeIntel,
       openFromList,
       openCountryFromNews,
     }),
@@ -285,6 +294,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       saved,
       prio,
       listOpen,
+      intelOpen,
       toast,
       toggleTheme,
       selectCountry,
@@ -301,6 +311,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       togglePrio,
       openList,
       closeList,
+      openIntel,
+      closeIntel,
       openFromList,
       openCountryFromNews,
     ],

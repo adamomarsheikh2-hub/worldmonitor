@@ -4,7 +4,22 @@ import express, { type Request, type Response } from 'express';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { createStore, type Mark } from './store';
-import { getCountries, getEconomics, getNews, getStatus, startIngestion } from './ingest';
+import {
+  getAlerts,
+  getCountries,
+  getEconomics,
+  getFlows,
+  getLiveSnapshot,
+  getNews,
+  getPredictions,
+  getProfiles,
+  getStatus,
+  getTargets,
+  getTiers,
+  getWfvi,
+  startIngestion,
+  subscribe,
+} from './ingest';
 
 // Load a local .env in development; in production the platform injects env vars.
 try {
@@ -38,9 +53,74 @@ api.get('/countries', (_req: Request, res: Response) => {
   res.json(getCountries());
 });
 
-// Live source health (Google News, World Bank, Gemini) from real ingest results.
+// Live source health (news, World Bank, GDELT, policy, LLM) from ingest results.
 api.get('/status', (_req: Request, res: Response) => {
   res.json(getStatus());
+});
+
+// ---- Abu Dhabi Global Intelligence Platform ----
+// WFVI (Wealth Flight Vulnerability Index) per country, with sub-scores + trend.
+api.get('/wfvi', (_req: Request, res: Response) => {
+  res.json(getWfvi());
+});
+
+// Active alerts (Medium and above), ranked by severity.
+api.get('/alerts', (_req: Request, res: Response) => {
+  res.json(getAlerts());
+});
+
+// Prediction models: capital destinations + policy passage.
+api.get('/predictions', (_req: Request, res: Response) => {
+  res.json(getPredictions());
+});
+
+// Flight-Risk-ranked target list (family offices / UHNWIs).
+api.get('/targets', (_req: Request, res: Response) => {
+  res.json(getTargets());
+});
+
+// Per-country intelligence profiles (WFVI, policy events, sector mix, exposure).
+api.get('/profiles', (_req: Request, res: Response) => {
+  res.json(getProfiles());
+});
+
+// Target-market tiers with wealth-concentration figures.
+api.get('/tiers', (_req: Request, res: Response) => {
+  res.json(getTiers());
+});
+
+// Capital-flow links for the Sankey view.
+api.get('/flows', (_req: Request, res: Response) => {
+  res.json(getFlows());
+});
+
+// Live push (Server-Sent Events): server pushes WFVI + alerts on each refresh,
+// so the dashboard updates without polling.
+api.get('/stream', (req: Request, res: Response) => {
+  res.set({
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders?.();
+
+  const send = (event: string, data: unknown) => {
+    res.write(`event: ${event}\n`);
+    res.write(`data: ${JSON.stringify(data)}\n\n`);
+  };
+
+  // Seed the client with the current snapshot immediately.
+  send('snapshot', getLiveSnapshot());
+
+  const unsub = subscribe((snap) => send('snapshot', snap));
+  const heartbeat = setInterval(() => res.write(': ping\n\n'), 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    unsub();
+    res.end();
+  });
 });
 
 api.get('/list', async (_req: Request, res: Response) => {

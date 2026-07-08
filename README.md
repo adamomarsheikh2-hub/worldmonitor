@@ -53,6 +53,49 @@ it re-fetches). It **publishes real headlines immediately**, then upgrades them 
 the background. The frontend loads it via `DataProvider` (polling every 90s) and **falls back to the
 static fixtures** if the feed is empty or unreachable, so the UI is never blank.
 
+## Abu Dhabi Global Intelligence Platform
+
+On top of the country dossier, the app implements the free-data-buildable half of
+the *Abu Dhabi Global Intelligence Platform* technical spec — a wealth-migration
+and capital-flow monitor. Open it from the top-bar **Intelligence** button.
+
+- **WFVI (Wealth Flight Vulnerability Index)** — a live 0–100 score per
+  jurisdiction (`server/src/lib/wfvi.ts`), a weighted composite of four
+  sub-scores exactly per the spec: **Policy Risk 40% · Social Sentiment 25% ·
+  Corporate Restructuring 20% · Macro Stability 15%**, with alert thresholds
+  (Low/Medium/High/Critical), velocity (Δ) detection and a rolling trend line.
+- **Signal sources (all free / keyless):** Google News (per-jurisdiction,
+  UAE-lens scored) feeds Social + Corporate; **GDELT 2.0** tone/instability
+  (`providers/gdelt.ts`) feeds Macro Stability; **legislative/policy feeds**
+  (`providers/policy.ts`) — the official **UK Parliament Bills API** plus
+  targeted tax/wealth news — feed Policy Risk. Each policy item is run through a
+  heuristic version of the spec's NLP pipeline (classify type / severity /
+  affected wealth segment / passage probability).
+- **Target-market tiers** (`server/src/data/countries.ts`) — Tier 1 primary
+  outflow markets, Tier 2 competitor hubs, Tier 3 SPV/foundation jurisdictions,
+  each with the spec's wealth-concentration figures (UHNWI/HNWI populations, net
+  millionaire flow, key wealth structures).
+- **Prediction layer** (`server/src/lib/predict.ts`) — heuristic **Capital
+  Destination** (where outflow capital goes, and Abu Dhabi's competitive
+  position), **Policy Passage** (odds a pending policy is enacted), and a
+  Flight-Risk-ranked **Target List** of family offices / UHNWIs.
+- **Alerts + live push** — active alerts (Medium and above) surface in a
+  top-bar ticker and the dashboard; the server pushes fresh WFVI + alerts to the
+  client over **Server-Sent Events** (`GET /api/stream`), so the board updates
+  without polling. The globe re-tints monitored countries by alert level.
+- **Per-country intelligence panel** — the country dossier leads with the WFVI
+  gauge, sub-score breakdown, Abu Dhabi capital-destination position, classified
+  policy signals, domestic-wealth sector mix and sovereign-fund exposure.
+
+Endpoints: `/api/wfvi`, `/api/alerts`, `/api/predictions`, `/api/targets`,
+`/api/tiers`, `/api/flows`, `/api/profiles`, and the SSE `/api/stream`.
+
+> The wealth figures, target roster and Abu Dhabi exposure are curated/illustrative —
+> the spec sources those from licensed datasets (Henley, PitchBook, FINTRX,
+> Altrata) with no free API. The Bloomberg-grade real-time streaming stack
+> (Kafka/Flink/Neo4j, X firehose, licensed market/deal feeds) is out of scope
+> without a data budget; everything here runs on free/keyless sources.
+
 ## Backend & persistence
 
 The user's **My List** (bookmarks + high-priority flags, with a `note` column reserved for later) is

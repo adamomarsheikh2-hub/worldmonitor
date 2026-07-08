@@ -8,10 +8,13 @@ import { BookmarkIcon, SearchIcon } from './icons';
 import { HealthStatus } from './HealthStatus';
 
 export function TopBar() {
-  const { query, setQuery, region, setRegion, theme, toggleTheme, openList, saved, prio } = useApp();
-  const { news } = useData();
+  const { query, setQuery, region, setRegion, theme, toggleTheme, openList, openIntel, saved, prio } =
+    useApp();
+  const { news, alerts } = useData();
   const clock = useClock();
   const navigate = useNavigate();
+
+  const alertCount = alerts.length;
 
   const globalNewsCount = news.length;
   const highPriCount = useMemo(
@@ -68,6 +71,11 @@ export function TopBar() {
       </div>
 
       <div className="topr">
+        <button className="intelbtn" onClick={openIntel} title="Abu Dhabi Global Intelligence Platform">
+          <span className="intelbtn-dot" />
+          Intelligence
+          {alertCount > 0 && <span className="intelcount">{alertCount}</span>}
+        </button>
         <button className="listbtn" onClick={openList}>
           <BookmarkIcon />
           My List

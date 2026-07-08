@@ -8,6 +8,8 @@ import { Toast } from './components/Toast';
 import { CountryView } from './components/CountryView';
 import { NewsModal } from './components/NewsModal';
 import { MyListDrawer } from './components/MyListDrawer';
+import { AlertTicker } from './components/AlertTicker';
+import { IntelligenceView } from './components/IntelligenceView';
 
 export function App() {
   const { theme, view } = useApp();
@@ -17,6 +19,7 @@ export function App() {
       <div className="bgwash" />
 
       <TopBar />
+      <AlertTicker />
       <FilterBar />
       <Globe />
       <RightRail />
@@ -27,6 +30,7 @@ export function App() {
 
       <NewsModal />
       <MyListDrawer />
+      <IntelligenceView />
     </div>
   );
 }
