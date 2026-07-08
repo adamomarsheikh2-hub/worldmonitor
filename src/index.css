@@ -55,6 +55,10 @@
   --selbg: #0e1730;
   --seltext: #e9edf6;
   --wash: radial-gradient(120% 90% at 38% 22%, #17243e 0%, #0e1a30 46%, #0a1120 100%);
+  /* `--card` derives from `--surface`; it must be re-declared here so it
+     recomputes against the navy surface (otherwise it inherits the warm value
+     resolved at :root and renders white in dark mode). */
+  --card: var(--surface);
 }
 
 * {
@@ -2808,7 +2812,7 @@ body {
 }
 .ig-alert {
   text-align: left;
-  background: var(--card);
+  background: var(--surfaceH);
   border: 1px solid var(--line);
   border-left: 3px solid #f2a33c;
   border-radius: 10px;
@@ -2911,7 +2915,7 @@ body {
   gap: 10px;
 }
 .ig-tcard {
-  background: var(--card);
+  background: var(--surfaceH);
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 11px 12px;
@@ -2968,7 +2972,7 @@ body {
   display: block;
   width: 100%;
   text-align: left;
-  background: var(--card);
+  background: var(--surfaceH);
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 10px 12px;
@@ -3121,7 +3125,7 @@ body {
   grid-template-columns: 34px 1fr 260px;
   gap: 12px;
   align-items: center;
-  background: var(--card);
+  background: var(--surfaceH);
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 9px 12px;
