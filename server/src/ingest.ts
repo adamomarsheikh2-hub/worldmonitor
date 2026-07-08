@@ -7,6 +7,7 @@ import { COUNTRIES } from './data/countries';
 import { fetchNews } from './providers/googleNews';
 import { fetchEconomics } from './providers/worldbank';
 import { enrichNews, geminiEnabled } from './providers/gemini';
+import { fetchArticleText } from './providers/article';
 import { scoreArticle } from './lib/score';
 import { buildAgreements, buildIntelligence, buildSignals } from './lib/feeds';
 import type { CountryData, EconStats, NewsItem } from './types';
@@ -125,10 +126,14 @@ async function refresh(): Promise<void> {
     status.llm.enabled = geminiEnabled();
     if (geminiEnabled()) {
       let enriched = 0;
+      let withBody = 0;
       for (const item of news.slice(0, ENRICH_TOP)) {
         if (enrichCache.has(item.id)) continue;
         if (enriched >= MAX_NEW_ENRICH) break;
-        const patch = await enrichNews(item);
+        // Best-effort article body so the LLM analyses real content, not just the headline.
+        const articleText = item.url ? await fetchArticleText(item.url) : null;
+        if (articleText) withBody += 1;
+        const patch = await enrichNews(item, articleText);
         if (patch) {
           enrichCache.set(item.id, patch);
           Object.assign(item, patch);
@@ -147,7 +152,9 @@ async function refresh(): Promise<void> {
       }
       if (enriched > 0) {
         cache.updatedAt = Date.now();
-        console.log(`[ingest] enriched ${enriched} items (${enrichCache.size} cached)`);
+        console.log(
+          `[ingest] enriched ${enriched} items (${withBody} with article body, ${enrichCache.size} cached)`,
+        );
       }
     }
   } finally {

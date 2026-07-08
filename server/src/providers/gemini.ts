@@ -56,11 +56,16 @@ export function geminiEnabled(): boolean {
   return !!process.env.GEMINI_API_KEY;
 }
 
-function buildPrompt(item: NewsItem): string {
-  return [
+function buildPrompt(item: NewsItem, articleText?: string | null): string {
+  const hasBody = !!articleText && articleText.length > 0;
+  const lines = [
     'You are a strategic-intelligence analyst for a UAE sovereign / family-office principal.',
-    'You are given ONLY a news headline (no full article body). Analyze it through the UAE lens.',
-    'Do NOT invent specific facts, figures, names or quotes beyond what the headline supports.',
+    hasBody
+      ? 'Analyze the article below through the UAE lens, grounded strictly in its content.'
+      : 'You are given ONLY a news headline (no article body). Analyze it through the UAE lens.',
+    hasBody
+      ? 'Base every field on the article; do not invent facts beyond it.'
+      : 'Do NOT invent specific facts, figures, names or quotes beyond what the headline supports.',
     'Be concise, factual and professional. No preamble.',
     '',
     `Headline: "${item.headline}"`,
@@ -68,22 +73,35 @@ function buildPrompt(item: NewsItem): string {
     `Country: ${item.country}`,
     `Category: ${item.category}`,
     `Detected sectors: ${item.sectors.join(', ')}`,
+  ];
+  if (hasBody) {
+    lines.push('', 'Article body (may be truncated):', articleText.slice(0, 6000));
+  }
+  lines.push(
     '',
     'Return JSON with:',
     '- summary: one crisp sentence restating the development.',
-    '- detail: 1-2 sentences of context/implication, headline-grounded.',
+    hasBody
+      ? '- detail: 1-2 sentences of the key context/implication from the article.'
+      : '- detail: 1-2 sentences of context/implication, headline-grounded.',
     '- why: why it matters to the UAE specifically (1-2 sentences).',
     '- opportunity: one concrete opportunity for UAE capital/entities.',
     '- risk: the key risk or watch-item for the UAE (one sentence).',
     '- actionLine: short recommended next step (max ~10 words).',
     '- relevance, deal, riskLevel, marketImpact: rate High/Medium/Low from the UAE perspective.',
     '- action: one of Invest, Partner, Contact, Monitor, Urgent Review, Avoid.',
-  ].join('\n');
+  );
+  return lines.join('\n');
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function callGemini(item: NewsItem, key: string, model: string): Promise<Enrichment | null> {
+async function callGemini(
+  item: NewsItem,
+  key: string,
+  model: string,
+  articleText?: string | null,
+): Promise<Enrichment | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25000);
   try {
@@ -92,7 +110,7 @@ async function callGemini(item: NewsItem, key: string, model: string): Promise<E
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
       body: JSON.stringify({
-        contents: [{ parts: [{ text: buildPrompt(item) }] }],
+        contents: [{ parts: [{ text: buildPrompt(item, articleText) }] }],
         generationConfig: {
           responseMimeType: 'application/json',
           responseSchema: RESPONSE_SCHEMA,
@@ -118,15 +136,18 @@ async function callGemini(item: NewsItem, key: string, model: string): Promise<E
 }
 
 /** Enrich one item via Gemini (one 429 retry with backoff). Returns null on failure. */
-export async function enrichNews(item: NewsItem): Promise<Partial<NewsItem> | null> {
+export async function enrichNews(
+  item: NewsItem,
+  articleText?: string | null,
+): Promise<Partial<NewsItem> | null> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return null;
   const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite';
 
-  let e = await callGemini(item, key, model);
+  let e = await callGemini(item, key, model, articleText);
   if (!e) {
     await sleep(12000); // back off past the per-minute limit, retry once
-    e = await callGemini(item, key, model);
+    e = await callGemini(item, key, model, articleText);
   }
   if (!e) return null;
 

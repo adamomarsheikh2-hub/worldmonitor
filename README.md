@@ -38,6 +38,10 @@ The backend ingests **real data** from free/keyless sources and serves it to the
   Gemini (`server/src/providers/gemini.ts`) with genuine written analysis: Full Detail, Why-it-matters,
   Opportunity, Risk, recommended action, and refined levels. Cached by item id, throttled under the
   free-tier RPM. Without a key it falls back to templated rule-based prose.
+- **Article-body extraction** — before the LLM pass, `server/src/providers/article.ts` resolves the
+  Google News redirect to the publisher URL and readability-extracts the article body so Gemini
+  analyses real content, not just the headline. Best-effort (~half of publishers allow it; paywalled /
+  bot-blocked ones fall back to headline-only).
 - **Per-country dossier** — Live Market Signals, Financial Centre Intelligence and Agreements are built
   from targeted per-country news (`server/src/lib/feeds.ts`).
 - **Economics** — World Bank Open Data for real GDP, GDP growth and FDI, overlaid on the Market
