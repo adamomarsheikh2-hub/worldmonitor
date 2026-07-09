@@ -54,6 +54,18 @@ export function HealthStatus() {
           ts: status.news.lastOk,
         },
         {
+          name: 'Policy · Legislative feeds',
+          tone: status.policy?.ok ? 'ok' : 'warn',
+          label: status.policy?.ok ? 'Operational' : 'Limited',
+          ts: status.policy?.lastOk ?? null,
+        },
+        {
+          name: 'Instability · GDELT',
+          tone: status.gdelt?.ok ? 'ok' : 'warn',
+          label: status.gdelt?.ok ? 'Operational' : 'Fallback',
+          ts: status.gdelt?.lastOk ?? null,
+        },
+        {
           name: 'Economics · World Bank',
           tone: status.economics.ok ? 'ok' : 'down',
           label: status.economics.ok ? 'Operational' : 'Unavailable',

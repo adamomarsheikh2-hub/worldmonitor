@@ -1,4 +1,5 @@
 import { useApp } from './state/AppContext';
+import { useData } from './state/DataContext';
 import { TopBar } from './components/TopBar';
 import { FilterBar } from './components/FilterBar';
 import { Globe } from './components/Globe';
@@ -13,9 +14,12 @@ import { IntelligenceView } from './components/IntelligenceView';
 
 export function App() {
   const { theme, view } = useApp();
+  const { alerts } = useData();
 
   return (
-    <div className={`app ${theme === 'navy' ? 'navy' : ''}`}>
+    <div
+      className={`app ${theme === 'navy' ? 'navy' : ''} ${alerts.length ? 'has-alerts' : ''}`}
+    >
       <div className="bgwash" />
 
       <TopBar />

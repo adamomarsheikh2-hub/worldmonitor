@@ -2550,14 +2550,14 @@ body {
   }
 }
 
-/* Alert ticker strip — floats just below the filter row, over the globe
-   column (clear of the right-hand news rail). */
+/* Alert ticker strip — a full-width bar docked directly under the top bar. The
+   filter row and news rail shift down (via .app.has-alerts) to make room. */
 .alertticker {
   position: absolute;
-  top: 138px;
+  top: 90px;
   left: 26px;
-  right: 418px;
-  z-index: 21;
+  right: 26px;
+  z-index: 24;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2571,13 +2571,15 @@ body {
   cursor: pointer;
   overflow: hidden;
   font-family: inherit;
-  animation: chrometop 0.5s both 0.32s;
+  animation: chrometop 0.5s both 0.22s;
   box-shadow: 0 12px 30px -18px rgba(0, 0, 0, 0.55);
 }
-@media (max-width: 1180px) {
-  .alertticker {
-    right: 26px;
-  }
+/* When the alert bar is present, drop the filter row + rail below it. */
+.app.has-alerts .subbar {
+  top: 130px;
+}
+.app.has-alerts .rail {
+  top: 132px;
 }
 .at-label {
   display: flex;
