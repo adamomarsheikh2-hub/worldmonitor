@@ -2,6 +2,7 @@
 // Renders the live WFVI board, alert stack, capital-destination and
 // policy-passage predictions, the Flight-Risk target list and capital-flow
 // links, all driven by the backend intelligence layer (spec §3, §5, §6, §7).
+import { useState } from 'react';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
 import type {
@@ -253,6 +254,8 @@ function FlowBoard({ flows }: { flows: FlowLink[] }) {
 export function IntelligenceView() {
   const { intelOpen, closeIntel, selectCountry } = useApp();
   const { wfvi, alerts, predictions, targets, tiers, flows, updatedAt, live } = useData();
+  const [q, setQ] = useState('');
+  const [tierSel, setTierSel] = useState<'all' | 'alerts' | 0 | 1 | 2 | 3>('all');
 
   if (!intelOpen) return null;
 
@@ -263,6 +266,28 @@ export function IntelligenceView() {
 
   const ago = updatedAt ? `${Math.max(0, Math.round((Date.now() - updatedAt) / 60000))} min ago` : '—';
   const critical = alerts.filter((a) => a.level === 'Critical' || a.level === 'High').length;
+
+  // ---- Search + tier filtering across every panel ----
+  const ql = q.trim().toLowerCase();
+  const alertCountries = new Set(alerts.map((a) => a.country));
+  const tierByCountry = new Map(wfvi.map((w) => [w.country, w.tier]));
+  const tierOf = (name: string) => tierByCountry.get(name) ?? 1;
+  const nameHit = (name: string) => !ql || name.toLowerCase().includes(ql);
+  const tierHit = (name: string, tier: number) =>
+    tierSel === 'all' || (tierSel === 'alerts' ? alertCountries.has(name) : tier === tierSel);
+  const keep = (name: string, tier: number) => nameHit(name) && tierHit(name, tier);
+  const filtering = ql !== '' || tierSel !== 'all';
+
+  const fAlerts = alerts.filter((a) => keep(a.country, a.tier));
+  const fTiers = tiers
+    .map((g) => ({ ...g, countries: g.countries.filter((c) => keep(c.name, g.tier)) }))
+    .filter((g) => g.countries.length > 0);
+  const fTargets = targets.filter(
+    (t) => (nameHit(t.name) || nameHit(t.country)) && tierHit(t.country, t.tier),
+  );
+  const fCapDest = (predictions?.capitalDestinations ?? []).filter((d) => keep(d.origin, tierOf(d.origin)));
+  const fPolicy = (predictions?.policyPassage ?? []).filter((p) => keep(p.country, tierOf(p.country)));
+  const fFlows = flows.filter((f) => nameHit(f.source) || nameHit(f.target));
 
   return (
     <div className="ig-overlay">
@@ -298,6 +323,47 @@ export function IntelligenceView() {
           </div>
         </div>
 
+        <div className="ig-filters">
+          <label className="ig-search">
+            <span className="ig-search-icon">⌕</span>
+            <input
+              type="text"
+              placeholder="Search countries, entities…"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+            {q && (
+              <button className="ig-search-clear" onClick={() => setQ('')} aria-label="Clear search">
+                ×
+              </button>
+            )}
+          </label>
+          <div className="ig-fchips">
+            {(
+              [
+                ['all', 'All'],
+                ['alerts', 'In Alert'],
+                [1, 'Tier 1'],
+                [2, 'Tier 2'],
+                [3, 'Tier 3'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={String(k)}
+                className={`ig-fchip ${tierSel === k ? 'on' : ''}`}
+                onClick={() => setTierSel(k)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {filtering && (
+            <span className="ig-filter-count">
+              {fTiers.reduce((n, g) => n + g.countries.length, 0)} match
+            </span>
+          )}
+        </div>
+
         {!live && (
           <div className="ig-warming">
             Acquiring global intelligence — the first ingest cycle is running. Live WFVI, alerts and
@@ -311,7 +377,7 @@ export function IntelligenceView() {
               <span>Alert Board</span>
               <span className="ig-panel-sub">WFVI threshold + velocity triggers</span>
             </div>
-            <AlertBoard alerts={alerts} onOpen={openCountry} />
+            <AlertBoard alerts={fAlerts} onOpen={openCountry} />
           </section>
 
           <section className="ig-panel ig-span2">
@@ -319,7 +385,11 @@ export function IntelligenceView() {
               <span>Wealth Flight Vulnerability Index — by target-market tier</span>
               <span className="ig-panel-sub">0.40 Policy · 0.25 Social · 0.20 Corporate · 0.15 Macro</span>
             </div>
-            <TierBoard tiers={tiers} wfvi={wfvi} onOpen={openCountry} />
+            {fTiers.length ? (
+              <TierBoard tiers={fTiers} wfvi={wfvi} onOpen={openCountry} />
+            ) : (
+              <div className="ig-empty">No jurisdictions match the current filter.</div>
+            )}
           </section>
 
           <section className="ig-panel">
@@ -327,7 +397,7 @@ export function IntelligenceView() {
               <span>Capital Destination Prediction</span>
               <span className="ig-panel-sub">Where outflow capital is heading — Abu Dhabi's position</span>
             </div>
-            <CapitalDest items={predictions?.capitalDestinations ?? []} />
+            <CapitalDest items={fCapDest} />
           </section>
 
           <section className="ig-panel">
@@ -335,7 +405,7 @@ export function IntelligenceView() {
               <span>Policy Passage Prediction</span>
               <span className="ig-panel-sub">Likelihood pending wealth policy is enacted</span>
             </div>
-            <PolicyPassageList items={predictions?.policyPassage ?? []} />
+            <PolicyPassageList items={fPolicy} />
           </section>
 
           <section className="ig-panel ig-span2">
@@ -343,7 +413,7 @@ export function IntelligenceView() {
               <span>Target List — Flight Risk &amp; Expansion Propensity</span>
               <span className="ig-panel-sub">Family offices / UHNWIs ranked (illustrative roster)</span>
             </div>
-            <TargetList targets={targets} onOpen={openCountry} />
+            <TargetList targets={fTargets} onOpen={openCountry} />
           </section>
 
           <section className="ig-panel ig-span2">
@@ -351,7 +421,7 @@ export function IntelligenceView() {
               <span>Estimated Capital Flows</span>
               <span className="ig-panel-sub">Origin → destination, weighted by WFVI &amp; migration corridors</span>
             </div>
-            <FlowBoard flows={flows} />
+            <FlowBoard flows={fFlows} />
           </section>
         </div>
       </div>

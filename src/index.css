@@ -2830,6 +2830,90 @@ body {
   color: var(--muted);
   font-size: 12.5px;
 }
+
+/* Dashboard search + tier filter */
+.ig-filters {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+.ig-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  padding: 8px 14px;
+  min-width: 240px;
+  flex: 1;
+  max-width: 340px;
+  transition: border-color 0.16s;
+}
+.ig-search:focus-within {
+  border-color: var(--navyline);
+}
+.ig-search-icon {
+  color: var(--faint);
+  font-size: 15px;
+}
+.ig-search input {
+  border: none;
+  background: none;
+  outline: none;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  width: 100%;
+}
+.ig-search input::placeholder {
+  color: var(--faint);
+}
+.ig-search-clear {
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.ig-fchips {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.ig-fchip {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 7px 14px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.ig-fchip:hover {
+  border-color: var(--navyline);
+  color: var(--ink);
+}
+.ig-fchip.on {
+  background: var(--navy);
+  border-color: var(--navy);
+  color: #fff;
+}
+.navy .ig-fchip.on {
+  color: #0c1526;
+}
+.ig-filter-count {
+  font-size: 11.5px;
+  color: var(--faint);
+  font-weight: 600;
+}
 .ig-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
