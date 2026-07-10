@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { COUNTRIES } from '../data/countries';
+import { isMonitored } from '../data/monitored';
 import { LS_PRIO, LS_SAVED, LS_THEME, type SectionKey } from '../lib/constants';
 import type { OppCategory, ThemeName } from '../types';
 import * as api from '../services/api';
@@ -145,14 +146,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const openCountry = useCallback((name: string) => {
     setView('country');
     setSelected(name);
-    setSectionState('opportunities');
+    // Static countries lead with Opportunities; monitored-only ones lead with
+    // Live Market Signals (no static opportunities fixture).
+    setSectionState(COUNTRIES[name] ? 'opportunities' : 'signals');
     setOppCatState('Companies');
   }, []);
 
   const selectCountry = useCallback(
     (name: string) => {
-      // Profiled countries open the dossier; others flash a transient toast.
-      if (COUNTRIES[name]) {
+      // Any monitored jurisdiction opens the dossier; others flash a toast.
+      if (COUNTRIES[name] || isMonitored(name)) {
         setToast(null);
         openCountry(name);
       } else {
@@ -232,7 +235,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const openCountryFromNews = useCallback(
     (name: string) => {
-      if (!COUNTRIES[name]) return;
+      if (!COUNTRIES[name] && !isMonitored(name)) return;
       setNewsId(null);
       openCountry(name);
     },

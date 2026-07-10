@@ -3,6 +3,7 @@ import * as d3 from 'd3';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
 import { COUNTRIES, SCORE_TIERS } from '../data/countries';
+import { MONITORED } from '../data/monitored';
 import { GLOBE_THEME, NEUTRAL_TINT, fillFor, tierKey } from '../lib/scoring';
 import { anyConstraint, matchCountry } from '../lib/filters';
 import { globeHandoff } from '../lib/globeHandoff';
@@ -105,17 +106,22 @@ export function Globe() {
 
     const enter = (d: CountryFeature) => {
       const g = inst.current;
-      if (g) g.hover = d.properties.name;
-      const k = tierKey(d.properties.name);
-      const t = k ? SCORE_TIERS[k] : null;
-      const prof = !!COUNTRIES[d.properties.name];
+      const name = d.properties.name;
+      if (g) g.hover = name;
+      // Prefer the live WFVI alert tier for the tooltip dot; fall back to the
+      // static news tier.
+      const tier = wfviTierRef.current[name] ?? tierKey(name);
+      const t = tier ? SCORE_TIERS[tier] : null;
+      const monitored = !!COUNTRIES[name] || !!MONITORED[name];
       if (tipRef.current) tipRef.current.classList.add('show');
       if (tipDotRef.current) tipDotRef.current.style.background = t ? t.tint : NEUTRAL_TINT;
-      if (tipNameRef.current) tipNameRef.current.textContent = d.properties.name;
+      if (tipNameRef.current) tipNameRef.current.textContent = name;
       if (tipSubRef.current) {
-        tipSubRef.current.textContent = t
-          ? t.label + (prof ? ' · click to open' : ' · no profile')
-          : 'No data';
+        tipSubRef.current.textContent = monitored
+          ? 'Monitored · click to open'
+          : t
+            ? `${t.label} · no profile`
+            : 'No data';
       }
     };
 
@@ -164,7 +170,9 @@ export function Globe() {
       cg.selectAll('path')
         .data(features as any[])
         .join('path')
-        .attr('class', (d: any) => (COUNTRIES[d.properties.name] ? 'country prof' : 'country'))
+        .attr('class', (d: any) =>
+          COUNTRIES[d.properties.name] || MONITORED[d.properties.name] ? 'country prof' : 'country',
+        )
         .attr('fill', (d: any) => paint(d.properties.name, themeRef.current))
         .attr('stroke', gt0.stroke)
         .attr('stroke-width', 0.5)

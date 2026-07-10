@@ -300,21 +300,18 @@ async function refresh(): Promise<void> {
       }
 
       // --- Per-country dossier (signals / intelligence / agreements) ---
-      // Heavier queries only for Tier 1 & 2 to bound cycle time.
-      if (c.tier === 1 || c.tier === 2 || c.tier === 0) {
-        try {
-          const sig = await fetchNews(`${c.term} ${SIGNAL_TERMS}`);
-          await sleep(THROTTLE_MS);
-          const intel = await fetchNews(`${c.term} ${INTEL_TERMS}`);
-          countryData[c.name] = {
-            signals: buildSignals(sig),
-            intelligence: buildIntelligence(intel),
-            agreements: buildAgreements(scoredAll),
-          };
-        } catch (err) {
-          console.error(`[ingest] dossier failed for ${c.name}`, err);
-        }
-      } else {
+      // Runs for every monitored jurisdiction so each opens with live feeds.
+      try {
+        const sig = await fetchNews(`${c.term} ${SIGNAL_TERMS}`);
+        await sleep(THROTTLE_MS);
+        const intel = await fetchNews(`${c.term} ${INTEL_TERMS}`);
+        countryData[c.name] = {
+          signals: buildSignals(sig),
+          intelligence: buildIntelligence(intel),
+          agreements: buildAgreements(scoredAll),
+        };
+      } catch (err) {
+        console.error(`[ingest] dossier failed for ${c.name}`, err);
         countryData[c.name] = {
           signals: buildSignals([]),
           intelligence: buildIntelligence([]),

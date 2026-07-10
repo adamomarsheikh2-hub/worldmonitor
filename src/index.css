@@ -1395,6 +1395,15 @@ body {
   font-weight: 500;
   margin-bottom: 18px;
 }
+.secempty {
+  font-size: 12.5px;
+  color: var(--faint);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px 18px;
+  line-height: 1.5;
+}
 
 /* chips */
 .chips {
