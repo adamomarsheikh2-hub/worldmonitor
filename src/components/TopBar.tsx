@@ -66,13 +66,12 @@ export function TopBar() {
         <HealthStatus />
         <button className="themebtn" onClick={toggleTheme}>
           <span className="themesw" />
-          {theme === 'navy' ? 'Navy' : 'Warm'}
+          {theme === 'navy' ? 'Dark' : 'Light'}
         </button>
       </div>
 
       <div className="topr">
         <button className="intelbtn" onClick={openIntel} title="Abu Dhabi Global Intelligence Platform">
-          <span className="intelbtn-dot" />
           Intelligence
           {alertCount > 0 && <span className="intelcount">{alertCount}</span>}
         </button>

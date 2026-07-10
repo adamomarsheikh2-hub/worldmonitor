@@ -1,7 +1,7 @@
 // Scoring, tier and tone helpers — ports of the prototype's Component methods.
 import { ACTION_TONE } from '../data/uaeData';
 import { COUNTRIES, GLOBE_SCORES, SCORE_TIERS } from '../data/countries';
-import type { Level, ThemeName, TierKey } from '../types';
+import type { Level, NewsItem, ThemeName, TierKey } from '../types';
 
 /** Fallback tint for countries with no score at all. */
 export const NEUTRAL_TINT = '#A9A296';
@@ -9,6 +9,7 @@ export const NEUTRAL_TINT = '#A9A296';
 /** Suggested-action → action-badge CSS class. */
 export const ACTCLS: Record<string, string> = {
   Invest: 'act-green',
+  Allocate: 'act-teal',
   Partner: 'act-green',
   Contact: 'act-green',
   Monitor: 'act-yellow',
@@ -18,6 +19,17 @@ export const ACTCLS: Record<string, string> = {
 
 export function actClass(action: string): string {
   return ACTCLS[action] ?? 'act-navy';
+}
+
+/**
+ * The action shown in the feed. High-conviction items keep the strong "Invest"
+ * call; lower-priority items that still deserve some resources are shown as
+ * "Allocate" instead of over-using "Invest".
+ */
+export function displayAction(n: NewsItem): string {
+  if (n.action !== 'Invest') return n.action;
+  const important = n.score >= 80 || n.relevance === 'High' || n.tags.includes('high');
+  return important ? 'Invest' : 'Allocate';
 }
 
 /** News numeric score → tier bucket. */

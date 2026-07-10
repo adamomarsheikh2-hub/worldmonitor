@@ -295,7 +295,7 @@ async function refresh(): Promise<void> {
       // --- Capital destination prediction (for outflow / elevated countries) ---
       let capDest: CapitalDestination | null = null;
       if (c.wealth.flowDir === 'outflow' || wfvi.wfvi >= 55) {
-        capDest = predictCapitalDestination(c.name, wfvi.wfvi);
+        capDest = predictCapitalDestination(c.name);
         capitalDestinations.push(capDest);
       }
 
@@ -377,9 +377,13 @@ async function refresh(): Promise<void> {
     if (Object.keys(countryData).length > 0) cache.countries = countryData;
     cache.wfvi = wfviResults.sort((a, b) => b.wfvi - a.wfvi);
     cache.alerts = alerts;
-    cache.capitalDestinations = capitalDestinations.sort(
-      (a, b) => b.abuDhabi.probability - a.abuDhabi.probability,
-    );
+    // Ordered by how much capital is actually in motion (origin outflow size),
+    // not by how much of it flows to Abu Dhabi.
+    cache.capitalDestinations = capitalDestinations.sort((a, b) => {
+      const am = COUNTRY_BY_NAME[a.origin]?.wealth.flowMagnitude ?? 0;
+      const bm = COUNTRY_BY_NAME[b.origin]?.wealth.flowMagnitude ?? 0;
+      return bm - am;
+    });
     cache.policyPassage = policyPassage;
     cache.targets = targets;
     cache.profiles = profiles;

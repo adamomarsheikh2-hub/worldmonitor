@@ -3,7 +3,7 @@ import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
 import { COUNTRIES } from '../data/countries';
 import { UPCOMING, UPDATES } from '../lib/constants';
-import { actClass, tierFromScore, tintHex } from '../lib/scoring';
+import { actClass, displayAction, tierFromScore, tintHex } from '../lib/scoring';
 import { matchNews } from '../lib/filters';
 
 export function RightRail() {
@@ -55,7 +55,7 @@ export function RightRail() {
               </div>
               <div className="himeta">
                 <span className="himi">
-                  UAE <b>{n.relevance}</b>
+                  Relevance <b>{n.relevance}</b>
                 </span>
                 <span className="himi">
                   Deal <b>{n.deal}</b>
@@ -65,9 +65,9 @@ export function RightRail() {
                 </span>
               </div>
               <div className="hiaction">
-                <span className={`act ${actClass(n.action)}`}>
+                <span className={`act ${actClass(displayAction(n))}`}>
                   <span className="actd" />
-                  {n.action}
+                  {displayAction(n)}
                 </span>
                 <span className="hiarrow">→</span>
               </div>
@@ -75,7 +75,7 @@ export function RightRail() {
           ))}
           {hi.length === 0 && (
             <div className="opnote" style={{ marginTop: 4 }}>
-              No items match the active UAE filters.
+              No items match the active filters.
             </div>
           )}
         </div>

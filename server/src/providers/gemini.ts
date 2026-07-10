@@ -20,7 +20,7 @@ export interface Enrichment {
 }
 
 const LEVEL_ENUM = ['High', 'Medium', 'Low'];
-const ACTION_ENUM = ['Invest', 'Partner', 'Contact', 'Monitor', 'Urgent Review', 'Avoid'];
+const ACTION_ENUM = ['Invest', 'Allocate', 'Partner', 'Contact', 'Monitor', 'Urgent Review', 'Avoid'];
 
 const RESPONSE_SCHEMA = {
   type: 'object',
@@ -59,10 +59,12 @@ export function geminiEnabled(): boolean {
 function buildPrompt(item: NewsItem, articleText?: string | null): string {
   const hasBody = !!articleText && articleText.length > 0;
   const lines = [
-    'You are a strategic-intelligence analyst for a UAE sovereign / family-office principal.',
+    'You are an objective global financial-intelligence analyst serving institutional investors.',
+    'Produce fair, balanced, unbiased analysis. Do not favour any single country, fund or region;',
+    'weigh all parties even-handedly and note who benefits and who is exposed.',
     hasBody
-      ? 'Analyze the article below through the UAE lens, grounded strictly in its content.'
-      : 'You are given ONLY a news headline (no article body). Analyze it through the UAE lens.',
+      ? 'Analyze the article below, grounded strictly in its content.'
+      : 'You are given ONLY a news headline (no article body). Analyze it objectively.',
     hasBody
       ? 'Base every field on the article; do not invent facts beyond it.'
       : 'Do NOT invent specific facts, figures, names or quotes beyond what the headline supports.',
@@ -84,12 +86,13 @@ function buildPrompt(item: NewsItem, articleText?: string | null): string {
     hasBody
       ? '- detail: 1-2 sentences of the key context/implication from the article.'
       : '- detail: 1-2 sentences of context/implication, headline-grounded.',
-    '- why: why it matters to the UAE specifically (1-2 sentences).',
-    '- opportunity: one concrete opportunity for UAE capital/entities.',
-    '- risk: the key risk or watch-item for the UAE (one sentence).',
+    '- why: why it matters — its broader significance for the sector, market or region (1-2 sentences).',
+    '- opportunity: the principal opportunity or positive implication for investors (one sentence).',
+    '- risk: the key risk or watch-item (one sentence).',
     '- actionLine: short recommended next step (max ~10 words).',
-    '- relevance, deal, riskLevel, marketImpact: rate High/Medium/Low from the UAE perspective.',
-    '- action: one of Invest, Partner, Contact, Monitor, Urgent Review, Avoid.',
+    '- relevance, deal, riskLevel, marketImpact: rate High/Medium/Low objectively.',
+    '- action: Invest (high-conviction opportunity), Allocate (lower-priority but worth some resources),',
+    '  Partner, Contact, Monitor, Urgent Review, or Avoid.',
   );
   return lines.join('\n');
 }

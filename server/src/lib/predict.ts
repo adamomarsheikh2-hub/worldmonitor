@@ -46,12 +46,14 @@ export interface CapitalDestination {
   abuDhabi: { probability: number; rank: number };
 }
 
-/** Predict where an outflow country's capital is most likely to move. */
-export function predictCapitalDestination(origin: string, wfvi: number): CapitalDestination {
+/**
+ * Predict where an outflow country's capital is most likely to move, using
+ * observed migration-corridor affinities. Abu Dhabi is one destination among
+ * many and is ranked on the same honest basis — no home-market thumb on the
+ * scale.
+ */
+export function predictCapitalDestination(origin: string): CapitalDestination {
   const base = { ...(DEST_AFFINITY[origin] ?? DEFAULT_AFFINITY) };
-  // Abu Dhabi's pull scales with how acute the origin's flight risk is (higher
-  // WFVI => more capital in motion => more competitive opportunity for AD).
-  base[ABU_DHABI] = (base[ABU_DHABI] ?? 15) * (1 + (wfvi - 50) / 200);
 
   const total = Object.values(base).reduce((s, v) => s + v, 0);
   const shares = Object.entries(base)
@@ -157,8 +159,8 @@ export function buildTargetList(results: WfviResult[]): TargetEntity[] {
     const r = wfviByCountry.get(country);
     const cfg = COUNTRY_BY_NAME[country];
     if (!r) continue;
-    const dest = predictCapitalDestination(country, r.wfvi);
-    const uaePull = dest.abuDhabi.probability; // AD competitiveness for this origin
+    const dest = predictCapitalDestination(country);
+    const uaePull = dest.abuDhabi.probability; // AD share for this origin corridor
     for (const s of seeds) {
       const j = jitter(s.name);
       const flightRisk = clamp(Math.round(r.wfvi * 0.7 + 20 + j));

@@ -1,7 +1,7 @@
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
 import { COUNTRIES, SCORE_TIERS } from '../data/countries';
-import { actClass, levelScore, tierFromScore, tintHex } from '../lib/scoring';
+import { actClass, displayAction, levelScore, tierFromScore, tintHex } from '../lib/scoring';
 
 export function NewsModal() {
   const {
@@ -55,7 +55,7 @@ export function NewsModal() {
             </div>
             <div className="mscore">
               <div className="mscorev">{levelScore(n.relevance)}</div>
-              <div className="mscorek">UAE Relevance</div>
+              <div className="mscorek">Relevance</div>
             </div>
             <div className="mscore">
               <div className="mscorev">{levelScore(n.deal)}</div>
@@ -92,7 +92,7 @@ export function NewsModal() {
           <div className="mblock">
             <div className="mblabel">
               <span className="mbi" />
-              Why This Matters to the UAE
+              Why This Matters
             </div>
             <div className="mbtext">{n.why}</div>
           </div>
@@ -109,12 +109,12 @@ export function NewsModal() {
           </div>
 
           <div className="mactband">
-            <span className={`act ${actClass(n.action)}`}>
+            <span className={`act ${actClass(displayAction(n))}`}>
               <span className="actd" />
-              {n.action}
+              {displayAction(n)}
             </span>
             <div>
-              <div className="mabk">Recommended UAE Action</div>
+              <div className="mabk">Recommended Action</div>
               <div className="mabv">{n.actionLine}</div>
             </div>
           </div>

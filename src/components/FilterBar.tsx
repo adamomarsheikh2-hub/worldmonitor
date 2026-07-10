@@ -8,7 +8,7 @@ export function FilterBar() {
 
   return (
     <div className="subbar">
-      <span className="subbl">UAE Lens</span>
+      <span className="subbl">Signal Lens</span>
       <div className="fscroll">
         {UAE_FILTERS.map((f) => (
           <button

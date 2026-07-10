@@ -16,10 +16,7 @@ export function AlertTicker() {
 
   return (
     <button className="alertticker" onClick={openIntel} title="Open the Intelligence dashboard">
-      <span className="at-label">
-        <span className="at-pulse" />
-        LIVE ALERTS
-      </span>
+      <span className="at-label">LIVE ALERTS</span>
       <div className="at-scroll">
         <div className="at-track">
           {[...alerts, ...alerts].map((a, i) => (

@@ -150,27 +150,27 @@ export function scoreArticle(article: RawArticle, countryName: string): NewsItem
 
   const opportunity =
     action === 'Invest'
-      ? 'Potential co-investment or allocation angle for UAE sovereign and family capital.'
+      ? 'Potential co-investment or allocation angle for institutional capital.'
       : action === 'Partner'
-        ? 'Partnership or MoU opening for UAE entities to pursue.'
+        ? 'Partnership or MoU opening for strategic entities to pursue.'
         : action === 'Contact'
           ? 'Relationship or engagement opening at principal level.'
-          : `Watch for ${sectorPhrase} openings relevant to UAE strategy.`;
+          : `Watch for ${sectorPhrase} openings relevant to the sector.`;
 
   const risk =
     riskLevel === 'High'
-      ? 'Elevated risk — monitor for adverse impact on UAE exposure and competitive position.'
+      ? 'Elevated risk — monitor for adverse impact on exposure and competitive position.'
       : riskLevel === 'Medium'
         ? 'Some execution or competitive risk to weigh before acting.'
-        : 'Limited near-term risk to UAE positioning.';
+        : 'Limited near-term risk.';
 
   const actionLine =
     action === 'Invest'
       ? 'Assess allocation or co-investment participation.'
       : action === 'Partner'
-        ? 'Explore partnership or MoU with UAE entities.'
+        ? 'Explore partnership or MoU with strategic entities.'
         : action === 'Contact'
-          ? 'Initiate engagement via DIFC/ADGM channels.'
+          ? 'Initiate engagement through appropriate channels.'
           : action === 'Urgent Review'
             ? 'Review competitive/risk exposure promptly.'
             : 'Monitor for partnership or competitive impact.';
@@ -189,12 +189,12 @@ export function scoreArticle(article: RawArticle, countryName: string): NewsItem
     url: article.url || undefined,
     headline: article.title,
     summary: article.title,
-    detail: `${article.source} reports: ${article.title}. Surfaced through the UAE lens for its ${sectorPhrase} relevance to ${countryName}.`,
+    detail: `${article.source} reports: ${article.title}. Flagged for its ${sectorPhrase} significance in ${countryName}.`,
     relevance,
     deal: dealLevel,
     riskLevel,
     marketImpact,
-    why: `Signals ${sectorPhrase} activity in ${countryName} that is material to UAE strategic positioning and capital-deployment interests.`,
+    why: `Signals ${sectorPhrase} activity in ${countryName} with material implications for capital flows and strategic positioning in the sector.`,
     opportunity,
     risk,
     action,
