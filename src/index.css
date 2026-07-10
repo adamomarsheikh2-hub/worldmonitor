@@ -2514,6 +2514,66 @@ body {
   }
 }
 
+/* Progressive top-bar declutter so nothing overlaps on smaller screens. */
+@media (max-width: 1080px) {
+  .topbar {
+    gap: 12px;
+  }
+  .topmid {
+    gap: 8px;
+  }
+  .topr {
+    gap: 10px;
+  }
+  .tchips {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .topbar {
+    left: 14px;
+    right: 14px;
+    padding: 0 12px 0 16px;
+  }
+  .topmid {
+    justify-content: flex-start;
+  }
+  .search {
+    max-width: 150px;
+  }
+  .themebtn {
+    padding: 8px 10px;
+  }
+  .subbar,
+  .alertticker {
+    left: 14px;
+    right: 14px;
+  }
+}
+@media (max-width: 720px) {
+  .wmk {
+    font-size: 14px;
+  }
+  .search {
+    max-width: 120px;
+  }
+  .tdiv {
+    display: none;
+  }
+  .globe {
+    padding: 0;
+  }
+}
+@media (max-width: 560px) {
+  .search {
+    display: none;
+  }
+  .intelbtn,
+  .listbtn {
+    padding: 8px 11px;
+  }
+}
+
 /* ======================================================================
    Abu Dhabi Global Intelligence Platform — WFVI / alerts / predictions
    ====================================================================== */
@@ -3500,4 +3560,74 @@ body {
   .wf-block-split {
     grid-template-columns: 1fr;
   }
+}
+
+/* ======================================================================
+   Visual polish pass — cohesive depth, tier accents, smoother motion
+   ====================================================================== */
+
+/* Tier-coloured left accent on the high-impact feed cards, so the feed reads
+   as one traffic-light system at a glance. */
+.hicard {
+  box-shadow: inset 3px 0 0 var(--tier, transparent);
+  transition:
+    transform 0.18s cubic-bezier(0.2, 0.7, 0.2, 1),
+    box-shadow 0.18s,
+    background 0.18s;
+}
+.hicard:hover {
+  box-shadow:
+    inset 3px 0 0 var(--tier, transparent),
+    0 10px 26px -12px rgba(10, 18, 34, 0.4);
+  transform: translateY(-2px);
+}
+
+/* Intelligence dashboard: give panels a touch more depth and a crisp,
+   accented header rule. */
+.ig-panel {
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset;
+  transition: border-color 0.2s;
+}
+.ig-panel-hd {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.ig-panel-hd > span:first-child {
+  position: relative;
+  padding-left: 11px;
+}
+.ig-panel-hd > span:first-child::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #ff5a3c, #f2a33c);
+}
+/* Snappier, more premium cards across the dashboard. */
+.ig-alert,
+.ig-tcard,
+.ig-target {
+  transition:
+    transform 0.18s cubic-bezier(0.2, 0.7, 0.2, 1),
+    border-color 0.18s,
+    box-shadow 0.18s;
+}
+.ig-tcard:hover,
+.ig-alert:hover {
+  box-shadow: 0 10px 26px -14px rgba(10, 18, 34, 0.45);
+}
+
+/* Softer, consistent focus ring for keyboard users. */
+.hicard:focus-visible,
+.ig-tcard:focus-visible,
+.ig-alert:focus-visible,
+.ig-target:focus-visible,
+.intelbtn:focus-visible,
+.listbtn:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: 2px;
 }
