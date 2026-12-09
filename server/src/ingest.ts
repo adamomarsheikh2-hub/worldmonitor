@@ -41,9 +41,11 @@ const PER_COUNTRY = 6;
 const TOTAL_CAP = 60;
 const REFRESH_MS = 30 * 60 * 1000; // 30 min
 const THROTTLE_MS = 500; // politeness delay between fetches
-const ENRICH_TOP = 12; // only the top items get an LLM pass
-const MAX_NEW_ENRICH = 3; // new AI calls per 30-min refresh (OpenRouter free tier: 50/day)
-const ENRICH_RESERVE = 15; // daily requests kept back for briefs / chat
+const ENRICH_TOP = 24; // only the top items get an AI pass
+// New AI calls per 30-min refresh and requests kept back for briefs / chat,
+// scaled to the daily budget (50/day free tier vs 1,000/day with credits).
+const enrichPerRefresh = () => (llmInfo().limit >= 200 ? 12 : 3);
+const enrichReserve = () => Math.max(15, Math.round(llmInfo().limit * 0.3));
 const ENRICH_DELAY_MS = 3500; // under the free-tier 20 requests/minute
 const ENRICH_CACHE_CAP = 400;
 
@@ -375,8 +377,8 @@ async function refresh(): Promise<void> {
       let withBody = 0;
       for (const item of news.slice(0, ENRICH_TOP)) {
         if (enrichCache.has(item.id)) continue;
-        if (enriched >= MAX_NEW_ENRICH) break;
-        if (llmRemaining() <= ENRICH_RESERVE) break;
+        if (enriched >= enrichPerRefresh()) break;
+        if (llmRemaining() <= enrichReserve()) break;
         const articleText = item.url ? await fetchArticleText(item.url) : null;
         if (articleText) withBody += 1;
         const patch = await enrichNews(item, articleText);
