@@ -1,22 +1,29 @@
-// OpenRouter client (OpenAI-compatible chat completions) tuned for free models.
+// OpenRouter client (OpenAI-compatible chat completions).
 //
-// Free-model limits on OpenRouter: 20 requests/minute, and 50 requests/day for
-// accounts with < $10 of credits ever purchased (1,000/day at >= $10). This
-// client paces calls, keeps a daily budget that resets at 00:00 UTC, and walks
-// a fallback chain of models when one is down or rate-limited.
+// Default chain: a cheap paid model first (DeepSeek V4.1 Flash, ~$0.02 / $0.20
+// per million tokens in / out), then free models as backup. Free models are
+// capped by OpenRouter at 20 requests/minute and 50/day (1,000/day once >= $10
+// of credits have been bought); paid models have no platform cap, so the daily
+// limit here is purely a spending guard.
 //
 // Env:
 //   OPENROUTER_API_KEY      required to enable AI features
 //   OPENROUTER_MODELS       comma-separated fallback chain (default below)
-//   OPENROUTER_DAILY_LIMIT  requests/day to allow (default 45 — under the 50 cap)
+//   OPENROUTER_DAILY_LIMIT  requests/day to allow across all models (default 45)
 
 const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 
-// `openrouter/free` routes to whichever free model is available; the named
-// models are fallbacks if the router itself is busy.
-const DEFAULT_MODELS = ['openrouter/free', 'google/gemma-4-31b-it:free', 'meta/muse-ember-1.1:free'];
+const DEFAULT_MODELS = [
+  'deepseek/deepseek-v4.1-flash-1017',
+  'openrouter/free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'meta/muse-ember-1.1:free',
+];
 
-const MIN_GAP_MS = 3200; // stay under 20 requests/minute
+const FREE_GAP_MS = 3200; // free models: stay under 20 requests/minute
+const PAID_GAP_MS = 250;
+
+const isFree = (model: string) => model === 'openrouter/free' || model.endsWith(':free');
 
 export function llmEnabled(): boolean {
   return !!process.env.OPENROUTER_API_KEY;
@@ -36,7 +43,7 @@ function dailyLimit(): number {
 const utcDay = () => new Date().toISOString().slice(0, 10);
 let day = utcDay();
 let used = 0;
-let exhaustedDay: string | null = null; // provider said "daily limit reached"
+let freeExhaustedDay: string | null = null; // OpenRouter said the free-model daily cap is hit
 let nextSlot = 0;
 let lastModel: string | null = null;
 
@@ -45,19 +52,26 @@ function rollDay() {
   if (d !== day) {
     day = d;
     used = 0;
-    exhaustedDay = null;
+    freeExhaustedDay = null;
   }
 }
 
-/** Requests left today (0 when the provider has told us we're out). */
+/** Requests left today under the app's own daily limit. */
 export function llmRemaining(): number {
   rollDay();
-  if (exhaustedDay === day) return 0;
   return Math.max(0, dailyLimit() - used);
 }
 
 // Rolling diagnostics (since boot), exposed on /api/status.
-const stats = { calls: 0, ok: 0, failures: {} as Record<string, number>, routedTo: {} as Record<string, number> };
+const stats = {
+  calls: 0,
+  ok: 0,
+  costUsd: 0,
+  tokensIn: 0,
+  tokensOut: 0,
+  failures: {} as Record<string, number>,
+  routedTo: {} as Record<string, number>,
+};
 function fail(model: string, reason: string, detail = '') {
   stats.failures[reason] = (stats.failures[reason] ?? 0) + 1;
   console.warn(`[llm] ${model} failed: ${reason}${detail ? ` — ${detail.slice(0, 240)}` : ''}`);
@@ -67,10 +81,10 @@ export function llmInfo() {
   return { enabled: llmEnabled(), remaining: llmRemaining(), limit: dailyLimit(), model: lastModel, stats };
 }
 
-async function pace(): Promise<void> {
+async function pace(gapMs: number): Promise<void> {
   const now = Date.now();
   const wait = Math.max(0, nextSlot - now);
-  nextSlot = Math.max(now, nextSlot) + MIN_GAP_MS;
+  nextSlot = Math.max(now, nextSlot) + gapMs;
   if (wait) await new Promise((r) => setTimeout(r, wait));
 }
 
@@ -93,7 +107,9 @@ export async function chat(messages: ChatMessage[], opts: ChatOptions = {}): Pro
 
   for (const model of models()) {
     if (llmRemaining() <= 0) return null;
-    await pace();
+    const free = isFree(model);
+    if (free && freeExhaustedDay === day) continue;
+    await pace(free ? FREE_GAP_MS : PAID_GAP_MS);
     used += 1;
     stats.calls += 1;
     const controller = new AbortController();
@@ -111,17 +127,22 @@ export async function chat(messages: ChatMessage[], opts: ChatOptions = {}): Pro
           model,
           messages,
           temperature: opts.temperature ?? 0.35,
-          max_tokens: opts.maxTokens ?? 900,
+          // Paid model: answer directly, no hidden reasoning tokens to pay for.
+          // Free models mostly must reason: keep it short and out of the reply, and
+          // leave room so the answer itself isn't cut off.
+          max_tokens: free ? Math.max(opts.maxTokens ?? 900, 3000) : (opts.maxTokens ?? 900),
+          reasoning: free ? { effort: 'low', exclude: true } : { enabled: false },
+          usage: { include: true },
           ...(opts.json ? { response_format: { type: 'json_object' } } : {}),
         }),
       });
       if (res.status === 429) {
         const body = await res.text();
-        // Daily cap: stop for the rest of the UTC day. Per-minute cap: try the next model.
-        if (/per[- ]day|daily/i.test(body)) {
-          exhaustedDay = day;
+        // Free-model daily cap: skip free models for the rest of the UTC day.
+        if (free && /per[- ]day|daily/i.test(body)) {
+          freeExhaustedDay = day;
           console.warn('[llm] OpenRouter daily free-model limit reached');
-          return null;
+          continue;
         }
         fail(model, 'http 429', body);
         continue;
@@ -133,8 +154,12 @@ export async function chat(messages: ChatMessage[], opts: ChatOptions = {}): Pro
       const json = (await res.json()) as {
         model?: string;
         error?: { message?: string };
+        usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
         choices?: { finish_reason?: string; message?: { content?: string; reasoning?: string } }[];
       };
+      stats.tokensIn += json.usage?.prompt_tokens ?? 0;
+      stats.tokensOut += json.usage?.completion_tokens ?? 0;
+      stats.costUsd += json.usage?.cost ?? 0;
       const choice = json.choices?.[0];
       const text = choice?.message?.content?.trim();
       if (!text) {
