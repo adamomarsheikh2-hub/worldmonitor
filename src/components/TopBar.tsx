@@ -11,7 +11,7 @@ import { BookmarkIcon, SearchIcon } from './icons';
 import { HealthStatus } from './HealthStatus';
 
 export function TopBar() {
-  const { query, setQuery, region, setRegion, theme, toggleTheme, openList, openIntel, saved, prio, openPanel } =
+  const { query, setQuery, region, setRegion, theme, toggleTheme, openList, openIntel, saved, prio, openPanel, mode, setMode } =
     useApp();
   const { alerts } = useData();
   const { index } = useWorld();
@@ -55,6 +55,14 @@ export function TopBar() {
       </div>
 
       <TensionBadge />
+
+      <div className="modesw" role="tablist" aria-label="Mode">
+        {(['world', 'markets'] as const).map((m) => (
+          <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>
+            {t(`mode.${m}`)}
+          </button>
+        ))}
+      </div>
 
       <div className="topmid">
         <label className="search">

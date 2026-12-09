@@ -1,6 +1,6 @@
 // Wealth-flow intelligence — the command dashboard.
 // Renders the live WFVI board, alert stack, capital-destination and
-// policy-passage predictions, the Flight-Risk target list and capital-flow
+// policy-passage predictions and capital-flow
 // links, all driven by the backend intelligence layer (spec §3, §5, §6, §7).
 import { useState } from 'react';
 import { useApp } from '../state/AppContext';
@@ -10,7 +10,6 @@ import type {
   CapitalDestination,
   FlowLink,
   PolicyPassage,
-  TargetEntity,
   TierGroup,
   WfviResult,
 } from '../services/api';
@@ -46,16 +45,6 @@ function Sparkline({ points, color }: { points: number[]; color: string }) {
   );
 }
 
-function Meter({ value, color, label }: { value: number; color: string; label?: string }) {
-  return (
-    <div className="ig-meter" title={`${value}`}>
-      <div className="ig-meter-track">
-        <div className="ig-meter-fill" style={{ width: `${value}%`, background: color }} />
-      </div>
-      {label && <span className="ig-meter-lbl">{label}</span>}
-    </div>
-  );
-}
 
 function AlertBoard({ alerts, onOpen }: { alerts: Alert[]; onOpen: (c: string) => void }) {
   if (alerts.length === 0)
@@ -183,34 +172,6 @@ function PolicyPassageList({ items }: { items: PolicyPassage[] }) {
   );
 }
 
-function TargetList({ targets, onOpen }: { targets: TargetEntity[]; onOpen: (c: string) => void }) {
-  if (targets.length === 0) return <div className="ig-empty">Target list warming up…</div>;
-  return (
-    <div className="ig-targets">
-      {targets.map((t, i) => (
-        <div className="ig-target" key={t.name + i} onClick={() => onOpen(t.country)} role="button" tabIndex={0}>
-          <span className="ig-target-rank">{String(i + 1).padStart(2, '0')}</span>
-          <div className="ig-target-main">
-            <div className="ig-target-name">{t.name}</div>
-            <div className="ig-target-note">
-              <span className="ig-chip">{t.type}</span> {t.country} — {t.note}
-            </div>
-          </div>
-          <div className="ig-target-scores">
-            <div className="ig-ts">
-              <span>Flight</span>
-              <Meter value={t.flightRisk} color={wfviColor(t.flightRisk)} label={`${t.flightRisk}`} />
-            </div>
-            <div className="ig-ts">
-              <span>Expansion</span>
-              <Meter value={t.expansionPropensity} color="#37b26b" label={`${t.expansionPropensity}`} />
-            </div>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 function FlowBoard({ flows }: { flows: FlowLink[] }) {
   if (flows.length === 0) return <div className="ig-empty">No estimated capital flows yet.</div>;
@@ -250,7 +211,7 @@ function FlowBoard({ flows }: { flows: FlowLink[] }) {
 
 export function IntelligenceView() {
   const { intelOpen, closeIntel, selectCountry } = useApp();
-  const { wfvi, alerts, predictions, targets, tiers, flows, updatedAt, live } = useData();
+  const { wfvi, alerts, predictions, tiers, flows, updatedAt, live } = useData();
   const [q, setQ] = useState('');
   const [tierSel, setTierSel] = useState<'all' | 'alerts' | 0 | 1 | 2 | 3>('all');
 
@@ -279,9 +240,6 @@ export function IntelligenceView() {
   const fTiers = tiers
     .map((g) => ({ ...g, countries: g.countries.filter((c) => keep(c.name, g.tier)) }))
     .filter((g) => g.countries.length > 0);
-  const fTargets = targets.filter(
-    (t) => (nameHit(t.name) || nameHit(t.country)) && tierHit(t.country, t.tier),
-  );
   const fCapDest = (predictions?.capitalDestinations ?? []).filter((d) => keep(d.origin, tierOf(d.origin)));
   const fPolicy = (predictions?.policyPassage ?? []).filter((p) => keep(p.country, tierOf(p.country)));
   const fFlows = flows.filter((f) => nameHit(f.source) || nameHit(f.target));
@@ -403,14 +361,6 @@ export function IntelligenceView() {
               <span className="ig-panel-sub">Likelihood pending wealth policy is enacted</span>
             </div>
             <PolicyPassageList items={fPolicy} />
-          </section>
-
-          <section className="ig-panel ig-span2">
-            <div className="ig-panel-hd">
-              <span>Target List — Flight Risk &amp; Expansion Propensity</span>
-              <span className="ig-panel-sub">Family offices / UHNWIs ranked (illustrative roster)</span>
-            </div>
-            <TargetList targets={fTargets} onOpen={openCountry} />
           </section>
 
           <section className="ig-panel ig-span2">

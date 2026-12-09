@@ -1,0 +1,207 @@
+// Markets API.
+//   GET /api/markets                  → global snapshot + each country's index day change
+//   GET /api/markets/country/:iso3    → benchmark index (1y) + largest listed companies
+//   GET /api/stock/:symbol            → quote, 1y history, TradingView symbol, company news
+//   GET /api/stock/:symbol/ai?lang=   → AI note on what is moving the stock (cached 3h)
+import express, { type Request, type Response } from 'express';
+import { COMPANIES, COUNTRY_INDEX, SNAPSHOT } from './registry';
+import { SYMBOL_RE, history, quote, quotes, type Quote } from './yahoo';
+import { tvSymbol } from './tv';
+import { fetchNews } from '../providers/googleNews';
+import { chat, llmEnabled, parseJsonObject } from '../providers/llm';
+import { kvGet, kvSet } from '../world/persist';
+
+export const marketsRouter = express.Router();
+
+const brief = (q: Quote | null | undefined, name?: string) =>
+  q
+    ? {
+        symbol: q.symbol,
+        name: name ?? q.name,
+        price: q.price,
+        change: q.change,
+        changePct: q.changePct,
+        currency: q.currency,
+        stale: q.stale,
+        time: q.time,
+        spark: q.closes.slice(-5),
+      }
+    : null;
+
+// ---- snapshot, refreshed in the background ------------------------------------
+let snapshot: { groups: unknown[]; countries: Record<string, unknown>; updatedAt: number | null } = {
+  groups: [],
+  countries: {},
+  updatedAt: null,
+};
+
+async function refreshSnapshot(): Promise<void> {
+  const symbols = [
+    ...new Set([...SNAPSHOT.flatMap((g) => g.items.map((i) => i.symbol)), ...Object.values(COUNTRY_INDEX).map((i) => i.symbol)]),
+  ];
+  const q = await quotes(symbols, 6);
+  const groups = SNAPSHOT.map((g) => ({
+    key: g.key,
+    label: g.label,
+    items: g.items.map((i) => brief(q[i.symbol], i.name)).filter(Boolean),
+  }));
+  const countries: Record<string, unknown> = {};
+  for (const [iso3, inst] of Object.entries(COUNTRY_INDEX)) {
+    const b = brief(q[inst.symbol], inst.name);
+    if (b) countries[iso3] = b;
+  }
+  if (groups.some((g) => g.items.length)) snapshot = { groups, countries, updatedAt: Date.now() };
+}
+
+export function startMarkets(): void {
+  refreshSnapshot().catch((err) => console.error('[markets] snapshot failed', err));
+  setInterval(() => refreshSnapshot().catch((err) => console.error('[markets] snapshot failed', err)), 5 * 60 * 1000);
+}
+
+marketsRouter.get('/markets', (_req: Request, res: Response) => {
+  res.json(snapshot);
+});
+
+marketsRouter.get('/markets/country/:iso3', async (req: Request, res: Response) => {
+  const iso3 = String(req.params.iso3).toUpperCase();
+  const idx = COUNTRY_INDEX[iso3];
+  const list = COMPANIES[iso3] ?? [];
+  const [indexHist, q] = await Promise.all([idx ? history(idx.symbol) : Promise.resolve(null), quotes(list, 6)]);
+  res.json({
+    index: indexHist
+      ? {
+          ...brief(indexHist, idx!.name),
+          high52: indexHist.high52,
+          low52: indexHist.low52,
+          closes: indexHist.closes,
+          times: indexHist.times,
+        }
+      : null,
+    companies: list
+      .map((s) => {
+        const b = brief(q[s]);
+        return b ? { ...b, tv: tvSymbol(s, q[s]!.exchangeCode) } : null;
+      })
+      .filter(Boolean),
+  });
+});
+
+// ---- single stock -------------------------------------------------------------
+const newsCache = new Map<string, { at: number; items: unknown[] }>();
+
+async function companyNews(name: string) {
+  const key = name.toLowerCase();
+  const hit = newsCache.get(key);
+  if (hit && Date.now() - hit.at < 15 * 60 * 1000) return hit.items;
+  // Short company name works better as a news query ("NVIDIA Corporation" → "NVIDIA").
+  const short = name.replace(/,?\s+(Inc\.?|Corporation|Corp\.?|Limited|Ltd\.?|plc|PLC|AG|SE|S\.A\.|N\.V\.|Holdings?|Group|Co\.,?|A\/S|ASA|AB|PJSC|P\.J\.S\.C\.)\b.*$/i, '');
+  const raw = await fetchNews(`"${short}" (stock OR shares OR earnings OR deal OR CEO)`, 7);
+  const items = raw.slice(0, 15).map((a) => ({ title: a.title, source: a.source, url: a.url, publishedMs: a.publishedMs }));
+  newsCache.set(key, { at: Date.now(), items });
+  return items;
+}
+
+marketsRouter.get('/stock/:symbol', async (req: Request, res: Response) => {
+  const symbol = String(req.params.symbol);
+  if (!SYMBOL_RE.test(symbol)) {
+    res.status(400).json({ error: 'bad symbol' });
+    return;
+  }
+  const [h, q] = await Promise.all([history(symbol), quote(symbol)]);
+  const base = q ?? h;
+  if (!base) {
+    res.status(404).json({ error: 'not found' });
+    return;
+  }
+  res.json({
+    symbol: base.symbol,
+    name: base.name,
+    currency: base.currency,
+    exchange: base.exchange,
+    type: base.type,
+    price: base.price,
+    change: base.change,
+    changePct: base.changePct,
+    dayHigh: base.dayHigh,
+    dayLow: base.dayLow,
+    high52: h?.high52 ?? base.high52,
+    low52: h?.low52 ?? base.low52,
+    volume: base.volume,
+    time: base.time,
+    stale: base.stale,
+    tv: tvSymbol(base.symbol, base.exchangeCode),
+    closes: h?.closes ?? [],
+    times: h?.times ?? [],
+    news: await companyNews(base.name).catch(() => []),
+  });
+});
+
+interface StockNote {
+  summary: string;
+  drivers: string[];
+  risks: string[];
+  generatedAt: number;
+}
+
+marketsRouter.get('/stock/:symbol/ai', async (req: Request, res: Response) => {
+  const symbol = String(req.params.symbol);
+  const lang = req.query.lang === 'de' ? 'de' : 'en';
+  if (!SYMBOL_RE.test(symbol)) {
+    res.status(400).json({ error: 'bad symbol' });
+    return;
+  }
+  if (!llmEnabled()) {
+    res.json({ note: null, ai: false });
+    return;
+  }
+  const key = `stocknote:${symbol}:${lang}`;
+  const have = await kvGet<StockNote>(key);
+  if (have && Date.now() - have.value.generatedAt < 3 * 3600 * 1000) {
+    res.json({ note: have.value, ai: true });
+    return;
+  }
+  const h = await history(symbol);
+  if (!h) {
+    res.status(404).json({ error: 'not found' });
+    return;
+  }
+  const news = (await companyNews(h.name).catch(() => [])) as { title: string; source: string; publishedMs: number }[];
+  const closes = h.closes;
+  const perf = (days: number) =>
+    closes.length > days ? (((closes[closes.length - 1] - closes[closes.length - 1 - days]) / closes[closes.length - 1 - days]) * 100).toFixed(1) : 'n/a';
+  const data = [
+    `${h.name} (${h.symbol}, ${h.exchange}), price ${h.price} ${h.currency}.`,
+    `Change: 1 day ${h.changePct?.toFixed(2) ?? 'n/a'}%, 1 week ${perf(5)}%, 1 month ${perf(21)}%, 1 year ${perf(Math.min(250, closes.length - 1))}%.`,
+    `52-week range ${h.low52} – ${h.high52}.`,
+    'Recent headlines:',
+    ...news.map((n) => `- ${new Date(n.publishedMs).toISOString().slice(0, 10)} [${n.source}] ${n.title}`),
+  ].join('\n');
+  const text = await chat(
+    [
+      {
+        role: 'system',
+        content:
+          'You are a neutral equity analyst. Use ONLY the data given; do not invent figures or events. ' +
+          'This is information, not investment advice — never tell the reader to buy or sell. ' +
+          `Write in ${lang === 'de' ? 'German' : 'English'}. Reply with one JSON object only.`,
+      },
+      {
+        role: 'user',
+        content:
+          'From the DATA, explain what is moving this stock. Return JSON with keys "summary" (2-3 sentences), ' +
+          '"drivers" (2-4 short strings: what is pushing it), "risks" (2-3 short strings: what to watch).\n\nDATA:\n' +
+          data,
+      },
+    ],
+    { json: true, maxTokens: 700, temperature: 0.3 },
+  );
+  const j = parseJsonObject<Partial<StockNote>>(text);
+  if (!j?.summary) {
+    res.json({ note: have?.value ?? null, ai: true });
+    return;
+  }
+  const list = (v: unknown) => (Array.isArray(v) ? v.map(String).filter(Boolean).slice(0, 4) : []);
+  const note: StockNote = { summary: String(j.summary), drivers: list(j.drivers), risks: list(j.risks), generatedAt: Date.now() };
+  await kvSet(key, note);
+  res.json({ note, ai: true });
+});

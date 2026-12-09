@@ -16,10 +16,11 @@ import {
 import { Hemicycle } from './Hemicycle';
 import { Flag } from './Flag';
 import { CountryBriefView } from './CountryBrief';
+import { CountryMarkets } from './CountryMarkets';
 import { useLang, type StringKey } from '../i18n';
 import { getFeed, type FeedItem } from '../services/world';
 
-type Tab = 'overview' | 'briefing' | 'government' | 'news' | 'situation' | 'economy' | 'deals';
+type Tab = 'overview' | 'markets' | 'briefing' | 'government' | 'news' | 'situation' | 'economy' | 'deals';
 
 const profileCache = new Map<string, { at: number; p: CountryProfile }>();
 
@@ -80,7 +81,7 @@ function useLocalTime(offsetSec: number | undefined) {
 
 // ---- component ---------------------------------------------------------------
 export function CountryPanel() {
-  const { panelIso3, closePanel, openPanel, hasDossier, openDossier } = useApp();
+  const { panelIso3, closePanel, openPanel, hasDossier, openDossier, mode } = useApp();
   const { byIso3, threat: threatMap } = useWorld();
   const { t: tr, cname } = useLang();
   const [tab, setTab] = useState<Tab>('overview');
@@ -91,7 +92,7 @@ export function CountryPanel() {
   useEffect(() => {
     if (!panelIso3) return;
     const iso = panelIso3;
-    setTab('overview');
+    setTab(mode === 'markets' ? 'markets' : 'overview');
     setErr(false);
     const hit = profileCache.get(iso);
     if (hit && Date.now() - hit.at < 10 * 60 * 1000 && hit.p.government) {
@@ -129,6 +130,11 @@ export function CountryPanel() {
     };
   }, [panelIso3]);
 
+  // Switching World/Markets with a panel open jumps to the matching tab.
+  useEffect(() => {
+    setTab((cur) => (mode === 'markets' ? 'markets' : cur === 'markets' ? 'overview' : cur));
+  }, [mode]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') closePanel();
@@ -148,14 +154,24 @@ export function CountryPanel() {
   const dossierName = enName === 'United States' ? 'United States of America' : enName;
   const showDeals = hasDossier(dossierName);
 
-  const tabs: [Tab, string][] = [
-    ['overview', tr('tab.overview')],
+  // Markets mode leads with markets; world mode with the overview.
+  const tabs: [Tab, string][] =
+    mode === 'markets'
+      ? [
+          ['markets', tr('tab.markets')],
+          ['overview', tr('tab.overview')],
+        ]
+      : [
+          ['overview', tr('tab.overview')],
+          ['markets', tr('tab.markets')],
+        ];
+  tabs.push(
     ['briefing', tr('tab.briefing')],
     ['government', tr('tab.government')],
     ['news', tr('tab.news')],
     ['situation', tr('tab.situation')],
     ['economy', tr('tab.economy')],
-  ];
+  );
   if (showDeals) tabs.push(['deals', tr('tab.deals')]);
 
   return (
@@ -234,9 +250,10 @@ export function CountryPanel() {
 
       <div className="cp-body">
         {err && <div className="cp-empty">{tr('cp.loadFail')}</div>}
-        {!p && !err && <Skeleton />}
+        {!p && !err && tab !== 'markets' && tab !== 'briefing' && <Skeleton />}
         {p && tab === 'overview' && <Overview p={p} onBorder={openPanel} />}
         {tab === 'briefing' && <CountryBriefView iso3={panelIso3} />}
+        {tab === 'markets' && <CountryMarkets iso3={panelIso3} />}
         {p && tab === 'government' && <Government p={p} pending={govPending} />}
         {p && tab === 'news' && <News p={p} iso3={panelIso3} />}
         {p && tab === 'situation' && <Situation p={p} />}

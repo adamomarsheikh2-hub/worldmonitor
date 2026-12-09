@@ -8,11 +8,9 @@
 //   6.2 Family Office Expansion — propensity of tracked entities to expand into
 //                              the MENA region (the Target List).
 //   6.3 Policy Passage        — probability a proposed policy is enacted.
-import { COUNTRY_BY_NAME } from '../data/countries';
 import type { PolicyEvent } from '../providers/policy';
 import type { WfviResult } from './wfvi';
 
-const clamp = (n: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, n));
 const ABU_DHABI = 'UAE';
 
 // ---- 6.1 Capital Destination -------------------------------------------
@@ -99,42 +97,9 @@ export function predictPolicyPassage(events: PolicyEvent[]): PolicyPassage[] {
     .slice(0, 6);
 }
 
-// ---- 6.2 Family Office Expansion / Target List --------------------------
-// Illustrative curated roster (no free entity-level API — the spec sources this
-// from FINTRX / PitchBook). Flight-risk & expansion-propensity scores are then
-// computed live from each entity's home-country WFVI.
-interface TargetSeed {
-  name: string;
-  type: 'Family Office' | 'UHNWI' | 'Corporation';
-  note: string;
-}
-const TARGET_SEEDS: Record<string, TargetSeed[]> = {
-  'United Kingdom': [
-    { name: 'Mayfair Single Family Office', type: 'Family Office', note: 'Non-dom principal; reviewing UK residency' },
-    { name: 'City hedge-fund founder', type: 'UHNWI', note: 'Publicly weighing relocation post-CGT changes' },
-    { name: 'London property dynasty', type: 'Family Office', note: 'Restructuring UK SPVs' },
-  ],
-  China: [
-    { name: 'Shenzhen tech founder office', type: 'Family Office', note: 'Establishing offshore holding structure' },
-    { name: 'Mainland industrial UHNWI', type: 'UHNWI', note: 'Diversifying assets out of RMB' },
-  ],
-  India: [
-    { name: 'Mumbai promoter family office', type: 'Family Office', note: 'GIFT City + DIFC dual setup' },
-    { name: 'Bengaluru tech UHNWI', type: 'UHNWI', note: 'Golden Visa applicant' },
-  ],
-  France: [
-    { name: 'Paris luxury-goods heir', type: 'UHNWI', note: 'Exploring Swiss / UAE residency' },
-    { name: 'Lyon industrial family office', type: 'Family Office', note: 'Foundation restructuring' },
-  ],
-  Germany: [
-    { name: 'Mittelstand family office', type: 'Family Office', note: 'Single-family office reviewing domicile' },
-    { name: 'Munich tech UHNWI', type: 'UHNWI', note: 'Inheritance-tax planning abroad' },
-  ],
-  'Hong Kong': [
-    { name: 'HK trading family office', type: 'Family Office', note: 'Redomiciling to Singapore / ADGM' },
-  ],
-};
-
+// ---- 6.2 Target list ---------------------------------------------------
+// Removed: the previous roster was illustrative (made-up family offices). A
+// real one needs a licensed entity dataset; until then the list stays empty.
 export interface TargetEntity {
   name: string;
   type: string;
@@ -145,36 +110,6 @@ export interface TargetEntity {
   note: string;
 }
 
-function jitter(name: string): number {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
-  return ((h >>> 0) % 12) - 6; // -6..+5
-}
-
-/** Rank tracked entities by Flight Risk / Expansion Propensity (spec §5.3 / §6.2). */
-export function buildTargetList(results: WfviResult[]): TargetEntity[] {
-  const wfviByCountry = new Map(results.map((r) => [r.country, r]));
-  const out: TargetEntity[] = [];
-  for (const [country, seeds] of Object.entries(TARGET_SEEDS)) {
-    const r = wfviByCountry.get(country);
-    const cfg = COUNTRY_BY_NAME[country];
-    if (!r) continue;
-    const dest = predictCapitalDestination(country);
-    const uaePull = dest.abuDhabi.probability; // AD share for this origin corridor
-    for (const s of seeds) {
-      const j = jitter(s.name);
-      const flightRisk = clamp(Math.round(r.wfvi * 0.7 + 20 + j));
-      const expansionPropensity = clamp(Math.round(r.wfvi * 0.4 + uaePull * 0.8 + 15 + j));
-      out.push({
-        name: s.name,
-        type: s.type,
-        country,
-        tier: cfg?.tier ?? 1,
-        flightRisk,
-        expansionPropensity,
-        note: s.note,
-      });
-    }
-  }
-  return out.sort((a, b) => b.flightRisk - a.flightRisk).slice(0, 12);
+export function buildTargetList(_results: WfviResult[]): TargetEntity[] {
+  return [];
 }

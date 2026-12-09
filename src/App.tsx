@@ -13,11 +13,13 @@ import { AlertTicker } from './components/AlertTicker';
 import { IntelligenceView } from './components/IntelligenceView';
 import { CountryPanel } from './components/CountryPanel';
 import { ChatWidget } from './components/ChatWidget';
+import { MarketsRail, TickerStrip } from './components/MarketsRail';
+import { StockDetail } from './components/StockDetail';
 import { useWorld } from './state/WorldContext';
 import { useLang } from './i18n';
 
 export function App() {
-  const { theme, view, panelIso3 } = useApp();
+  const { theme, view, panelIso3, mode } = useApp();
   const { byIso3 } = useWorld();
   const { cname } = useLang();
   const { alerts } = useData();
@@ -32,7 +34,8 @@ export function App() {
       <AlertTicker />
       <FilterBar />
       <Globe />
-      <RightRail />
+      {mode === 'markets' ? <MarketsRail /> : <RightRail />}
+      {mode === 'markets' && <TickerStrip />}
       <CountryPanel />
       <ChatWidget iso3={panelIso3} focusName={panelIso3 ? cname(byIso3[panelIso3], panelIso3) : undefined} />
       <Legend />
@@ -43,6 +46,7 @@ export function App() {
       <NewsModal />
       <MyListDrawer />
       <IntelligenceView />
+      <StockDetail />
     </div>
   );
 }

@@ -1,0 +1,93 @@
+// Client for the Markets API.
+
+export interface Brief {
+  symbol: string;
+  name: string;
+  price: number;
+  change: number | null;
+  changePct: number | null;
+  currency: string;
+  stale: boolean;
+  time: number;
+  spark: number[];
+}
+
+export interface MarketsSnapshot {
+  groups: { key: string; label: string; items: Brief[] }[];
+  countries: Record<string, Brief>;
+  updatedAt: number | null;
+}
+
+export interface CountryMarkets {
+  index: (Brief & { high52: number | null; low52: number | null; closes: number[]; times: number[] }) | null;
+  companies: (Brief & { tv: string | null })[];
+}
+
+export interface StockDetail {
+  symbol: string;
+  name: string;
+  currency: string;
+  exchange: string;
+  type: string;
+  price: number;
+  change: number | null;
+  changePct: number | null;
+  dayHigh: number | null;
+  dayLow: number | null;
+  high52: number | null;
+  low52: number | null;
+  volume: number | null;
+  time: number;
+  stale: boolean;
+  tv: string | null;
+  closes: number[];
+  times: number[];
+  news: { title: string; source: string; url: string; publishedMs: number }[];
+}
+
+export interface StockNote {
+  summary: string;
+  drivers: string[];
+  risks: string[];
+  generatedAt: number;
+}
+
+async function get<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url} ${res.status}`);
+  return res.json();
+}
+
+export const getMarkets = () => get<MarketsSnapshot>('/api/markets');
+export const getCountryMarkets = (iso3: string) => get<CountryMarkets>(`/api/markets/country/${encodeURIComponent(iso3)}`);
+export const getStock = (symbol: string) => get<StockDetail>(`/api/stock/${encodeURIComponent(symbol)}`);
+export const getStockNote = (symbol: string, lang: string) =>
+  get<{ note: StockNote | null; ai: boolean }>(`/api/stock/${encodeURIComponent(symbol)}/ai?lang=${lang}`);
+
+// ---- presentation helpers ------------------------------------------------------
+export function fmtPrice(v: number | null | undefined, currency = ''): string {
+  if (v == null) return '—';
+  const abs = Math.abs(v);
+  const digits = abs >= 1000 ? 0 : abs >= 100 ? 1 : abs >= 1 ? 2 : 4;
+  const s = v.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return currency && currency !== 'USD' ? `${s} ${currency}` : currency === 'USD' ? `$${s}` : s;
+}
+
+export function fmtPct(v: number | null | undefined): string {
+  if (v == null) return '—';
+  return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`;
+}
+
+export const upDown = (v: number | null | undefined) => (v == null ? '' : v > 0.0001 ? 'up' : v < -0.0001 ? 'down' : '');
+
+/** Diverging colour for a day change, used to tint the globe in Markets mode. */
+export function changeColor(pct: number | null | undefined): string {
+  if (pct == null) return '#3a4660';
+  if (pct >= 2) return '#2f9e62';
+  if (pct >= 1) return '#46b377';
+  if (pct >= 0.25) return '#86c79c';
+  if (pct > -0.25) return '#8f98a8';
+  if (pct > -1) return '#e09a8c';
+  if (pct > -2) return '#d26a5a';
+  return '#b8473a';
+}

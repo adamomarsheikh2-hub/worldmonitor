@@ -9,6 +9,8 @@ import { loadWorldFeatures, worldFeatures } from '../lib/worldAtlas';
 import { THREAT_COLORS, type ThreatLevel } from '../services/world';
 import type { ThemeName } from '../types';
 import { useLang, type StringKey } from '../i18n';
+import { useMarkets } from '../state/MarketsContext';
+import { changeColor, fmtPct } from '../services/markets';
 
 interface CountryFeature {
   type: 'Feature';
@@ -45,7 +47,12 @@ interface GlobeInstance {
 }
 
 export function Globe() {
-  const { theme, query, region, filters, selectCountry, openPanel, panelIso3 } = useApp();
+  const { theme, query, region, filters, selectCountry, openPanel, panelIso3, mode } = useApp();
+  const markets = useMarkets();
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const marketsRef = useRef(markets);
+  marketsRef.current = markets;
   const { threat, atlas, byIso3 } = useWorld();
   const { t, cname, lang } = useLang();
   const tRef = useRef(t);
@@ -67,6 +74,11 @@ export function Globe() {
 
   const paint = (d: CountryFeature, th: ThemeName): string => {
     const iso = isoOf(d);
+    if (modeRef.current === 'markets') {
+      const m = iso ? marketsRef.current.countries[iso] : undefined;
+      if (m && !m.stale) return changeColor(m.changePct);
+      return th === 'navy' ? '#26324a' : '#c9c4b8';
+    }
     const t = iso ? threatRef.current[iso] : undefined;
     if (t) return THREAT_COLORS[t.level as ThreatLevel];
     return th === 'navy' ? '#2a3a57' : NEUTRAL_TINT;
@@ -183,13 +195,19 @@ export function Globe() {
       const name = cnameRef.current(iso ? byIsoRef.current[iso] : undefined, d.properties.name);
       if (g) g.hover = name;
       const t = iso ? threatRef.current[iso] : undefined;
+      const mk = iso && modeRef.current === 'markets' ? marketsRef.current.countries[iso] : undefined;
       if (tipRef.current) tipRef.current.classList.add('show');
       if (tipDotRef.current)
-        tipDotRef.current.style.background = t ? THREAT_COLORS[t.level as ThreatLevel] : NEUTRAL_TINT;
+        tipDotRef.current.style.background =
+          modeRef.current === 'markets' ? changeColor(mk?.changePct) : t ? THREAT_COLORS[t.level as ThreatLevel] : NEUTRAL_TINT;
       if (tipNameRef.current) tipNameRef.current.textContent = name;
       if (tipSubRef.current) {
         const tr = tRef.current;
-        tipSubRef.current.textContent = t
+        tipSubRef.current.textContent = modeRef.current === 'markets'
+          ? mk
+            ? `${mk.name} ${fmtPct(mk.changePct)} · ${tr('globe.open')}`
+            : `${tr('mk.noIndex')} · ${tr('globe.open')}`
+          : t
           ? `${tr('globe.threat')} ${t.score} · ${tr(`lvl.${t.level}` as StringKey)} · ${tr('globe.open')}`
           : tr('globe.open');
       }
@@ -427,7 +445,7 @@ export function Globe() {
       return cname(iso ? byIso3[iso] : undefined, d.properties.name).toUpperCase();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threat, atlas, byIso3, lang]);
+  }, [threat, atlas, byIso3, lang, mode, markets]);
 
   // --- re-apply filter opacity on filter/query/region change ---
   useEffect(() => {

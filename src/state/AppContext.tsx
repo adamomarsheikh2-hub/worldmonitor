@@ -36,6 +36,10 @@ export interface AppState {
   toast: string | null;
   /** ISO3 of the country open in the side panel. */
   panelIso3: string | null;
+  /** First place: world situation. Second place: markets / trading. */
+  mode: 'world' | 'markets';
+  /** Yahoo symbol of the stock open in the detail view. */
+  stock: string | null;
 }
 
 export interface AppActions {
@@ -63,6 +67,9 @@ export interface AppActions {
   /** Open the legacy deals & investment dossier for a country name. */
   openDossier: (name: string) => void;
   hasDossier: (name: string) => boolean;
+  setMode: (m: 'world' | 'markets') => void;
+  openStock: (symbol: string) => void;
+  closeStock: () => void;
 }
 
 export type AppContextValue = AppState & AppActions;
@@ -110,6 +117,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [intelOpen, setIntelOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [panelIso3, setPanelIso3] = useState<string | null>(null);
+  const [mode, setModeState] = useState<'world' | 'markets'>(() => {
+    try {
+      return localStorage.getItem('wmMode') === 'markets' ? 'markets' : 'world';
+    } catch {
+      return 'world';
+    }
+  });
+  const [stock, setStock] = useState<string | null>(null);
+  const setMode = useCallback((m: 'world' | 'markets') => {
+    setModeState(m);
+    try {
+      localStorage.setItem('wmMode', m);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  const openStock = useCallback((symbol: string) => setStock(symbol), []);
+  const closeStock = useCallback(() => setStock(null), []);
   const { isoForName } = useWorld();
   const isoRef = useRef(isoForName);
   isoRef.current = isoForName;
@@ -299,6 +324,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       closePanel,
       openDossier,
       hasDossier,
+      mode,
+      stock,
+      setMode,
+      openStock,
+      closeStock,
       toggleTheme,
       selectCountry,
       goGlobe,
@@ -339,6 +369,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       closePanel,
       openDossier,
       hasDossier,
+      mode,
+      stock,
+      setMode,
+      openStock,
+      closeStock,
       toggleTheme,
       selectCountry,
       goGlobe,

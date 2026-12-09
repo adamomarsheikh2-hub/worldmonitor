@@ -8,6 +8,7 @@ import { AppProvider } from './state/AppContext';
 import { DataProvider } from './state/DataContext';
 import { WorldProvider } from './state/WorldContext';
 import { LangProvider } from './i18n';
+import { MarketsProvider } from './state/MarketsContext';
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(
@@ -21,9 +22,11 @@ createRoot(document.getElementById('root')!).render(
             element={
               <DataProvider>
                 <WorldProvider>
-                  <AppProvider>
-                    <App />
-                  </AppProvider>
+                  <MarketsProvider>
+                    <AppProvider>
+                      <App />
+                    </AppProvider>
+                  </MarketsProvider>
                 </WorldProvider>
               </DataProvider>
             }
