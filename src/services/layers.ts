@@ -29,7 +29,7 @@ export interface CyberPoint {
 
 export interface LayerData {
   aircraft: { items: AircraftRow[]; updatedAt: number | null };
-  flights: { items: FlightRow[]; updatedAt: number | null };
+  flights: { items: FlightRow[]; updatedAt: number | null; error?: string | null };
   ships: { items: ShipRow[]; updatedAt: number | null; global?: boolean };
   chokepoints: { items: ChokepointItem[] };
   cyber: { items: CyberPoint[]; updatedAt: number | null };

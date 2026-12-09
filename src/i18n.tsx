@@ -211,6 +211,7 @@ const STRINGS = {
   // layers
   'layers.title': { en: 'Live layers', de: 'Live-Ebenen' },
   'layers.shipsBaltic': { en: 'Ships: Baltic Sea live (free feed). Worldwide coverage needs an aisstream.io key on the server.', de: 'Schiffe: Ostsee live (freier Feed). Weltweit braucht einen aisstream.io-Schlüssel.' },
+  'layers.flightsBlocked': { en: 'All flights: OpenSky blocks anonymous requests from cloud servers. It needs a free OpenSky account set on the server.', de: 'Alle Flüge: OpenSky sperrt anonyme Anfragen von Cloud-Servern – braucht ein kostenloses OpenSky-Konto auf dem Server.' },
   'layer.aircraft': { en: 'Military aircraft', de: 'Militärflugzeuge' },
   'layer.flights': { en: 'All flights', de: 'Alle Flüge' },
   'layer.ships': { en: 'Ships (AIS)', de: 'Schiffe (AIS)' },
