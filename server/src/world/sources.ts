@@ -313,7 +313,9 @@ export function getIndicators(iso3: string) {
           `https://api.worldbank.org/v2/country/${iso3}/indicator/${code}?format=json&mrnev=1`,
         );
         const row = Array.isArray(j) ? j[1]?.[0] : undefined;
-        if (row && typeof row.value === 'number') out[k as keyof typeof WB] = { value: row.value, year: row.date };
+        // Skip figures too old to be meaningful (some series stop decades ago).
+        const fresh = row && Number(row.date) >= new Date().getUTCFullYear() - 8;
+        if (row && fresh && typeof row.value === 'number') out[k as keyof typeof WB] = { value: row.value, year: row.date };
       }),
     );
     return Object.keys(out).length ? out : null;

@@ -5,12 +5,15 @@ import { useWorld } from '../state/WorldContext';
 import { actClass, displayAction, tierFromScore } from '../lib/scoring';
 import { matchNews } from '../lib/filters';
 import { Flag } from './Flag';
-import { CATEGORY_LABELS, THREAT_COLORS, ago, getHotspots, type Headline } from '../services/world';
+import { THREAT_COLORS, getHotspots, type Headline } from '../services/world';
+import { useLang, type StringKey } from '../i18n';
+import { BriefCard } from './BriefCard';
 
 export function RightRail() {
   const { query, region, filters, openNews, openPanel } = useApp();
   const { news } = useData();
   const { threat, byIso3, isoForName } = useWorld();
+  const { t, ago, cname } = useLang();
   const [signals, setSignals] = useState<(Headline & { iso3: string })[]>([]);
 
   useEffect(() => {
@@ -52,19 +55,27 @@ export function RightRail() {
       <div className="railscroll">
         <div className="rsec">
           <div className="rhd">
-            <div className="rhl">Hotspots</div>
-            <div className="rhc">Threat</div>
+            <div className="rhl">{t('rail.brief')}</div>
+            <div className="rhc">AI</div>
           </div>
-          {hotspots.length === 0 && <div className="opnote">Sweeping the world’s news… first readings appear within a minute.</div>}
+          <BriefCard compact onCountry={openPanel} />
+        </div>
+
+        <div className="rsec">
+          <div className="rhd">
+            <div className="rhl">{t('rail.hotspots')}</div>
+            <div className="rhc">{t('globe.threat')}</div>
+          </div>
+          {hotspots.length === 0 && <div className="opnote">{t('rail.sweeping')}</div>}
           {hotspots.map((h, i) => (
             <div key={h.iso3} className="hotrow" onClick={() => openPanel(h.iso3)}>
               <span className="rank">{i + 1}</span>
               <span className="hotflag">
                 <Flag iso3={h.iso3} size={12} />
               </span>
-              <span className="oppn">{h.name}</span>
+              <span className="oppn">{cname(byIso3[h.iso3], h.name)}</span>
               <span className="hotlvl" style={{ color: THREAT_COLORS[h.level] }}>
-                {h.level}
+                {t(`lvl.${h.level}` as StringKey)}
               </span>
               <span className="hotv" style={{ background: THREAT_COLORS[h.level] }}>
                 {h.score}
@@ -75,16 +86,16 @@ export function RightRail() {
 
         <div className="rsec">
           <div className="rhd">
-            <div className="rhl">Live signals</div>
+            <div className="rhl">{t('rail.signals')}</div>
             <div className="rhc">{signals.length}</div>
           </div>
           {signals.slice(0, 18).map((s) => (
             <div key={s.url || s.title} className="sigcard" onClick={() => openPanel(s.iso3)}>
               <div className="sigtop">
                 <span className="sigcc">
-                  <Flag iso3={s.iso3} size={10} /> {byIso3[s.iso3]?.name ?? s.iso3}
+                  <Flag iso3={s.iso3} size={10} /> {cname(byIso3[s.iso3], s.iso3)}
                 </span>
-                <span className="sigcat">{CATEGORY_LABELS[s.categories[0]]}</span>
+                <span className="sigcat">{t(`cat.${s.categories[0]}` as StringKey)}</span>
                 <span className="sigtime">{ago(s.publishedMs)}</span>
               </div>
               <div className="sighead">{s.title}</div>
@@ -92,7 +103,7 @@ export function RightRail() {
                 {s.source}
                 {s.url && (
                   <a href={s.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
-                    Read ↗
+                    {t('rail.read')} ↗
                   </a>
                 )}
               </div>
@@ -102,7 +113,7 @@ export function RightRail() {
 
         <div className="rsec">
           <div className="rhd">
-            <div className="rhl">Business &amp; markets</div>
+            <div className="rhl">{t('rail.business')}</div>
             <div className="rhc">{stories.length}</div>
           </div>
           {stories.map((n) => (
@@ -125,7 +136,7 @@ export function RightRail() {
           ))}
           {stories.length === 0 && (
             <div className="opnote" style={{ marginTop: 4 }}>
-              No stories match the active filters.
+              {t('rail.noStories')}
             </div>
           )}
         </div>

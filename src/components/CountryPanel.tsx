@@ -7,7 +7,6 @@ import { useWorld } from '../state/WorldContext';
 import {
   CATEGORY_LABELS,
   THREAT_COLORS,
-  ago,
   getCountry,
   getCountryGov,
   type CountryProfile,
@@ -16,8 +15,11 @@ import {
 } from '../services/world';
 import { Hemicycle } from './Hemicycle';
 import { Flag } from './Flag';
+import { CountryBriefView } from './CountryBrief';
+import { useLang, type StringKey } from '../i18n';
+import { getFeed, type FeedItem } from '../services/world';
 
-type Tab = 'overview' | 'government' | 'news' | 'situation' | 'economy' | 'deals';
+type Tab = 'overview' | 'briefing' | 'government' | 'news' | 'situation' | 'economy' | 'deals';
 
 const profileCache = new Map<string, { at: number; p: CountryProfile }>();
 
@@ -34,6 +36,18 @@ const fmtPct = (v?: number) => (v == null ? '—' : `${v >= 0 ? '' : ''}${v.toFi
 const fmtArea = (v: number) => `${v >= 1e6 ? `${(v / 1e6).toFixed(2)} M` : v >= 1e3 ? `${Math.round(v / 1e3)} K` : v} km²`;
 
 // WMO weather codes → label + glyph.
+const WX_DE: Record<string, string> = {
+  Clear: 'Klar',
+  'Partly cloudy': 'Teils bewölkt',
+  Overcast: 'Bedeckt',
+  Fog: 'Nebel',
+  Drizzle: 'Nieselregen',
+  Rain: 'Regen',
+  Snow: 'Schnee',
+  Showers: 'Schauer',
+  'Snow showers': 'Schneeschauer',
+  Thunderstorm: 'Gewitter',
+};
 function wx(code: number): { label: string; icon: string } {
   if (code === 0) return { label: 'Clear', icon: '☀️' };
   if (code <= 2) return { label: 'Partly cloudy', icon: '⛅' };
@@ -68,6 +82,7 @@ function useLocalTime(offsetSec: number | undefined) {
 export function CountryPanel() {
   const { panelIso3, closePanel, openPanel, hasDossier, openDossier } = useApp();
   const { byIso3, threat: threatMap } = useWorld();
+  const { t: tr, cname } = useLang();
   const [tab, setTab] = useState<Tab>('overview');
   const [p, setP] = useState<CountryProfile | null>(null);
   const [err, setErr] = useState(false);
@@ -126,34 +141,36 @@ export function CountryPanel() {
 
   if (!panelIso3) return null;
   const idx = byIso3[panelIso3];
-  const name = p?.meta.name ?? idx?.name ?? panelIso3;
+  const enName = p?.meta.name ?? idx?.name ?? panelIso3;
+  const name = cname(idx, enName);
   const t = p?.threat ?? (threatMap[panelIso3] ? { ...threatMap[panelIso3], split: null } : null);
   const tColor = t ? THREAT_COLORS[t.level] : 'var(--faint)';
-  const dossierName = name === 'United States' ? 'United States of America' : name;
+  const dossierName = enName === 'United States' ? 'United States of America' : enName;
   const showDeals = hasDossier(dossierName);
 
   const tabs: [Tab, string][] = [
-    ['overview', 'Overview'],
-    ['government', 'Government'],
-    ['news', 'News'],
-    ['situation', 'Situation'],
-    ['economy', 'Economy'],
+    ['overview', tr('tab.overview')],
+    ['briefing', tr('tab.briefing')],
+    ['government', tr('tab.government')],
+    ['news', tr('tab.news')],
+    ['situation', tr('tab.situation')],
+    ['economy', tr('tab.economy')],
   ];
-  if (showDeals) tabs.push(['deals', 'Deals & Investment']);
+  if (showDeals) tabs.push(['deals', tr('tab.deals')]);
 
   return (
     <aside className="cpanel glass" aria-label={`${name} country panel`}>
       <div className="cp-head">
         <div className="cp-kicker">
-          COUNTRY · {panelIso3}
+          {tr('cp.country').toUpperCase()} · {panelIso3}
           {t && (
             <>
               {' '}
-              · <span style={{ color: tColor }}>THREAT {t.score}</span>
+              · <span style={{ color: tColor }}>{tr('cp.threat').toUpperCase()} {t.score}</span>
             </>
           )}
         </div>
-        <button className="cp-close" onClick={closePanel} aria-label="Close panel">
+        <button className="cp-close" onClick={closePanel} aria-label={tr('cp.close')}>
           ×
         </button>
         <div className="cp-title">
@@ -164,19 +181,24 @@ export function CountryPanel() {
         </div>
         <div className="cp-sub">
           {p ? `${p.meta.subregion || p.meta.region}` : idx ? idx.subregion || idx.region : ''}
-          {localTime && <> · Local {localTime}</>}
+          {localTime && (
+            <>
+              {' '}
+              · {tr('cp.local')} {localTime}
+            </>
+          )}
         </div>
 
         {t && (
           <div className="cp-threat">
             <div className="cp-threat-row">
-              <span className="cp-threat-k">Threat score</span>
+              <span className="cp-threat-k">{tr('cp.threatScore')}</span>
               <span className="cp-threat-v" style={{ color: tColor }}>
                 {t.score}
               </span>
               <span className="cp-threat-l">
                 <span className="cp-dot" style={{ background: tColor }} />
-                {t.level}
+                {tr(`lvl.${t.level}` as StringKey)}
               </span>
             </div>
             <div className="cp-bar">
@@ -187,10 +209,10 @@ export function CountryPanel() {
 
         {p?.government && (p.government.headOfState || p.government.headOfGovernment) && (
           <div className="cp-leaders">
-            {p.government.headOfState && <LeaderChip l={p.government.headOfState} role="State" />}
+            {p.government.headOfState && <LeaderChip l={p.government.headOfState} />}
             {p.government.headOfGovernment &&
               p.government.headOfGovernment.wikidata !== p.government.headOfState?.wikidata && (
-                <LeaderChip l={p.government.headOfGovernment} role="Government" />
+                <LeaderChip l={p.government.headOfGovernment} />
               )}
           </div>
         )}
@@ -211,21 +233,20 @@ export function CountryPanel() {
       </div>
 
       <div className="cp-body">
-        {err && <div className="cp-empty">Couldn’t load this country right now. Try again in a moment.</div>}
+        {err && <div className="cp-empty">{tr('cp.loadFail')}</div>}
         {!p && !err && <Skeleton />}
-        {p && tab === 'overview' && <Overview p={p} onBorder={openPanel} byIso3={byIso3} />}
+        {p && tab === 'overview' && <Overview p={p} onBorder={openPanel} />}
+        {tab === 'briefing' && <CountryBriefView iso3={panelIso3} />}
         {p && tab === 'government' && <Government p={p} pending={govPending} />}
-        {p && tab === 'news' && <News p={p} />}
+        {p && tab === 'news' && <News p={p} iso3={panelIso3} />}
         {p && tab === 'situation' && <Situation p={p} />}
         {p && tab === 'economy' && <Economy p={p} />}
         {p && tab === 'deals' && (
           <div className="cp-sec">
-            <div className="cp-sechd">Deals &amp; investment</div>
-            <p className="cp-note">
-              Market signals, regulatory intelligence, opportunities and the wealth-flow read for {name}.
-            </p>
+            <div className="cp-sechd">{tr('tab.deals')}</div>
+            <p className="cp-note">{tr('cp.dealsText', { name })}</p>
             <button className="cp-cta" onClick={() => openDossier(dossierName)}>
-              Open the deals &amp; investment dossier →
+              {tr('cp.dealsOpen')}
             </button>
           </div>
         )}
@@ -234,14 +255,14 @@ export function CountryPanel() {
   );
 }
 
-function LeaderChip({ l, role }: { l: Leader; role: string }) {
+function LeaderChip({ l }: { l: Leader }) {
   return (
     <a className="cp-leader" href={`https://www.wikidata.org/wiki/${l.wikidata}`} target="_blank" rel="noreferrer">
       {l.photo ? <img src={l.photo} alt="" loading="lazy" /> : <span className="cp-leader-ph">{l.name[0]}</span>}
       <span>
         <span className="cp-leader-n">{l.name}</span>
         <span className="cp-leader-r">
-          {l.office} · {role}
+          {l.office}
         </span>
       </span>
     </a>
@@ -268,15 +289,11 @@ function Row({ k, v, note }: { k: string; v: ReactNode; note?: string }) {
   );
 }
 
-function Overview({
-  p,
-  onBorder,
-  byIso3,
-}: {
-  p: CountryProfile;
-  onBorder: (iso3: string) => void;
-  byIso3: Record<string, { name: string; flag: string }>;
-}) {
+function Overview({ p, onBorder }: { p: CountryProfile; onBorder: (iso3: string) => void }) {
+  const { t: tr, lang, cname } = useLang();
+  const { byIso3 } = useWorld();
+  const wxl = (code: number) => (lang === 'de' ? WX_DE[wx(code).label] ?? wx(code).label : wx(code).label);
+  const ofGdp = tr('cp.ofGdp');
   const ind = p.indicators ?? {};
   const w = p.weather;
   return (
@@ -286,40 +303,45 @@ function Overview({
           {p.meta.region}
           {p.meta.subregion ? ` / ${p.meta.subregion}` : ''}
         </div>
-        <Row k="Capital" v={p.government?.capital?.name ?? (p.meta.capital || '—')} />
-        <Row k="Population" v={fmtBig(ind.population?.value)} note={ind.population?.year} />
-        <Row k="Land area" v={fmtArea(p.meta.area)} />
-        <Row k="GDP" v={fmtBig(ind.gdp?.value, '$')} note={ind.gdp?.year} />
-        <Row k="Govt debt" v={ind.debt ? `${ind.debt.value.toFixed(0)}% of GDP` : '—'} note={ind.debt?.year} />
-        <Row k="Currency" v={p.meta.currencies.map((c) => `${c.code}`).join(', ') || '—'} />
+        <Row k={tr('cp.capital')} v={p.government?.capital?.name ?? (p.meta.capital || '—')} />
+        <Row k={tr('cp.population')} v={fmtBig(ind.population?.value)} note={ind.population?.year} />
+        <Row k={tr('cp.area')} v={fmtArea(p.meta.area)} />
+        <Row k={tr('cp.gdp')} v={fmtBig(ind.gdp?.value, '$')} note={ind.gdp?.year} />
+        <Row k={tr('cp.debt')} v={ind.debt ? `${ind.debt.value.toFixed(0)}% ${ofGdp}` : '—'} note={ind.debt?.year} />
+        <Row k={tr('cp.currency')} v={p.meta.currencies.map((c) => `${c.code}`).join(', ') || '—'} />
         <Row
-          k="USD rate"
+          k={tr('cp.usdRate')}
           v={p.fx ? (p.fx.code === 'USD' ? '—' : `1 ${p.fx.code} = $${p.fx.usd < 0.01 ? p.fx.usd.toPrecision(2) : p.fx.usd.toFixed(3)}`) : '—'}
           note={p.fx && p.fx.code !== 'USD' ? 'LIVE' : undefined}
         />
-        <Row k="Languages" v={p.meta.languages.join(', ') || '—'} />
-        <Row k="System" v={p.government?.system[0] ?? '—'} />
+        <Row k={tr('cp.languages')} v={p.meta.languages.join(', ') || '—'} />
+        <Row k={tr('cp.system')} v={p.government?.system[0] ?? '—'} />
       </div>
 
       {w && (
         <div className="cp-sec">
-          <div className="cp-sechd">Capital weather · {p.weatherAt}</div>
+          <div className="cp-sechd">
+            {tr('cp.weather')} · {p.weatherAt}
+          </div>
           <div className="cp-wx">
             <span className="cp-wx-i">{wx(w.code).icon}</span>
             <span className="cp-wx-t">{w.tempC.toFixed(1)}°C</span>
-            <span className="cp-wx-l">{wx(w.code).label}</span>
+            <span className="cp-wx-l">{wxl(w.code)}</span>
           </div>
           <div className="cp-wxgrid">
-            <Row k="Wind" v={`${Math.round(w.windKmh)} km/h ${compass(w.windDir)}`} />
-            <Row k="Humidity" v={`${w.humidity}%`} />
-            <Row k="Precip" v={`${w.precipMm} mm`} />
-            <Row k="Clouds" v={`${w.cloud}%`} />
+            <Row k={tr('cp.wind')} v={`${Math.round(w.windKmh)} km/h ${compass(w.windDir)}`} />
+            <Row k={tr('cp.humidity')} v={`${w.humidity}%`} />
+            <Row k={tr('cp.precip')} v={`${w.precipMm} mm`} />
+            <Row k={tr('cp.clouds')} v={`${w.cloud}%`} />
           </div>
           <div className="cp-wxdays">
             {w.daily.map((d) => (
               <div className="cp-wxday" key={d.date}>
                 <span className="cp-wxday-d">
-                  {new Date(`${d.date}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })}
+                  {new Date(`${d.date}T12:00:00Z`).toLocaleDateString(lang === 'de' ? 'de-DE' : 'en-GB', {
+                    weekday: 'short',
+                    timeZone: 'UTC',
+                  })}
                 </span>
                 <span className="cp-wxday-i">{wx(d.code).icon}</span>
                 <span className="cp-wxday-t">
@@ -333,11 +355,11 @@ function Overview({
 
       {p.meta.borders.length > 0 && (
         <div className="cp-sec">
-          <div className="cp-sechd">Neighbours</div>
+          <div className="cp-sechd">{tr('cp.neighbours')}</div>
           <div className="cp-chips">
             {p.meta.borders.map((b) => (
               <button className="cp-chip" key={b} onClick={() => onBorder(b)}>
-                <Flag iso3={b} size={11} /> {byIso3[b]?.name ?? b}
+                <Flag iso3={b} size={11} /> {cname(byIso3[b], b)}
               </button>
             ))}
           </div>
@@ -346,7 +368,7 @@ function Overview({
 
       {p.headlines.length > 0 && (
         <div className="cp-sec">
-          <div className="cp-sechd">Latest</div>
+          <div className="cp-sechd">{tr('cp.latest')}</div>
           <HeadlineList items={p.headlines.slice(0, 5)} />
         </div>
       )}
@@ -355,32 +377,35 @@ function Overview({
 }
 
 function Government({ p, pending }: { p: CountryProfile; pending: boolean }) {
+  const { t: tr } = useLang();
   const g = p.government;
   if (!g && pending) return <Skeleton />;
-  if (!g) return <div className="cp-empty">No government data available for this country.</div>;
+  if (!g) return <div className="cp-empty">{tr('cp.noGov')}</div>;
   return (
     <>
       <div className="cp-sec">
-        <div className="cp-sechd">Government</div>
-        <Row k="System" v={g.system.join(' · ') || '—'} />
-        {g.headOfState && <LeaderCard l={g.headOfState} role="Head of state" />}
+        <div className="cp-sechd">{tr('tab.government')}</div>
+        <Row k={tr('cp.system')} v={g.system.join(' · ') || '—'} />
+        {g.headOfState && <LeaderCard l={g.headOfState} role={tr('cp.headOfState')} />}
         {g.headOfGovernment && g.headOfGovernment.wikidata !== g.headOfState?.wikidata && (
-          <LeaderCard l={g.headOfGovernment} role="Head of government" />
+          <LeaderCard l={g.headOfGovernment} role={tr('cp.headOfGov')} />
         )}
       </div>
       {g.legislature && (
         <div className="cp-sec">
-          <div className="cp-sechd">Legislature · {g.legislature.name}</div>
+          <div className="cp-sechd">
+            {tr('cp.legislature')} · {g.legislature.name}
+          </div>
           {g.legislature.chambers.length === 0 && <div className="cp-note">No chamber data.</div>}
           {g.legislature.chambers.map((c) => (
             <div className="cp-chamber" key={c.wikidata}>
               <div className="cp-chamber-hd">
                 <span>{c.name}</span>
-                <span className="cp-faint">{c.seats ? `${c.seats} seats` : ''}</span>
+                <span className="cp-faint">{c.seats ? `${c.seats} ${tr('cp.seats')}` : ''}</span>
               </div>
               {c.seats ? <Hemicycle seats={c.seats} parties={c.parties} /> : null}
               {c.seats && c.parties.length === 0 && (
-                <div className="cp-note">Party breakdown not available for this chamber.</div>
+                <div className="cp-note">{tr('cp.noParties')}</div>
               )}
             </div>
           ))}
@@ -406,6 +431,7 @@ function LeaderCard({ l, role }: { l: Leader; role: string }) {
 }
 
 function HeadlineList({ items }: { items: CountryProfile['headlines'] }) {
+  const { t: tr, ago } = useLang();
   return (
     <div className="cp-news">
       {items.map((h) => (
@@ -414,7 +440,7 @@ function HeadlineList({ items }: { items: CountryProfile['headlines'] }) {
             {h.source} · {ago(h.publishedMs)}
             {h.categories.map((c) => (
               <span className={`cp-ncat c-${c}`} key={c}>
-                {CATEGORY_LABELS[c]}
+                {tr(`cat.${c}` as StringKey)}
               </span>
             ))}
           </span>
@@ -425,34 +451,58 @@ function HeadlineList({ items }: { items: CountryProfile['headlines'] }) {
   );
 }
 
-function News({ p }: { p: CountryProfile }) {
-  if (p.headlines.length === 0) return <div className="cp-empty">No recent coverage found.</div>;
-  return (
+function News({ p, iso3 }: { p: CountryProfile; iso3: string }) {
+  const { t: tr, ago } = useLang();
+  const [tg, setTg] = useState<FeedItem[]>([]);
+  useEffect(() => {
+    let alive = true;
+    getFeed({ iso3, kind: 'telegram', limit: 15 })
+      .then((l) => alive && setTg(l))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [iso3]);
+  const telegram = tg.length > 0 && (
     <div className="cp-sec">
-      <div className="cp-sechd">
-        Last 3 days · {p.headlines.length} stories
-        {p.pulseAt && <span className="cp-faint"> · updated {ago(p.pulseAt)}</span>}
-      </div>
-      <HeadlineList items={p.headlines} />
+      <div className="cp-sechd">{tr('cp.telegram')}</div>
+      <HeadlineList items={tg} />
     </div>
+  );
+  if (p.headlines.length === 0) return telegram || <div className="cp-empty">{tr('cp.noNews')}</div>;
+  return (
+    <>
+      <div className="cp-sec">
+        <div className="cp-sechd">
+          {tr('cp.last3', { n: p.headlines.length })}
+          {p.pulseAt && (
+            <span className="cp-faint">
+              {' '}
+              · {tr('cp.updated')} {ago(p.pulseAt)}
+            </span>
+          )}
+        </div>
+        <HeadlineList items={p.headlines} />
+      </div>
+      {telegram}
+    </>
   );
 }
 
 function Situation({ p }: { p: CountryProfile }) {
+  const { t: tr } = useLang();
   const t = p.threat;
-  if (!t) return <div className="cp-empty">No threat reading yet — the sweep hasn’t reached this country.</div>;
+  if (!t) return <div className="cp-empty">{tr('cp.noThreat')}</div>;
   const flagged = p.headlines.filter((h) => h.categories.length > 0);
   const cats = Object.keys(CATEGORY_LABELS) as ThreatCategory[];
   return (
     <>
       <div className="cp-sec">
-        <div className="cp-sechd">Threat picture</div>
-        <p className="cp-note">
-          Share of the last 3 days’ coverage flagged per category ({t.flagged} of {t.total} stories flagged).
-        </p>
+        <div className="cp-sechd">{tr('cp.picture')}</div>
+        <p className="cp-note">{tr('cp.share', { f: t.flagged, t: t.total })}</p>
         {cats.map((c) => (
           <div className="cp-split" key={c}>
-            <span className="cp-split-k">{CATEGORY_LABELS[c]}</span>
+            <span className="cp-split-k">{tr(`cat.${c}` as StringKey)}</span>
             <span className="cp-split-bar">
               <span className={`cp-split-fill c-${c}`} style={{ width: `${Math.min(100, t.split[c])}%` }} />
             </span>
@@ -461,11 +511,11 @@ function Situation({ p }: { p: CountryProfile }) {
         ))}
       </div>
       <div className="cp-sec">
-        <div className="cp-sechd">What’s driving it</div>
+        <div className="cp-sechd">{tr('cp.driving')}</div>
         {flagged.length ? (
           <HeadlineList items={flagged} />
         ) : (
-          <div className="cp-note">No conflict, unrest or crisis coverage in the current window.</div>
+          <div className="cp-note">{tr('cp.noFlagged')}</div>
         )}
       </div>
     </>
@@ -473,19 +523,21 @@ function Situation({ p }: { p: CountryProfile }) {
 }
 
 function Economy({ p }: { p: CountryProfile }) {
+  const { t: tr } = useLang();
   const i = p.indicators ?? {};
+  const ofGdp = tr('cp.ofGdp');
   return (
     <div className="cp-sec">
-      <div className="cp-sechd">Economy</div>
-      <Row k="GDP" v={fmtBig(i.gdp?.value, '$')} note={i.gdp?.year} />
-      <Row k="GDP per capita" v={i.gdpPerCapita ? `$${Math.round(i.gdpPerCapita.value).toLocaleString()}` : '—'} note={i.gdpPerCapita?.year} />
-      <Row k="GDP growth" v={fmtPct(i.gdpGrowth?.value)} note={i.gdpGrowth?.year} />
-      <Row k="Inflation" v={fmtPct(i.inflation?.value)} note={i.inflation?.year} />
-      <Row k="Unemployment" v={fmtPct(i.unemployment?.value)} note={i.unemployment?.year} />
-      <Row k="Govt debt" v={i.debt ? `${i.debt.value.toFixed(0)}% of GDP` : '—'} note={i.debt?.year} />
-      <Row k="Military spend" v={i.military ? `${i.military.value.toFixed(1)}% of GDP` : '—'} note={i.military?.year} />
+      <div className="cp-sechd">{tr('cp.economy')}</div>
+      <Row k={tr('cp.gdp')} v={fmtBig(i.gdp?.value, '$')} note={i.gdp?.year} />
+      <Row k={tr('cp.gdpPc')} v={i.gdpPerCapita ? `$${Math.round(i.gdpPerCapita.value).toLocaleString()}` : '—'} note={i.gdpPerCapita?.year} />
+      <Row k={tr('cp.growth')} v={fmtPct(i.gdpGrowth?.value)} note={i.gdpGrowth?.year} />
+      <Row k={tr('cp.inflation')} v={fmtPct(i.inflation?.value)} note={i.inflation?.year} />
+      <Row k={tr('cp.unemployment')} v={fmtPct(i.unemployment?.value)} note={i.unemployment?.year} />
+      <Row k={tr('cp.debt')} v={i.debt ? `${i.debt.value.toFixed(0)}% ${ofGdp}` : '—'} note={i.debt?.year} />
+      <Row k={tr('cp.military')} v={i.military ? `${i.military.value.toFixed(1)}% ${ofGdp}` : '—'} note={i.military?.year} />
       <Row
-        k="Exchange rate"
+        k={tr('cp.fx')}
         v={p.fx && p.fx.code !== 'USD' ? `1 USD = ${p.fx.perUsd.toLocaleString(undefined, { maximumFractionDigits: 3 })} ${p.fx.code}` : '—'}
         note={p.fx && p.fx.code !== 'USD' ? 'LIVE' : undefined}
       />

@@ -8,6 +8,7 @@ import { globeHandoff } from '../lib/globeHandoff';
 import { loadWorldFeatures, worldFeatures } from '../lib/worldAtlas';
 import { THREAT_COLORS, type ThreatLevel } from '../services/world';
 import type { ThemeName } from '../types';
+import { useLang, type StringKey } from '../i18n';
 
 interface CountryFeature {
   type: 'Feature';
@@ -46,6 +47,11 @@ interface GlobeInstance {
 export function Globe() {
   const { theme, query, region, filters, selectCountry, openPanel, panelIso3 } = useApp();
   const { threat, atlas, byIso3 } = useWorld();
+  const { t, cname, lang } = useLang();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const cnameRef = useRef(cname);
+  cnameRef.current = cname;
 
   const threatRef = useRef(threat);
   threatRef.current = threat;
@@ -174,7 +180,7 @@ export function Globe() {
     const enter = (d: CountryFeature) => {
       const g = inst.current;
       const iso = isoOf(d);
-      const name = (iso && byIsoRef.current[iso]?.name) || d.properties.name;
+      const name = cnameRef.current(iso ? byIsoRef.current[iso] : undefined, d.properties.name);
       if (g) g.hover = name;
       const t = iso ? threatRef.current[iso] : undefined;
       if (tipRef.current) tipRef.current.classList.add('show');
@@ -182,9 +188,10 @@ export function Globe() {
         tipDotRef.current.style.background = t ? THREAT_COLORS[t.level as ThreatLevel] : NEUTRAL_TINT;
       if (tipNameRef.current) tipNameRef.current.textContent = name;
       if (tipSubRef.current) {
+        const tr = tRef.current;
         tipSubRef.current.textContent = t
-          ? `Threat ${t.score} · ${t.level} · click to open`
-          : 'Click to open';
+          ? `${tr('globe.threat')} ${t.score} · ${tr(`lvl.${t.level}` as StringKey)} · ${tr('globe.open')}`
+          : tr('globe.open');
       }
     };
 
@@ -257,7 +264,7 @@ export function Globe() {
         .attr('dy', '0.35em')
         .text((d: any) => {
           const iso = (d.id && atlasRef.current[d.id]) || atlasRef.current[d.properties.name];
-          return ((iso && byIsoRef.current[iso]?.name) || d.properties.name).toUpperCase();
+          return cnameRef.current(iso ? byIsoRef.current[iso] : undefined, d.properties.name).toUpperCase();
         });
 
       svg.on('mousemove', (ev: MouseEvent) => {
@@ -417,10 +424,10 @@ export function Globe() {
     g.cg.selectAll('path').attr('fill', (d: CountryFeature) => paint(d, themeRef.current));
     g.lg.selectAll('text').text((d: any) => {
       const iso = isoOf(d);
-      return ((iso && byIso3[iso]?.name) || d.properties.name).toUpperCase();
+      return cname(iso ? byIso3[iso] : undefined, d.properties.name).toUpperCase();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threat, atlas, byIso3]);
+  }, [threat, atlas, byIso3, lang]);
 
   // --- re-apply filter opacity on filter/query/region change ---
   useEffect(() => {
@@ -476,7 +483,7 @@ export function Globe() {
     <div className="stage">
       <div className="globe" ref={hostRef}>
         <div className="gload" ref={loadRef}>
-          Loading the globe…
+          {t('globe.loading')}
         </div>
       </div>
       <div className="tip" ref={tipRef}>
@@ -498,8 +505,7 @@ export function Globe() {
         </button>
       </div>
       <div className="hint">
-        <span className="hintk">Drag</span> to rotate · <span className="hintk">Scroll / pinch</span> to zoom ·{' '}
-        <span className="hintk">Click</span> any country
+        {t('globe.hint')}
       </div>
     </div>
   );

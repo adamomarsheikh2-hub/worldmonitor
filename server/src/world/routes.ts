@@ -9,6 +9,11 @@ import { createRequire } from 'node:module';
 import { BY_ISO3, COUNTRY_LIST, atlasIndex } from './countryIndex';
 import { ensurePulse, latestFlagged, threatMap, worldTension } from './sweep';
 import { getGovernment, getIndicators, getUsdRates, getWeather } from './sources';
+import { feed, type FeedQuery } from './feed';
+import { telegramStatus } from './telegram';
+import { getCountryBrief, getWorldBrief, type Lang } from './briefs';
+import { answer, rateLimited, type ChatTurn } from './chat';
+import { llmEnabled } from '../providers/llm';
 
 const require = createRequire(import.meta.url);
 
@@ -107,4 +112,72 @@ worldRouter.get('/flags/:iso3.svg', (req: Request, res: Response) => {
   res.type('image/svg+xml').sendFile(path.join(FLAG_DIR, `${iso3.toLowerCase()}.svg`), (err) => {
     if (err && !res.headersSent) res.status(404).end();
   });
+});
+
+// ---- Phase 2: live feed, Telegram, AI briefs, chat --------------------------
+const asLang = (v: unknown): Lang => (v === 'de' ? 'de' : 'en');
+const CATS = new Set(['conflict', 'terror', 'unrest', 'crisis', 'escalation', 'flagged']);
+
+worldRouter.get('/feed', (req: Request, res: Response) => {
+  const q = req.query;
+  const kind = q.kind === 'telegram' || q.kind === 'news' ? q.kind : 'all';
+  const category = typeof q.cat === 'string' && CATS.has(q.cat) ? (q.cat as FeedQuery['category']) : undefined;
+  res.json({
+    items: feed({
+      iso3: typeof q.iso3 === 'string' ? q.iso3.toUpperCase() : undefined,
+      kind,
+      category,
+      q: typeof q.q === 'string' ? q.q.slice(0, 100) : undefined,
+      limit: Number(q.limit) || 150,
+      sinceMs: Number(q.since) || undefined,
+    }),
+  });
+});
+
+worldRouter.get('/telegram/status', (_req: Request, res: Response) => {
+  res.json({ channels: telegramStatus() });
+});
+
+worldRouter.get('/brief/world', async (req: Request, res: Response) => {
+  res.json({ ...(await getWorldBrief(asLang(req.query.lang))), ai: llmEnabled() });
+});
+
+worldRouter.get('/brief/country/:iso3', async (req: Request, res: Response) => {
+  const iso3 = String(req.params.iso3).toUpperCase();
+  if (!BY_ISO3[iso3]) {
+    res.status(404).json({ error: 'unknown country' });
+    return;
+  }
+  await ensurePulse(iso3);
+  res.json({ brief: await getCountryBrief(iso3, asLang(req.query.lang)), ai: llmEnabled() });
+});
+
+worldRouter.post('/chat', async (req: Request, res: Response) => {
+  if (!llmEnabled()) {
+    res.status(503).json({ error: 'AI is not configured on this server.' });
+    return;
+  }
+  const limited = rateLimited(req.ip ?? 'unknown');
+  if (limited) {
+    res.status(429).json({ error: limited });
+    return;
+  }
+  const body = (req.body ?? {}) as { messages?: unknown; iso3?: unknown; lang?: unknown };
+  const turns: ChatTurn[] = (Array.isArray(body.messages) ? body.messages : [])
+    .filter(
+      (m): m is ChatTurn =>
+        !!m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim().length > 0,
+    )
+    .slice(-12);
+  if (!turns.length || turns[turns.length - 1].role !== 'user') {
+    res.status(400).json({ error: 'Send at least one user message.' });
+    return;
+  }
+  const iso3 = typeof body.iso3 === 'string' && BY_ISO3[body.iso3.toUpperCase()] ? body.iso3.toUpperCase() : undefined;
+  const reply = await answer(turns, { iso3, lang: asLang(body.lang) });
+  if (!reply) {
+    res.status(502).json({ error: 'The AI didn’t answer — try again in a moment.' });
+    return;
+  }
+  res.json({ reply });
 });

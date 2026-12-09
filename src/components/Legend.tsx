@@ -1,22 +1,18 @@
+import { useLang, type StringKey } from '../i18n';
 import { THREAT_COLORS, type ThreatLevel } from '../services/world';
 
-const ROWS: [ThreatLevel, string][] = [
-  ['Severe', 'Active war / mass violence'],
-  ['High', 'Serious conflict or unrest'],
-  ['Elevated', 'Notable instability'],
-  ['Guarded', 'Some tension in coverage'],
-  ['Stable', 'Calm'],
-];
+const LEVELS: ThreatLevel[] = ['Severe', 'High', 'Elevated', 'Guarded', 'Stable'];
 
 export function Legend() {
+  const { t } = useLang();
   return (
     <div className="legend glass">
-      <div className="legt">Threat level · from live news</div>
-      {ROWS.map(([lvl, desc]) => (
+      <div className="legt">{t('legend.title')}</div>
+      {LEVELS.map((lvl) => (
         <div className="legrow" key={lvl}>
           <span className="legd" style={{ background: THREAT_COLORS[lvl] }} />
-          <span className="legl">{lvl}</span>
-          <span className="legdesc">{desc}</span>
+          <span className="legl">{t(`lvl.${lvl}` as StringKey)}</span>
+          <span className="legdesc">{t(`legend.${lvl}` as StringKey)}</span>
         </div>
       ))}
     </div>

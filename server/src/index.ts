@@ -6,6 +6,9 @@ import { existsSync } from 'node:fs';
 import { createStore, type Mark } from './store';
 import { worldRouter } from './world/routes';
 import { startSweep } from './world/sweep';
+import { startTelegram } from './world/telegram';
+import { startBriefs } from './world/briefs';
+import { bindStore } from './world/persist';
 import {
   getAlerts,
   getCountries,
@@ -32,7 +35,9 @@ try {
 
 let store = createStore();
 const app = express();
-app.use(express.json());
+// Railway terminates TLS at a proxy: trust it so req.ip is the visitor (chat rate limits).
+app.set('trust proxy', true);
+app.use(express.json({ limit: '64kb' }));
 
 // ---- API ----
 const api = express.Router();
@@ -180,10 +185,13 @@ async function boot() {
       }
     }
   }
+  bindStore(store);
   app.listen(port, () => {
     console.log(`Asteria Sentinel server listening on :${port} (store: ${store.kind})`);
     startIngestion();
     startSweep();
+    startTelegram();
+    startBriefs();
   });
 }
 

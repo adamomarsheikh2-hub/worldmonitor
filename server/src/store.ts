@@ -21,6 +21,9 @@ export interface Store {
   init(): Promise<void>;
   getAll(): Promise<MarkMaps>;
   setMark(id: string, patch: Partial<Mark>): Promise<MarkMaps>;
+  /** Small key/value cache that survives restarts (AI briefs etc.). */
+  getKV<T>(key: string): Promise<{ value: T; updatedAt: number } | null>;
+  setKV(key: string, value: unknown): Promise<void>;
   kind: 'postgres' | 'json-file';
 }
 
@@ -52,6 +55,8 @@ class PostgresStore implements Store {
     const ssl =
       process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : undefined;
     this.pool = new pg.Pool({ connectionString, ssl });
+    // An idle client dropping (DB restart, network blip) must not crash the process.
+    this.pool.on('error', (err) => console.error('[store] idle Postgres client error', err.message));
   }
 
   async init(): Promise<void> {
@@ -64,6 +69,29 @@ class PostgresStore implements Store {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
       )
     `);
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS kv_store (
+        key        TEXT PRIMARY KEY,
+        value      JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )
+    `);
+  }
+
+  async getKV<T>(key: string): Promise<{ value: T; updatedAt: number } | null> {
+    const { rows } = await this.pool.query<{ value: T; updated_at: Date }>(
+      'SELECT value, updated_at FROM kv_store WHERE key = $1',
+      [key],
+    );
+    return rows[0] ? { value: rows[0].value, updatedAt: rows[0].updated_at.getTime() } : null;
+  }
+
+  async setKV(key: string, value: unknown): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO kv_store (key, value, updated_at) VALUES ($1, $2, now())
+       ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = now()`,
+      [key, JSON.stringify(value)],
+    );
   }
 
   async getAll(): Promise<MarkMaps> {
@@ -124,6 +152,32 @@ class JsonFileStore implements Store {
     this.data[id] = merge(this.data[id] ?? EMPTY, patch);
     await this.persist();
     return toMaps(Object.entries(this.data));
+  }
+
+  private kv: Record<string, { value: unknown; updatedAt: number }> | null = null;
+  private kvFile() {
+    return path.join(path.dirname(this.file), 'kv.json');
+  }
+  private async loadKV() {
+    if (this.kv) return this.kv;
+    try {
+      this.kv = JSON.parse(await fs.readFile(this.kvFile(), 'utf8'));
+    } catch {
+      this.kv = {};
+    }
+    return this.kv!;
+  }
+
+  async getKV<T>(key: string): Promise<{ value: T; updatedAt: number } | null> {
+    const kv = await this.loadKV();
+    return (kv[key] as { value: T; updatedAt: number } | undefined) ?? null;
+  }
+
+  async setKV(key: string, value: unknown): Promise<void> {
+    const kv = await this.loadKV();
+    kv[key] = { value, updatedAt: Date.now() };
+    await fs.mkdir(path.dirname(this.kvFile()), { recursive: true });
+    await fs.writeFile(this.kvFile(), JSON.stringify(kv));
   }
 }
 

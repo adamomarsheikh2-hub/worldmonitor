@@ -14,6 +14,7 @@ import { LS_PRIO, LS_SAVED, LS_THEME, type SectionKey } from '../lib/constants';
 import type { OppCategory, ThemeName } from '../types';
 import * as api from '../services/api';
 import { useWorld } from './WorldContext';
+import { announceSelection } from '../lib/sync';
 
 type View = 'globe' | 'country';
 type MarkMap = Record<string, boolean>;
@@ -255,6 +256,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  // Let a news terminal in another tab follow the globe.
+  useEffect(() => {
+    if (panelIso3) announceSelection(panelIso3);
+  }, [panelIso3]);
 
   const openPanel = useCallback((iso3: string) => setPanelIso3(iso3), []);
   const closePanel = useCallback(() => setPanelIso3(null), []);

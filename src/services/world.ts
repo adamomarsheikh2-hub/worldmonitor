@@ -171,3 +171,84 @@ export function ago(ms: number): string {
   if (h < 24) return `${h}h ago`;
   return `${Math.round(h / 24)}d ago`;
 }
+
+// ---- Phase 2: feed, briefs, chat ---------------------------------------------
+export interface FeedItem {
+  id: string;
+  kind: 'telegram' | 'news';
+  source: string;
+  sourceNote?: string;
+  url: string;
+  title: string;
+  text?: string;
+  publishedMs: number;
+  countries: string[];
+  categories: ThreatCategory[];
+}
+
+export interface FeedParams {
+  iso3?: string | null;
+  kind?: 'all' | 'telegram' | 'news';
+  cat?: ThreatCategory | 'flagged' | null;
+  q?: string;
+  limit?: number;
+}
+
+export async function getFeed(p: FeedParams = {}): Promise<FeedItem[]> {
+  const qs = new URLSearchParams();
+  if (p.iso3) qs.set('iso3', p.iso3);
+  if (p.kind && p.kind !== 'all') qs.set('kind', p.kind);
+  if (p.cat) qs.set('cat', p.cat);
+  if (p.q) qs.set('q', p.q);
+  qs.set('limit', String(p.limit ?? 200));
+  const res = await fetch(`/api/feed?${qs}`);
+  if (!res.ok) throw new Error(`feed ${res.status}`);
+  return (await res.json()).items;
+}
+
+export interface WorldBrief {
+  headline: string;
+  summary: string;
+  sections: { title: string; body: string }[];
+  watch: { iso3: string; country: string; reason: string }[];
+  generatedAt: number;
+  lang: 'en' | 'de';
+}
+
+export interface CountryBrief {
+  headline: string;
+  situation: string;
+  developments: string[];
+  outlook: string;
+  watch: string[];
+  generatedAt: number;
+  lang: 'en' | 'de';
+}
+
+export async function getWorldBrief(lang: string): Promise<{ brief: WorldBrief | null; generating: boolean; ai: boolean }> {
+  const res = await fetch(`/api/brief/world?lang=${lang}`);
+  if (!res.ok) throw new Error(`brief ${res.status}`);
+  return res.json();
+}
+
+export async function getCountryBrief(iso3: string, lang: string): Promise<{ brief: CountryBrief | null; ai: boolean }> {
+  const res = await fetch(`/api/brief/country/${encodeURIComponent(iso3)}?lang=${lang}`);
+  if (!res.ok) throw new Error(`brief ${res.status}`);
+  return res.json();
+}
+
+export interface ChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export async function askChat(messages: ChatTurn[], iso3: string | null, lang: string): Promise<string> {
+  const res = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages, iso3, lang }),
+  });
+  const j = (await res.json().catch(() => ({}))) as { reply?: string; error?: string };
+  if (!res.ok || !j.reply) throw new Error(j.error || `chat ${res.status}`);
+  return j.reply;
+}
