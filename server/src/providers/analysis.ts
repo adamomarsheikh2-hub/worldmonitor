@@ -2,7 +2,7 @@
 // Enriches a rule-scored NewsItem with written, neutral analysis. Callers cache
 // by id so each article is enriched at most once.
 import type { Level, NewsItem } from '../types';
-import { chatJson, llmEnabled } from './llm';
+import { chat, llmEnabled, parseJsonObject } from './llm';
 
 const LEVELS: Level[] = ['High', 'Medium', 'Low'];
 const ACTIONS = ['Invest', 'Allocate', 'Partner', 'Contact', 'Monitor', 'Urgent Review', 'Avoid'];
@@ -66,14 +66,18 @@ export async function enrichNews(
   articleText?: string | null,
 ): Promise<Partial<NewsItem> | null> {
   if (!llmEnabled()) return null;
-  const e = await chatJson<Partial<Enrichment>>(
+  const text = await chat(
     [
       { role: 'system', content: SYSTEM },
       { role: 'user', content: buildPrompt(item, articleText) },
     ],
-    { maxTokens: 900 },
+    { maxTokens: 900, json: true },
   );
-  if (!e) return null;
+  const e = parseJsonObject<Partial<Enrichment>>(text);
+  if (!e) {
+    if (text) console.warn(`[analysis] unparseable reply: ${text.slice(0, 200)}`);
+    return null;
+  }
 
   // Free models occasionally drift from the schema: keep only valid fields.
   const patch: Partial<NewsItem> = {};
@@ -86,5 +90,9 @@ export async function enrichNews(
     if (v) patch[k] = v;
   }
   if (typeof e.action === 'string' && ACTIONS.includes(e.action)) patch.action = e.action;
-  return patch.summary && patch.why ? patch : null;
+  if (!(patch.summary && patch.why)) {
+    console.warn(`[analysis] reply missing fields: ${JSON.stringify(e).slice(0, 200)}`);
+    return null;
+  }
+  return patch;
 }

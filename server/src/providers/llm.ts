@@ -56,8 +56,15 @@ export function llmRemaining(): number {
   return Math.max(0, dailyLimit() - used);
 }
 
+// Rolling diagnostics (since boot), exposed on /api/status.
+const stats = { calls: 0, ok: 0, failures: {} as Record<string, number>, routedTo: {} as Record<string, number> };
+function fail(model: string, reason: string, detail = '') {
+  stats.failures[reason] = (stats.failures[reason] ?? 0) + 1;
+  console.warn(`[llm] ${model} failed: ${reason}${detail ? ` — ${detail.slice(0, 240)}` : ''}`);
+}
+
 export function llmInfo() {
-  return { enabled: llmEnabled(), remaining: llmRemaining(), limit: dailyLimit(), model: lastModel };
+  return { enabled: llmEnabled(), remaining: llmRemaining(), limit: dailyLimit(), model: lastModel, stats };
 }
 
 async function pace(): Promise<void> {
@@ -88,6 +95,7 @@ export async function chat(messages: ChatMessage[], opts: ChatOptions = {}): Pro
     if (llmRemaining() <= 0) return null;
     await pace();
     used += 1;
+    stats.calls += 1;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 45000);
     try {
@@ -115,15 +123,35 @@ export async function chat(messages: ChatMessage[], opts: ChatOptions = {}): Pro
           console.warn('[llm] OpenRouter daily free-model limit reached');
           return null;
         }
+        fail(model, 'http 429', body);
         continue;
       }
-      if (!res.ok) continue; // model unavailable / bad request — try the next one
-      const json = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-      const text = json.choices?.[0]?.message?.content?.trim();
-      if (!text) continue;
-      lastModel = model;
+      if (!res.ok) {
+        fail(model, `http ${res.status}`, await res.text().catch(() => ''));
+        continue; // model unavailable / bad request — try the next one
+      }
+      const json = (await res.json()) as {
+        model?: string;
+        error?: { message?: string };
+        choices?: { finish_reason?: string; message?: { content?: string; reasoning?: string } }[];
+      };
+      const choice = json.choices?.[0];
+      const text = choice?.message?.content?.trim();
+      if (!text) {
+        fail(
+          json.model ?? model,
+          json.error ? 'provider error' : `empty content (finish: ${choice?.finish_reason ?? '?'}${choice?.message?.reasoning ? ', reasoning only' : ''})`,
+          json.error?.message ?? '',
+        );
+        continue;
+      }
+      stats.ok += 1;
+      const routed = json.model ?? model;
+      stats.routedTo[routed] = (stats.routedTo[routed] ?? 0) + 1;
+      lastModel = routed;
       return text;
-    } catch {
+    } catch (err) {
+      fail(model, (err as Error).name === 'AbortError' ? 'timeout' : 'network', String(err));
       continue;
     } finally {
       clearTimeout(timer);
