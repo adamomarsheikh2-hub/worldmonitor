@@ -72,7 +72,7 @@ export function HealthStatus() {
           ts: status.economics.lastOk,
         },
         {
-          name: 'AI Analysis · Gemini',
+          name: status.llm.model ? `AI Analysis · ${status.llm.model}` : 'AI Analysis · OpenRouter',
           tone: !status.llm.enabled ? 'off' : status.llm.ok ? 'ok' : 'warn',
           label: !status.llm.enabled ? 'Disabled' : status.llm.ok ? 'Operational' : 'Limited',
           ts: status.llm.lastOk,

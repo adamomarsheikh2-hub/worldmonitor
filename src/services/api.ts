@@ -64,7 +64,7 @@ export interface StatusResponse {
   economics: SourceState;
   gdelt?: SourceState;
   policy?: SourceState;
-  llm: SourceState & { enabled: boolean };
+  llm: SourceState & { enabled: boolean; remaining?: number; limit?: number; model?: string | null };
   updatedAt: number | null;
   refreshing: boolean;
 }

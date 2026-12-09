@@ -21,7 +21,8 @@ import { fetchNews } from './providers/googleNews';
 import { fetchEconomics } from './providers/worldbank';
 import { fetchInstability, type GdeltSignal } from './providers/gdelt';
 import { fetchPolicyEvents, type PolicyEvent } from './providers/policy';
-import { enrichNews, geminiEnabled } from './providers/gemini';
+import { enrichNews, analysisEnabled } from './providers/analysis';
+import { llmInfo, llmRemaining } from './providers/llm';
 import { fetchArticleText } from './providers/article';
 import { scoreArticle } from './lib/score';
 import { buildAgreements, buildIntelligence, buildSignals } from './lib/feeds';
@@ -41,8 +42,9 @@ const TOTAL_CAP = 60;
 const REFRESH_MS = 30 * 60 * 1000; // 30 min
 const THROTTLE_MS = 500; // politeness delay between fetches
 const ENRICH_TOP = 12; // only the top items get an LLM pass
-const MAX_NEW_ENRICH = 12; // cap new LLM calls per refresh (free-tier friendly)
-const ENRICH_DELAY_MS = 6500; // ~9/min, under the free-tier RPM limit
+const MAX_NEW_ENRICH = 3; // new AI calls per 30-min refresh (OpenRouter free tier: 50/day)
+const ENRICH_RESERVE = 15; // daily requests kept back for briefs / chat
+const ENRICH_DELAY_MS = 3500; // under the free-tier 20 requests/minute
 const ENRICH_CACHE_CAP = 400;
 
 const SIGNAL_TERMS =
@@ -367,13 +369,14 @@ async function refresh(): Promise<void> {
     emit();
 
     // --- Background LLM enrichment of top news ---
-    status.llm.enabled = geminiEnabled();
-    if (geminiEnabled()) {
+    status.llm.enabled = analysisEnabled();
+    if (analysisEnabled()) {
       let enriched = 0;
       let withBody = 0;
       for (const item of news.slice(0, ENRICH_TOP)) {
         if (enrichCache.has(item.id)) continue;
         if (enriched >= MAX_NEW_ENRICH) break;
+        if (llmRemaining() <= ENRICH_RESERVE) break;
         const articleText = item.url ? await fetchArticleText(item.url) : null;
         if (articleText) withBody += 1;
         const patch = await enrichNews(item, articleText);
@@ -451,7 +454,7 @@ export function getStatus() {
     economics: status.economics,
     gdelt: status.gdelt,
     policy: status.policy,
-    llm: status.llm,
+    llm: { ...status.llm, ...llmInfo() },
     updatedAt: cache.updatedAt,
     refreshing,
   };
