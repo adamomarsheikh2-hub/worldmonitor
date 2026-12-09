@@ -5,6 +5,7 @@ import { App } from './App';
 import { Intro } from './pages/Intro';
 import { AppProvider } from './state/AppContext';
 import { DataProvider } from './state/DataContext';
+import { WorldProvider } from './state/WorldContext';
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(
@@ -16,9 +17,11 @@ createRoot(document.getElementById('root')!).render(
           path="/app"
           element={
             <DataProvider>
-              <AppProvider>
-                <App />
-              </AppProvider>
+              <WorldProvider>
+                <AppProvider>
+                  <App />
+                </AppProvider>
+              </WorldProvider>
             </DataProvider>
           }
         />

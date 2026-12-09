@@ -1,11 +1,11 @@
-// Rule-based "UAE lens" scorer: turns a raw headline into a scored NewsItem
+// Rule-based neutral news scorer: turns a raw headline into a scored NewsItem
 // (tags, sectors, levels, action, score, tier). Keyword/heuristic driven —
 // no LLM. The long-form prose fields are templated from detected signals.
 import type { Level, NewsItem, RawArticle } from '../types';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// UAE-lens filter tags -> trigger keywords.
+// Signal-lens filter tags -> trigger keywords.
 const TAG_KEYWORDS: Record<string, string[]> = {
   deal: ['acquisition', 'acquires', 'acquire', 'merger', 'm&a', 'buyout', 'takeover', 'stake', 'deal', 'divest'],
   invest: ['invest', 'investment', 'funding', 'raises', 'raise', 'capital', 'ipo', 'listing', 'fund', 'commit', 'backs', 'valuation', 'round', 'billion'],
@@ -106,7 +106,7 @@ function levelFrom(n: number, hi: number, mid: number): Level {
   return n >= hi ? 'High' : n >= mid ? 'Medium' : 'Low';
 }
 
-/** Score a raw article into a full NewsItem through the UAE lens. */
+/** Score a raw article into a full NewsItem with the rule-based scorer. */
 export function scoreArticle(article: RawArticle, countryName: string): NewsItem {
   const hay = pad(article.title);
 
@@ -136,9 +136,6 @@ export function scoreArticle(article: RawArticle, countryName: string): NewsItem
   const related = COUNTRY_ALIASES.filter(
     ([name, aliases]) => name !== countryName && matchAny(hay, aliases),
   ).map(([name]) => name);
-  if (related.length === 0 && countryName !== 'United Arab Emirates') {
-    related.push('United Arab Emirates');
-  }
 
   const tags = [...activeTags];
   if (!tags.includes('gain')) tags.push('gain');

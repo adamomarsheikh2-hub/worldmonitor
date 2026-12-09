@@ -9,7 +9,7 @@ import type {
   UaeFilter,
 } from '../types';
 
-export const UAE_FILTERS: UaeFilter[] = [
+export const SIGNAL_FILTERS: UaeFilter[] = [
   { key: 'gain', label: 'Information Gain', short: 'Gain' },
   { key: 'deal', label: 'Business Deal', short: 'Deal' },
   { key: 'invest', label: 'Investment', short: 'Invest' },

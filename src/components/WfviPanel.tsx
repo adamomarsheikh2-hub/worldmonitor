@@ -1,6 +1,6 @@
 // Country-profile intelligence panel (spec §7.1): WFVI gauge + alert banner,
-// sub-score breakdown, Abu Dhabi capital-destination position, classified
-// policy events, wealth-concentration figures, sector mix and AD exposure.
+// sub-score breakdown, capital-destination prediction, classified
+// policy events, wealth-concentration figures, sector mix.
 // Injected into the country dossier; renders only when backend WFVI is present.
 import { useData } from '../state/DataContext';
 
@@ -75,7 +75,7 @@ export function WfviPanel({ country }: { country: string }) {
   return (
     <div className="wfpanel">
       <div className="wf-hdr">
-        <span className="wf-hdr-k">Abu Dhabi Intelligence · Wealth Flight Vulnerability</span>
+        <span className="wf-hdr-k">Wealth Flight Vulnerability Index</span>
       </div>
 
       <div className="wf-main">
@@ -133,14 +133,10 @@ export function WfviPanel({ country }: { country: string }) {
         <div className="wf-lower">
           {p.capitalDestination && (
             <div className="wf-block">
-              <div className="wf-block-hd">Capital Destination · Abu Dhabi position</div>
-              <div className="wf-ad">
-                Abu Dhabi ranks <strong>#{p.capitalDestination.abuDhabi.rank}</strong> at{' '}
-                <strong>{p.capitalDestination.abuDhabi.probability}%</strong> of predicted outflow
-              </div>
+              <div className="wf-block-hd">Capital Destination · predicted share of outflow</div>
               <div className="wf-dests">
                 {p.capitalDestination.destinations.slice(0, 5).map((d) => {
-                  const isAD = d.name.startsWith('Abu Dhabi');
+                  const isAD = false;
                   return (
                     <div className={`wf-dest ${isAD ? 'wf-dest-ad' : ''}`} key={d.name}>
                       <span>{d.name}</span>
@@ -195,26 +191,6 @@ export function WfviPanel({ country }: { country: string }) {
                 </div>
               </div>
             )}
-            <div className="wf-half">
-              <div className="wf-block-hd">Abu Dhabi Exposure</div>
-              <div className="wf-exp">
-                <div className="wf-exp-row">
-                  <span className="wf-exp-k">Outbound</span>
-                  {p.exposure.outbound}
-                </div>
-                <div className="wf-exp-row">
-                  <span className="wf-exp-k">Inbound</span>
-                  {p.exposure.inbound}
-                </div>
-                <div className="wf-exp-funds">
-                  {p.exposure.funds.map((f) => (
-                    <span className="wf-fund" key={f}>
-                      {f}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
           </div>
         </div>
       )}

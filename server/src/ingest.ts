@@ -1,13 +1,13 @@
-// Ingestion orchestrator for the Abu Dhabi Global Intelligence Platform.
+// Ingestion orchestrator for the wealth-flow intelligence layer.
 // Per cycle, for each monitored jurisdiction it pulls real signals from
-// free/keyless sources — Google News (scored through the UAE lens),
+// free/keyless sources — Google News (rule-scored),
 // GDELT instability, and legislative/policy feeds — then runs them through the
 // WFVI scoring engine and the prediction layer to produce:
 //   • per-country WFVI (+ sub-scores, trend, alert level, velocity)
 //   • the active alert list
 //   • capital-destination + policy-passage predictions
 //   • the Flight-Risk-ranked target list
-//   • per-country intelligence profiles (policy events, sector mix, exposure)
+//   • per-country intelligence profiles (policy events, sector mix)
 //   • capital-flow links for the Sankey view
 // Held in an in-memory cache refreshed on boot and every 30 min. Headlines +
 // scores publish immediately; the LLM pass upgrades top items in the background.
@@ -57,11 +57,6 @@ export interface SectorSlice {
   sector: string;
   pct: number;
 }
-export interface Exposure {
-  outbound: string;
-  inbound: string;
-  funds: string[];
-}
 export interface CountryProfile {
   tier: number;
   registry?: string;
@@ -70,7 +65,6 @@ export interface CountryProfile {
   policyEvents: PolicyEvent[];
   capitalDestination: CapitalDestination | null;
   sectorBreakdown: SectorSlice[];
-  exposure: Exposure;
 }
 
 export interface FlowLink {
@@ -154,28 +148,6 @@ function emit(): void {
   }
 }
 
-// Curated Abu Dhabi exposure snapshots (spec §7.1 — sovereign-fund footprint).
-// Free sources don't expose fund-level allocations, so these are illustrative.
-const EXPOSURE: Record<string, Exposure> = {
-  'United Kingdom': { outbound: 'ADIA & Mubadala hold major UK real-estate and infra positions', inbound: 'UK family offices expanding into ADGM', funds: ['ADIA', 'Mubadala'] },
-  'United States of America': { outbound: 'Mubadala & ADQ active in US tech, PE and credit', inbound: 'US managers raising Gulf capital', funds: ['Mubadala', 'ADQ', 'ADIA'] },
-  China: { outbound: 'Mubadala China growth and tech exposure', inbound: 'Chinese family offices opening ADGM entities', funds: ['Mubadala', 'ADIA'] },
-  India: { outbound: 'ADIA & Mubadala backing Indian infra, retail and fintech', inbound: 'Indian promoters via GIFT City–DIFC corridor', funds: ['ADIA', 'Mubadala'] },
-  Singapore: { outbound: 'Co-investment with Temasek / GIC', inbound: 'APAC family offices dual-basing in ADGM', funds: ['Mubadala', 'ADQ'] },
-  France: { outbound: 'Mubadala & ADIA in French infra and luxury', inbound: 'French UHNWIs exploring UAE residency', funds: ['Mubadala', 'ADIA'] },
-  Germany: { outbound: 'ADIA industrial and real-estate positions', inbound: 'Mittelstand family offices reviewing UAE domicile', funds: ['ADIA'] },
-  Switzerland: { outbound: 'Private-bank mandates and co-investment', inbound: 'Swiss wealth managers serving UAE clients', funds: ['ADIA', 'Mubadala'] },
-};
-function exposureFor(country: string): Exposure {
-  return (
-    EXPOSURE[country] ?? {
-      outbound: 'Selective sovereign-fund exposure',
-      inbound: 'Monitoring for ADGM / DIFC expansion',
-      funds: ['ADIA', 'Mubadala', 'ADQ'],
-    }
-  );
-}
-
 function sectorBreakdown(items: NewsItem[]): SectorSlice[] {
   const tally = new Map<string, number>();
   for (const n of items) {
@@ -190,7 +162,7 @@ function sectorBreakdown(items: NewsItem[]): SectorSlice[] {
 }
 
 const TIER_LABELS: Record<number, string> = {
-  0: 'Home Base — Abu Dhabi / UAE',
+  0: 'Tier 0 — Gulf Inflow Hub',
   1: 'Tier 1 — Primary Outflow Markets',
   2: 'Tier 2 — Competitor Hubs',
   3: 'Tier 3 — SPV / Foundation Jurisdictions',
@@ -335,7 +307,6 @@ async function refresh(): Promise<void> {
         policyEvents,
         capitalDestination: capDest,
         sectorBreakdown: sectorBreakdown(scoredAll.slice(0, 30)),
-        exposure: exposureFor(c.name),
       };
 
       await sleep(THROTTLE_MS);
@@ -378,7 +349,7 @@ async function refresh(): Promise<void> {
     cache.wfvi = wfviResults.sort((a, b) => b.wfvi - a.wfvi);
     cache.alerts = alerts;
     // Ordered by how much capital is actually in motion (origin outflow size),
-    // not by how much of it flows to Abu Dhabi.
+    // not by how much of it flows to any one hub.
     cache.capitalDestinations = capitalDestinations.sort((a, b) => {
       const am = COUNTRY_BY_NAME[a.origin]?.wealth.flowMagnitude ?? 0;
       const bm = COUNTRY_BY_NAME[b.origin]?.wealth.flowMagnitude ?? 0;

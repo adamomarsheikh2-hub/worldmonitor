@@ -7,7 +7,6 @@ import {
   type ReactNode,
 } from 'react';
 import * as api from '../services/api';
-import { HIGH_IMPACT } from '../data/uaeData';
 import type { NewsItem } from '../types';
 
 interface DataContextValue {
@@ -17,7 +16,7 @@ interface DataContextValue {
   economics: Record<string, Record<string, string>>;
   /** Real per-country dossier feeds (signals, intelligence, agreements). */
   countries: Record<string, api.CountryData>;
-  // ---- Abu Dhabi Global Intelligence Platform ----
+  // ---- Wealth-flow intelligence ----
   wfvi: api.WfviResult[];
   alerts: api.Alert[];
   predictions: api.PredictionsResponse | null;
@@ -47,7 +46,7 @@ function toTier(wfvi: number): 'red' | 'yellow' | 'green' {
 
 export function DataProvider({ children }: { children: ReactNode }) {
   // Seed with static data so the UI is populated before the fetch resolves.
-  const [news, setNews] = useState<NewsItem[]>(HIGH_IMPACT);
+  const [news, setNews] = useState<NewsItem[]>([]);
   const [economics, setEconomics] = useState<Record<string, Record<string, string>>>({});
   const [countries, setCountries] = useState<Record<string, api.CountryData>>({});
   const [wfvi, setWfvi] = useState<api.WfviResult[]>([]);

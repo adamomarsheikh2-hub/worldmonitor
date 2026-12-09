@@ -75,7 +75,7 @@ export function Intro() {
       <main className={styles.content}>
         <span className={styles.tick} />
         <div className={styles.eyebrow}>
-          UAE<span className={styles.sep}>·</span>World Monitor
+          Global<span className={styles.sep}>·</span>World Monitor
         </div>
         <h1 className={styles.headline}>
           The world,
@@ -83,8 +83,8 @@ export function Intro() {
           continuously watched.
         </h1>
         <p className={styles.sub}>
-          Strategic news and country intelligence, read through a UAE lens — every signal scored,
-          ranked, and surfaced the moment it moves.
+          Every country, every flashpoint — news, government, threat levels and markets,
+          scored and surfaced the moment they move.
         </p>
         <button className={styles.cta} onClick={enterMonitor}>
           <span>Enter the monitor</span>

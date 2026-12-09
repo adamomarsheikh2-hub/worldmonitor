@@ -1,32 +1,50 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
-import { COUNTRIES } from '../data/countries';
-import { UPCOMING, UPDATES } from '../lib/constants';
-import { actClass, displayAction, tierFromScore, tintHex } from '../lib/scoring';
+import { useWorld } from '../state/WorldContext';
+import { actClass, displayAction, tierFromScore } from '../lib/scoring';
 import { matchNews } from '../lib/filters';
+import { Flag } from './Flag';
+import { CATEGORY_LABELS, THREAT_COLORS, ago, getHotspots, type Headline } from '../services/world';
 
 export function RightRail() {
-  const { query, region, filters, openNews, selectCountry } = useApp();
+  const { query, region, filters, openNews, openPanel } = useApp();
   const { news } = useData();
+  const { threat, byIso3, isoForName } = useWorld();
+  const [signals, setSignals] = useState<(Headline & { iso3: string })[]>([]);
 
-  const hi = useMemo(
-    () => news.filter((n) => matchNews(n, { query, region, filters })),
-    [news, query, region, filters],
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      getHotspots()
+        .then((r) => alive && setSignals(r.items))
+        .catch(() => {});
+    load();
+    const t = setInterval(load, 90000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
+
+  const hotspots = useMemo(
+    () =>
+      Object.entries(threat)
+        .map(([iso3, t]) => ({ iso3, ...t, name: byIso3[iso3]?.name ?? iso3, flag: byIso3[iso3]?.flag ?? '' }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 12),
+    [threat, byIso3],
   );
 
-  const topOpps = useMemo(
+  const stories = useMemo(
     () =>
-      Object.keys(COUNTRIES)
-        .map((name) => ({
-          name,
-          value: COUNTRIES[name].value,
-          region: COUNTRIES[name].region,
-          score: COUNTRIES[name].score,
-        }))
-        .sort((a, b) => b.value - a.value)
-        .map((o, i) => ({ ...o, rank: i + 1 })),
-    [],
+      news.filter((n) =>
+        matchNews(n, { query, region, filters }, (name) => {
+          const iso = isoForName(name);
+          return iso ? byIso3[iso]?.region : undefined;
+        }),
+      ),
+    [news, query, region, filters, isoForName, byIso3],
   );
 
   return (
@@ -34,36 +52,68 @@ export function RightRail() {
       <div className="railscroll">
         <div className="rsec">
           <div className="rhd">
-            <div className="rhl">High-Impact Intelligence</div>
-            <div className="rhc">{hi.length}</div>
+            <div className="rhl">Hotspots</div>
+            <div className="rhc">Threat</div>
           </div>
-          {hi.map((n) => (
-            <div
-              key={n.id}
-              className={`hicard t-${tierFromScore(n.score)}`}
-              onClick={() => openNews(n.id)}
-            >
+          {hotspots.length === 0 && <div className="opnote">Sweeping the world’s news… first readings appear within a minute.</div>}
+          {hotspots.map((h, i) => (
+            <div key={h.iso3} className="hotrow" onClick={() => openPanel(h.iso3)}>
+              <span className="rank">{i + 1}</span>
+              <span className="hotflag">
+                <Flag iso3={h.iso3} size={12} />
+              </span>
+              <span className="oppn">{h.name}</span>
+              <span className="hotlvl" style={{ color: THREAT_COLORS[h.level] }}>
+                {h.level}
+              </span>
+              <span className="hotv" style={{ background: THREAT_COLORS[h.level] }}>
+                {h.score}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        <div className="rsec">
+          <div className="rhd">
+            <div className="rhl">Live signals</div>
+            <div className="rhc">{signals.length}</div>
+          </div>
+          {signals.slice(0, 18).map((s) => (
+            <div key={s.url || s.title} className="sigcard" onClick={() => openPanel(s.iso3)}>
+              <div className="sigtop">
+                <span className="sigcc">
+                  <Flag iso3={s.iso3} size={10} /> {byIso3[s.iso3]?.name ?? s.iso3}
+                </span>
+                <span className="sigcat">{CATEGORY_LABELS[s.categories[0]]}</span>
+                <span className="sigtime">{ago(s.publishedMs)}</span>
+              </div>
+              <div className="sighead">{s.title}</div>
+              <div className="sigsrc">
+                {s.source}
+                {s.url && (
+                  <a href={s.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
+                    Read ↗
+                  </a>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="rsec">
+          <div className="rhd">
+            <div className="rhl">Business &amp; markets</div>
+            <div className="rhc">{stories.length}</div>
+          </div>
+          {stories.map((n) => (
+            <div key={n.id} className={`hicard t-${tierFromScore(n.score)}`} onClick={() => openNews(n.id)}>
               <div className="hitop">
                 <span className="hiscore">{n.score}</span>
                 <span className="hicat">{n.category}</span>
                 <span className="hitime">{n.time}</span>
               </div>
               <div className="hihead">{n.headline}</div>
-              <div className="hicountry">
-                <span className="hidot" style={{ background: tintHex(n.country) }} />
-                {n.country}
-              </div>
-              <div className="himeta">
-                <span className="himi">
-                  Relevance <b>{n.relevance}</b>
-                </span>
-                <span className="himi">
-                  Deal <b>{n.deal}</b>
-                </span>
-                <span className="himi">
-                  Risk <b>{n.riskLevel}</b>
-                </span>
-              </div>
+              <div className="hicountry">{n.country}</div>
               <div className="hiaction">
                 <span className={`act ${actClass(displayAction(n))}`}>
                   <span className="actd" />
@@ -73,68 +123,11 @@ export function RightRail() {
               </div>
             </div>
           ))}
-          {hi.length === 0 && (
+          {stories.length === 0 && (
             <div className="opnote" style={{ marginTop: 4 }}>
-              No items match the active filters.
+              No stories match the active filters.
             </div>
           )}
-        </div>
-
-        <div className="rsec">
-          <div className="rhd">
-            <div className="rhl">Top Countries by Score</div>
-            <div className="rhc">Strategic</div>
-          </div>
-          {topOpps.map((o) => (
-            <div
-              key={o.name}
-              className={`opprow t-${o.score}`}
-              onClick={() => selectCountry(o.name)}
-            >
-              <span className="rank">{o.rank}</span>
-              <span className="dot" />
-              <span className="oppn">{o.name}</span>
-              <span className="oppr">{o.region}</span>
-              <span className="oppv">{o.value}</span>
-            </div>
-          ))}
-        </div>
-
-        <div className="rsec">
-          <div className="rhd">
-            <div className="rhl">Upcoming Chairman Visits</div>
-          </div>
-          {UPCOMING.map(([country, date, detail]) => (
-            <div
-              key={country}
-              className={`visit t-${COUNTRIES[country].score}`}
-              onClick={() => selectCountry(country)}
-            >
-              <span className="vdate">{date}</span>
-              <span className="vbar" />
-              <div>
-                <div className="vname">{country}</div>
-                <div className="vsub">{detail}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <div className="rsec">
-          <div className="rhd">
-            <div className="rhl">Recently Updated</div>
-          </div>
-          {UPDATES.map(([name, ago]) => (
-            <div
-              key={name}
-              className={`upd t-${COUNTRIES[name].score}`}
-              onClick={() => selectCountry(name)}
-            >
-              <span className="dot" />
-              <span className="updn">{name}</span>
-              <span className="updago">{ago}</span>
-            </div>
-          ))}
         </div>
       </div>
     </aside>

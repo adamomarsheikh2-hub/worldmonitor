@@ -33,7 +33,7 @@ export interface EconomicsResponse {
   updatedAt: number | null;
 }
 
-/** Live, UAE-lens-scored news feed (empty until the first ingest completes). */
+/** Live, rule-scored news feed (empty until the first ingest completes). */
 export async function getNews(): Promise<NewsResponse> {
   const res = await fetch(`${BASE}/news`);
   if (!res.ok) throw new Error(`GET /news ${res.status}`);
@@ -69,7 +69,7 @@ export interface StatusResponse {
   refreshing: boolean;
 }
 
-// ---- Abu Dhabi Global Intelligence Platform ----
+// ---- Wealth-flow intelligence ----
 export type AlertLevel = 'Low' | 'Medium' | 'High' | 'Critical';
 
 export interface SubScores {

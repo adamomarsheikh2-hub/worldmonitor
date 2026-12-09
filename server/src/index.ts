@@ -4,6 +4,8 @@ import express, { type Request, type Response } from 'express';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { createStore, type Mark } from './store';
+import { worldRouter } from './world/routes';
+import { startSweep } from './world/sweep';
 import {
   getAlerts,
   getCountries,
@@ -39,7 +41,7 @@ api.get('/health', (_req: Request, res: Response) => {
   res.json({ ok: true, store: store.kind });
 });
 
-// Real ingested data (news + economics), UAE-lens scored.
+// Real ingested data (news + economics), scored by the rule-based news scorer.
 api.get('/news', (_req: Request, res: Response) => {
   res.json(getNews());
 });
@@ -58,7 +60,7 @@ api.get('/status', (_req: Request, res: Response) => {
   res.json(getStatus());
 });
 
-// ---- Abu Dhabi Global Intelligence Platform ----
+// ---- Wealth-flow intelligence (WFVI, predictions, targets) ----
 // WFVI (Wealth Flight Vulnerability Index) per country, with sub-scores + trend.
 api.get('/wfvi', (_req: Request, res: Response) => {
   res.json(getWfvi());
@@ -147,6 +149,7 @@ api.patch('/list/:id', async (req: Request, res: Response) => {
   }
 });
 
+app.use('/api', worldRouter);
 app.use('/api', api);
 
 // ---- Static SPA (production build) ----
@@ -180,6 +183,7 @@ async function boot() {
   app.listen(port, () => {
     console.log(`Asteria Sentinel server listening on :${port} (store: ${store.kind})`);
     startIngestion();
+    startSweep();
   });
 }
 

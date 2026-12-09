@@ -1,20 +1,23 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import * as d3 from 'd3';
 import { useApp } from '../state/AppContext';
-import { useData } from '../state/DataContext';
-import { COUNTRIES, SCORE_TIERS } from '../data/countries';
-import { MONITORED } from '../data/monitored';
-import { GLOBE_THEME, NEUTRAL_TINT, fillFor, tierKey } from '../lib/scoring';
-import { anyConstraint, matchCountry } from '../lib/filters';
+import { useWorld } from '../state/WorldContext';
+import { GLOBE_THEME, NEUTRAL_TINT } from '../lib/scoring';
+import { globeConstraint, matchCountry } from '../lib/filters';
 import { globeHandoff } from '../lib/globeHandoff';
 import { loadWorldFeatures, worldFeatures } from '../lib/worldAtlas';
+import { THREAT_COLORS, type ThreatLevel } from '../services/world';
 import type { ThemeName } from '../types';
 
 interface CountryFeature {
   type: 'Feature';
+  id?: string;
   properties: { name: string };
   geometry: unknown;
 }
+
+const MIN_K = 1;
+const MAX_K = 16;
 
 // d3 selections are loosely typed here to keep the port readable.
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -25,26 +28,42 @@ interface GlobeInstance {
   sphere: any;
   grat: any;
   cg: any;
+  lg: any;
   oStops: any[];
   rotation: [number, number];
-  sens: number;
+  baseR: number;
+  k: number;
+  zoom: d3.ZoomBehavior<SVGSVGElement, unknown>;
   timer: d3.Timer | null;
   dragging: boolean;
   dragged: boolean;
   hover: string | null;
+  lastInteract: number;
+  fly: d3.Timer | null;
+  render: () => void;
 }
 
 export function Globe() {
-  const { theme, query, region, filters, selectCountry } = useApp();
-  const { wfviTier } = useData();
+  const { theme, query, region, filters, selectCountry, openPanel, panelIso3 } = useApp();
+  const { threat, atlas, byIso3 } = useWorld();
 
-  // WFVI alert tier overrides the static news tint for monitored countries, so
-  // high-flight-risk markets glow red on the globe (spec's alert-status map).
-  const wfviTierRef = useRef<Record<string, 'red' | 'yellow' | 'green'>>(wfviTier);
-  wfviTierRef.current = wfviTier;
-  const paint = (name: string, th: ThemeName): string => {
-    const tier = wfviTierRef.current[name];
-    return tier ? SCORE_TIERS[tier].tint : fillFor(name, th);
+  const threatRef = useRef(threat);
+  threatRef.current = threat;
+  const atlasRef = useRef(atlas);
+  atlasRef.current = atlas;
+  const byIsoRef = useRef(byIso3);
+  byIsoRef.current = byIso3;
+  const panelRef = useRef(panelIso3);
+  panelRef.current = panelIso3;
+
+  const isoOf = (d: CountryFeature): string | undefined =>
+    (d.id && atlasRef.current[d.id]) || atlasRef.current[d.properties.name];
+
+  const paint = (d: CountryFeature, th: ThemeName): string => {
+    const iso = isoOf(d);
+    const t = iso ? threatRef.current[iso] : undefined;
+    if (t) return THREAT_COLORS[t.level as ThreatLevel];
+    return th === 'navy' ? '#2a3a57' : NEUTRAL_TINT;
   };
 
   const hostRef = useRef<HTMLDivElement>(null);
@@ -60,17 +79,35 @@ export function Globe() {
   const themeRef = useRef<ThemeName>(theme);
   const filterRef = useRef({ query, region, filters });
   const selectRef = useRef(selectCountry);
+  const openPanelRef = useRef(openPanel);
   themeRef.current = theme;
   filterRef.current = { query, region, filters };
   selectRef.current = selectCountry;
+  openPanelRef.current = openPanel;
 
   const applyOpacity = (g: GlobeInstance, fs: { query: string; region: string; filters: Record<string, boolean> }) => {
-    const active = anyConstraint(fs);
+    const active = globeConstraint(fs);
     g.cg
       .selectAll('path')
       .attr('opacity', (d: CountryFeature) =>
-        !active ? 1 : matchCountry(d.properties.name, fs) ? 1 : 0.22,
+        !active
+          ? 1
+          : (() => {
+              const iso = isoOf(d);
+              const meta = iso ? byIsoRef.current[iso] : undefined;
+              return matchCountry(meta?.name ?? d.properties.name, meta?.region, fs) ? 1 : 0.22;
+            })(),
       );
+  };
+
+  const applySelection = (g: GlobeInstance) => {
+    const gt = GLOBE_THEME[themeRef.current];
+    g.cg
+      .selectAll('path')
+      .attr('stroke', (d: CountryFeature) => (isoOf(d) === panelRef.current ? '#ffffff' : gt.stroke))
+      .attr('stroke-width', (d: CountryFeature) => (isoOf(d) === panelRef.current ? 1.6 : 0.5))
+      .classed('sel', (d: CountryFeature) => isoOf(d) === panelRef.current);
+    g.cg.selectAll('path.sel').raise();
   };
 
   // --- init once (synchronous when the atlas is already preloaded → no flash) ---
@@ -88,6 +125,37 @@ export function Globe() {
       g.sphere.attr('d', g.path as any);
       g.grat.attr('d', g.path as any);
       g.cg.selectAll('path').attr('d', g.path as any);
+      renderLabels(g);
+    };
+
+    // Country names appear once zoomed in, only where they fit.
+    const renderLabels = (g: GlobeInstance) => {
+      if (g.k < 1.7) {
+        g.lg.attr('display', 'none');
+        return;
+      }
+      g.lg.attr('display', null);
+      const center: [number, number] = [-g.rotation[0], -g.rotation[1]];
+      const minArea = 1400 / Math.min(g.k, 6);
+      g.lg.selectAll('text').each(function (this: SVGTextElement, d: any) {
+        const el = d3.select(this);
+        const c = d.__centroid as [number, number];
+        if (d3.geoDistance(c, center) > 1.35) {
+          el.attr('display', 'none');
+          return;
+        }
+        const area = g.path.area(d);
+        if (area < minArea) {
+          el.attr('display', 'none');
+          return;
+        }
+        const p = g.proj(c);
+        if (!p) {
+          el.attr('display', 'none');
+          return;
+        }
+        el.attr('display', null).attr('x', p[0]).attr('y', p[1]);
+      });
     };
 
     const layout = () => {
@@ -96,9 +164,8 @@ export function Globe() {
       const w = host.clientWidth;
       const h = host.clientHeight;
       g.svg.attr('width', w).attr('height', h);
-      const R = Math.min(w, h) / 2 - 26;
-      g.proj.scale(R).translate([w / 2, h / 2]);
-      g.sens = 90 / R;
+      g.baseR = Math.min(w, h) / 2 - 26;
+      g.proj.scale(g.baseR * g.k).translate([w / 2, h / 2]);
       renderGlobe();
     };
 
@@ -106,22 +173,18 @@ export function Globe() {
 
     const enter = (d: CountryFeature) => {
       const g = inst.current;
-      const name = d.properties.name;
+      const iso = isoOf(d);
+      const name = (iso && byIsoRef.current[iso]?.name) || d.properties.name;
       if (g) g.hover = name;
-      // Prefer the live WFVI alert tier for the tooltip dot; fall back to the
-      // static news tier.
-      const tier = wfviTierRef.current[name] ?? tierKey(name);
-      const t = tier ? SCORE_TIERS[tier] : null;
-      const monitored = !!COUNTRIES[name] || !!MONITORED[name];
+      const t = iso ? threatRef.current[iso] : undefined;
       if (tipRef.current) tipRef.current.classList.add('show');
-      if (tipDotRef.current) tipDotRef.current.style.background = t ? t.tint : NEUTRAL_TINT;
+      if (tipDotRef.current)
+        tipDotRef.current.style.background = t ? THREAT_COLORS[t.level as ThreatLevel] : NEUTRAL_TINT;
       if (tipNameRef.current) tipNameRef.current.textContent = name;
       if (tipSubRef.current) {
-        tipSubRef.current.textContent = monitored
-          ? 'Monitored · click to open'
-          : t
-            ? `${t.label} · no profile`
-            : 'No data';
+        tipSubRef.current.textContent = t
+          ? `Threat ${t.score} · ${t.level} · click to open`
+          : 'Click to open';
       }
     };
 
@@ -166,20 +229,35 @@ export function Globe() {
         .attr('stroke', gt0.grat)
         .attr('stroke-width', 0.6);
       const cg = g.append('g');
+      const lg = g.append('g').attr('class', 'glabels').attr('pointer-events', 'none');
+
+      for (const f of features as any[]) f.__centroid = d3.geoCentroid(f);
 
       cg.selectAll('path')
         .data(features as any[])
         .join('path')
-        .attr('class', (d: any) =>
-          COUNTRIES[d.properties.name] || MONITORED[d.properties.name] ? 'country prof' : 'country',
-        )
-        .attr('fill', (d: any) => paint(d.properties.name, themeRef.current))
+        .attr('class', 'country prof')
+        .attr('fill', (d: any) => paint(d, themeRef.current))
         .attr('stroke', gt0.stroke)
         .attr('stroke-width', 0.5)
         .on('mouseenter', (_ev: any, d: any) => enter(d))
         .on('mouseleave', () => leave())
         .on('click', (_ev: any, d: any) => {
-          if (!inst.current?.dragged) selectRef.current(d.properties.name);
+          if (inst.current?.dragged) return;
+          const iso = isoOf(d);
+          if (iso) openPanelRef.current(iso);
+          else selectRef.current(d.properties.name);
+        });
+
+      lg.selectAll('text')
+        .data(features as any[])
+        .join('text')
+        .attr('class', 'glabel')
+        .attr('text-anchor', 'middle')
+        .attr('dy', '0.35em')
+        .text((d: any) => {
+          const iso = (d.id && atlasRef.current[d.id]) || atlasRef.current[d.properties.name];
+          return ((iso && byIsoRef.current[iso]?.name) || d.properties.name).toUpperCase();
         });
 
       svg.on('mousemove', (ev: MouseEvent) => {
@@ -196,6 +274,49 @@ export function Globe() {
         ? [globeHandoff.rotation[0], globeHandoff.rotation[1]]
         : [-46, -16];
 
+      // One d3.zoom drives everything: wheel / pinch change the scale, a drag
+      // (mouse or one finger) rotates the globe. Translation is ignored.
+      let prev = d3.zoomIdentity;
+      const zoom = d3
+        .zoom<SVGSVGElement, unknown>()
+        .scaleExtent([MIN_K, MAX_K])
+        .on('start', () => {
+          const gi = inst.current;
+          if (!gi) return;
+          gi.dragging = true;
+          gi.dragged = false;
+          gi.fly?.stop();
+          gi.lastInteract = Date.now();
+        })
+        .on('zoom', (ev: d3.D3ZoomEvent<SVGSVGElement, unknown>) => {
+          const gi = inst.current;
+          if (!gi) return;
+          const t = ev.transform;
+          const se = ev.sourceEvent as Event | null;
+          const moving = !!se && /move/.test(se.type) && t.k === prev.k;
+          if (moving) {
+            const dx = t.x - prev.x;
+            const dy = t.y - prev.y;
+            if (Math.abs(dx) + Math.abs(dy) > 2) gi.dragged = true;
+            const s = 90 / (gi.baseR * gi.k);
+            gi.rotation = [gi.rotation[0] + dx * s, Math.max(-85, Math.min(85, gi.rotation[1] - dy * s))];
+          }
+          gi.k = t.k;
+          prev = t;
+          gi.proj.scale(gi.baseR * gi.k);
+          gi.lastInteract = Date.now();
+          renderGlobe();
+        })
+        .on('end', () => {
+          const gi = inst.current;
+          if (!gi) return;
+          gi.dragging = false;
+          gi.lastInteract = Date.now();
+          setTimeout(() => {
+            if (inst.current) inst.current.dragged = false;
+          }, 60);
+        });
+
       inst.current = {
         svg,
         proj,
@@ -203,81 +324,57 @@ export function Globe() {
         sphere,
         grat,
         cg,
+        lg,
         oStops,
         rotation: startRotation,
-        sens: 0.5,
+        baseR: 200,
+        k: 1,
+        zoom,
         timer: null,
         dragging: false,
         dragged: false,
         hover: null,
+        lastInteract: 0,
+        fly: null,
+        render: renderGlobe,
       };
 
       layout();
       if (loadRef.current) loadRef.current.style.display = 'none';
 
-      let v0: [number, number] = [0, 0];
-      let r0: [number, number] = [startRotation[0], startRotation[1]];
-      const drag = d3
-        .drag<SVGSVGElement, unknown>()
-        .on('start', (ev: any) => {
-          const g2 = inst.current;
-          if (!g2) return;
-          g2.dragging = true;
-          g2.dragged = false;
-          v0 = [ev.x, ev.y];
-          r0 = [g2.rotation[0], g2.rotation[1]];
-        })
-        .on('drag', (ev: any) => {
-          const g2 = inst.current;
-          if (!g2) return;
-          const dx = ev.x - v0[0];
-          const dy = ev.y - v0[1];
-          if (Math.abs(dx) + Math.abs(dy) > 4) g2.dragged = true;
-          const s = g2.sens;
-          g2.rotation = [r0[0] + dx * s, Math.max(-72, Math.min(72, r0[1] - dy * s))];
-          renderGlobe();
-        })
-        .on('end', () => {
-          const g2 = inst.current;
-          if (!g2) return;
-          g2.dragging = false;
-          setTimeout(() => {
-            if (inst.current) inst.current.dragged = false;
-          }, 60);
-        });
-
       svg
-        .call(drag as any)
+        .call(zoom as any)
+        .on('dblclick.zoom', null)
         .style('cursor', 'grab')
+        .style('touch-action', 'none')
         .on('mousedown.cur', () => svg.style('cursor', 'grabbing'))
         .on('mouseup.cur', () => svg.style('cursor', 'grab'));
 
+      // Gentle auto-spin only when idle and zoomed out.
       const timer = d3.timer(() => {
         const g2 = inst.current;
         if (!g2) return;
-        if (g2.dragging || g2.hover) return;
+        if (g2.dragging || g2.hover || g2.fly || panelRef.current) return;
+        if (g2.k > 1.15 || Date.now() - g2.lastInteract < 8000) return;
         g2.rotation[0] += 0.045;
         renderGlobe();
       });
       inst.current.timer = timer;
 
       applyOpacity(inst.current, filterRef.current);
+      applySelection(inst.current);
       window.addEventListener('resize', onResize);
     };
 
-    // Build synchronously if the atlas was already preloaded (came from intro),
-    // else fetch first. Synchronous build in useLayoutEffect paints before the
-    // browser shows the frame → no empty gap / flash on the handoff.
     const cached = worldFeatures();
     if (cached) {
-      build(cached);
+      build(cached as CountryFeature[]);
     } else {
       loadWorldFeatures()
-        .then((f) => build(f))
+        .then((f) => build(f as CountryFeature[]))
         .catch(() => {
           if (loadRef.current) {
-            loadRef.current.textContent =
-              'Globe data unavailable — use the side panel to open countries.';
+            loadRef.current.textContent = 'Globe data unavailable — use search to open countries.';
           }
         });
     }
@@ -288,6 +385,7 @@ export function Globe() {
       const g = inst.current;
       if (g) {
         g.timer?.stop();
+        g.fly?.stop();
         g.svg.remove();
       }
       inst.current = null;
@@ -306,23 +404,23 @@ export function Globe() {
     g.oStops[2].attr('stop-color', gt.ocean[2]);
     g.sphere.attr('stroke', gt.sphere);
     g.grat.attr('stroke', gt.grat);
-    g.cg
-      .selectAll('path')
-      .attr('fill', (d: CountryFeature) => paint(d.properties.name, theme))
-      .attr('stroke', gt.stroke);
+    g.cg.selectAll('path').attr('fill', (d: CountryFeature) => paint(d, theme));
+    applySelection(g);
     applyOpacity(g, filterRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [theme]);
 
-  // --- re-tint when live WFVI alert tiers arrive/change ---
+  // --- re-tint + relabel when live threat data arrives ---
   useEffect(() => {
     const g = inst.current;
     if (!g) return;
-    g.cg
-      .selectAll('path')
-      .attr('fill', (d: CountryFeature) => paint(d.properties.name, themeRef.current));
+    g.cg.selectAll('path').attr('fill', (d: CountryFeature) => paint(d, themeRef.current));
+    g.lg.selectAll('text').text((d: any) => {
+      const iso = isoOf(d);
+      return ((iso && byIso3[iso]?.name) || d.properties.name).toUpperCase();
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wfviTier]);
+  }, [threat, atlas, byIso3]);
 
   // --- re-apply filter opacity on filter/query/region change ---
   useEffect(() => {
@@ -332,11 +430,53 @@ export function Globe() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, region, filters]);
 
+  // --- highlight + fly to the selected country ---
+  useEffect(() => {
+    const g = inst.current;
+    if (!g) return;
+    applySelection(g);
+    if (!panelIso3) return;
+    const feat = (g.cg.selectAll('path').data() as any[]).find((d) => isoOf(d) === panelIso3);
+    if (!feat) return;
+    const [lon, lat] = feat.__centroid as [number, number];
+    const from: [number, number] = [g.rotation[0], g.rotation[1]];
+    const to: [number, number] = [-lon, Math.max(-60, Math.min(60, -lat))];
+    // Take the short way round.
+    while (to[0] - from[0] > 180) to[0] -= 360;
+    while (to[0] - from[0] < -180) to[0] += 360;
+    const interp = d3.interpolate(from, to);
+    g.fly?.stop();
+    const fly = d3.timer((elapsed) => {
+      const gi = inst.current;
+      if (!gi) return;
+      const t = d3.easeCubicInOut(Math.min(1, elapsed / 750));
+      gi.rotation = interp(t) as [number, number];
+      gi.render();
+      if (t >= 1) {
+        fly.stop();
+        gi.fly = null;
+      }
+    });
+    g.fly = fly;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panelIso3]);
+
+  const zoomBy = (factor: number) => {
+    const g = inst.current;
+    if (!g) return;
+    g.svg.transition().duration(280).call(g.zoom.scaleBy as any, factor);
+  };
+  const resetView = () => {
+    const g = inst.current;
+    if (!g) return;
+    g.svg.transition().duration(350).call(g.zoom.scaleTo as any, 1);
+  };
+
   return (
     <div className="stage">
       <div className="globe" ref={hostRef}>
         <div className="gload" ref={loadRef}>
-          Acquiring global intelligence…
+          Loading the globe…
         </div>
       </div>
       <div className="tip" ref={tipRef}>
@@ -346,9 +486,20 @@ export function Globe() {
         </div>
         <div className="tipt" ref={tipSubRef} />
       </div>
+      <div className="gctl glass">
+        <button onClick={() => zoomBy(1.6)} aria-label="Zoom in">
+          +
+        </button>
+        <button onClick={() => zoomBy(1 / 1.6)} aria-label="Zoom out">
+          −
+        </button>
+        <button onClick={resetView} aria-label="Reset zoom" className="gctl-reset">
+          ⟲
+        </button>
+      </div>
       <div className="hint">
-        <span className="hintk">Drag</span> to rotate · <span className="hintk">Click</span> a
-        country
+        <span className="hintk">Drag</span> to rotate · <span className="hintk">Scroll / pinch</span> to zoom ·{' '}
+        <span className="hintk">Click</span> any country
       </div>
     </div>
   );

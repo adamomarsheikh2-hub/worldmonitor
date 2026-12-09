@@ -5,7 +5,7 @@ import { COUNTRIES, SCORE_TIERS } from '../data/countries';
 import { MONITORED, wfviTierKey } from '../data/monitored';
 import { BRIEF } from '../data/uaeData';
 import { OPP_ORDER, SECTIONS } from '../lib/constants';
-import { actionDotHex, chartGeometry, toneCls } from '../lib/scoring';
+import { chartGeometry } from '../lib/scoring';
 import { WfviPanel } from './WfviPanel';
 
 export function CountryView() {
@@ -64,7 +64,7 @@ export function CountryView() {
     <div className={`cview t-${tierClass}`}>
       <div className="cwrap">
         <button className="cback" onClick={goGlobe}>
-          ← Globe
+          ← Back
         </button>
 
         <div className="chead">
@@ -88,57 +88,6 @@ export function CountryView() {
         </div>
 
         <WfviPanel country={selected} />
-
-        {b && (
-          <>
-            <div className="briefband">
-              <div className="briefmain">
-                <div className="briefk">UAE Intelligence Brief — Current Situation</div>
-                <div className="briefsit">{b.situation}</div>
-                <div className="briefactrow">
-                  <div className="briefaction">
-                    <span className="bad" style={{ background: actionDotHex(b.action) }} />
-                    <span className="lbl">Suggested UAE Action</span> {b.action}
-                  </div>
-                  <div className="briefaction">
-                    <span className="lbl">UAE Relevance</span> {b.relevanceLevel}
-                  </div>
-                </div>
-              </div>
-              <div className="briefmetrics">
-                <div className="bmetric">
-                  <span className="bmk">Risk Level</span>
-                  <span className={`bmv ${toneCls('risk', b.risk)}`}>{b.risk}</span>
-                </div>
-                <div className="bmetric">
-                  <span className="bmk">Deal Potential</span>
-                  <span className={`bmv ${toneCls('deal', b.deal)}`}>{b.deal}</span>
-                </div>
-                <div className="bmetric">
-                  <span className="bmk">Region</span>
-                  <span className="bmv">{region}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="relnav">
-              <div className="relnav-grid">
-                <div>
-                  <div className="rnk">Trade Relationship</div>
-                  <div className="rnv">{b.trade}</div>
-                </div>
-                <div>
-                  <div className="rnk">Investment Potential</div>
-                  <div className="rnv">{b.investment}</div>
-                </div>
-                <div>
-                  <div className="rnk">UAE Relevance</div>
-                  <div className="rnv">{b.relevance}</div>
-                </div>
-              </div>
-            </div>
-          </>
-        )}
 
         <div className="pillbar">
           <div className="pthumb" style={{ left: thumb.left, width: thumb.width }} />
@@ -362,7 +311,7 @@ function SnapshotSection({
         </div>
       </div>
       <div className="sectorwrap">
-        <div className="sechd">Key Sectors · UAE Interest</div>
+        <div className="sechd">Key Sectors</div>
         <div className="secsub">
           Energy, AI, logistics, tourism, real estate, defense, finance and food security
         </div>

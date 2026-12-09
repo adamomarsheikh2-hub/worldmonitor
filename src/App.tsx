@@ -11,6 +11,7 @@ import { NewsModal } from './components/NewsModal';
 import { MyListDrawer } from './components/MyListDrawer';
 import { AlertTicker } from './components/AlertTicker';
 import { IntelligenceView } from './components/IntelligenceView';
+import { CountryPanel } from './components/CountryPanel';
 
 export function App() {
   const { theme, view } = useApp();
@@ -27,6 +28,7 @@ export function App() {
       <FilterBar />
       <Globe />
       <RightRail />
+      <CountryPanel />
       <Legend />
       <Toast />
 

@@ -1,4 +1,4 @@
-// Abu Dhabi Global Intelligence Platform — the command dashboard.
+// Wealth-flow intelligence — the command dashboard.
 // Renders the live WFVI board, alert stack, capital-destination and
 // policy-passage predictions, the Flight-Risk target list and capital-flow
 // links, all driven by the backend intelligence layer (spec §3, §5, §6, §7).
@@ -136,13 +136,10 @@ function CapitalDest({ items }: { items: CapitalDestination[] }) {
         <div className="ig-pred" key={d.origin}>
           <div className="ig-pred-hd">
             <span>{d.origin}</span>
-            <span className="ig-ad-pos">
-              Abu Dhabi #{d.abuDhabi.rank} · {d.abuDhabi.probability}%
-            </span>
           </div>
           <div className="ig-dest-bars">
             {d.destinations.map((dest) => {
-              const isAD = dest.name.startsWith('Abu Dhabi');
+              const isAD = false;
               return (
                 <div className={`ig-dest ${isAD ? 'ig-dest-ad' : ''}`} key={dest.name}>
                   <span className="ig-dest-name">{dest.name}</span>
@@ -218,11 +215,11 @@ function TargetList({ targets, onOpen }: { targets: TargetEntity[]; onOpen: (c: 
 function FlowBoard({ flows }: { flows: FlowLink[] }) {
   if (flows.length === 0) return <div className="ig-empty">No estimated capital flows yet.</div>;
   const max = Math.max(...flows.map((f) => f.value), 1);
-  const toAD = flows.filter((f) => f.target.startsWith('Abu Dhabi')).reduce((s, f) => s + f.value, 0);
+  const total = flows.reduce((s, f) => s + f.value, 0);
   return (
     <>
       <div className="ig-flow-summary">
-        Estimated capital in motion toward Abu Dhabi: <strong>{toAD.toLocaleString()}</strong> index units
+        Estimated capital in motion across tracked corridors: <strong>{total.toLocaleString()}</strong> index units
       </div>
       <div className="ig-flowlist">
         {flows
@@ -230,7 +227,7 @@ function FlowBoard({ flows }: { flows: FlowLink[] }) {
           .sort((a, b) => b.value - a.value)
           .slice(0, 14)
           .map((f, i) => {
-            const isAD = f.target.startsWith('Abu Dhabi');
+            const isAD = false;
             return (
               <div className="ig-flowrow" key={f.source + f.target + i}>
                 <span className="ig-flow-src">{f.source}</span>
@@ -297,7 +294,7 @@ export function IntelligenceView() {
             ← Globe
           </button>
           <div className="ig-hero-main">
-            <div className="ig-hero-title">Abu Dhabi Global Intelligence Platform</div>
+            <div className="ig-hero-title">Wealth-Flow Intelligence</div>
             <div className="ig-hero-sub">
               Wealth-migration &amp; capital-flow monitor · WFVI live scoring · {wfvi.length} jurisdictions
             </div>
@@ -395,7 +392,7 @@ export function IntelligenceView() {
           <section className="ig-panel">
             <div className="ig-panel-hd">
               <span>Capital Destination Prediction</span>
-              <span className="ig-panel-sub">Where outflow capital is heading — Abu Dhabi's position</span>
+              <span className="ig-panel-sub">Where outflow capital is heading</span>
             </div>
             <CapitalDest items={fCapDest} />
           </section>

@@ -13,6 +13,7 @@ import { isMonitored } from '../data/monitored';
 import { LS_PRIO, LS_SAVED, LS_THEME, type SectionKey } from '../lib/constants';
 import type { OppCategory, ThemeName } from '../types';
 import * as api from '../services/api';
+import { useWorld } from './WorldContext';
 
 type View = 'globe' | 'country';
 type MarkMap = Record<string, boolean>;
@@ -32,6 +33,8 @@ export interface AppState {
   listOpen: boolean;
   intelOpen: boolean;
   toast: string | null;
+  /** ISO3 of the country open in the side panel. */
+  panelIso3: string | null;
 }
 
 export interface AppActions {
@@ -54,6 +57,11 @@ export interface AppActions {
   closeIntel: () => void;
   openFromList: (id: string) => void;
   openCountryFromNews: (name: string) => void;
+  openPanel: (iso3: string) => void;
+  closePanel: () => void;
+  /** Open the legacy deals & investment dossier for a country name. */
+  openDossier: (name: string) => void;
+  hasDossier: (name: string) => boolean;
 }
 
 export type AppContextValue = AppState & AppActions;
@@ -100,6 +108,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [listOpen, setListOpen] = useState(false);
   const [intelOpen, setIntelOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [panelIso3, setPanelIso3] = useState<string | null>(null);
+  const { isoForName } = useWorld();
+  const isoRef = useRef(isoForName);
+  isoRef.current = isoForName;
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Current values, readable from stable toggle callbacks.
@@ -154,10 +166,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const selectCountry = useCallback(
     (name: string) => {
-      // Any monitored jurisdiction opens the dossier; others flash a toast.
-      if (COUNTRIES[name] || isMonitored(name)) {
+      // Every country opens the side panel; unknown names flash a toast.
+      const iso = isoRef.current(name);
+      if (iso) {
         setToast(null);
-        openCountry(name);
+        setPanelIso3(iso);
       } else {
         setToast(name);
         if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -235,9 +248,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const openCountryFromNews = useCallback(
     (name: string) => {
-      if (!COUNTRIES[name] && !isMonitored(name)) return;
+      const iso = isoRef.current(name);
+      if (!iso) return;
       setNewsId(null);
-      openCountry(name);
+      setPanelIso3(iso);
+    },
+    [],
+  );
+
+  const openPanel = useCallback((iso3: string) => setPanelIso3(iso3), []);
+  const closePanel = useCallback(() => setPanelIso3(null), []);
+  const hasDossier = useCallback((name: string) => !!COUNTRIES[name] || isMonitored(name), []);
+  const openDossier = useCallback(
+    (name: string) => {
+      if (COUNTRIES[name] || isMonitored(name)) openCountry(name);
     },
     [openCountry],
   );
@@ -264,6 +288,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       listOpen,
       intelOpen,
       toast,
+      panelIso3,
+      openPanel,
+      closePanel,
+      openDossier,
+      hasDossier,
       toggleTheme,
       selectCountry,
       goGlobe,
@@ -299,6 +328,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       listOpen,
       intelOpen,
       toast,
+      panelIso3,
+      openPanel,
+      closePanel,
+      openDossier,
+      hasDossier,
       toggleTheme,
       selectCountry,
       goGlobe,

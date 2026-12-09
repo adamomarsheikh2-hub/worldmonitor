@@ -13,7 +13,7 @@ import type { PolicyEvent } from '../providers/policy';
 import type { WfviResult } from './wfvi';
 
 const clamp = (n: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, n));
-const ABU_DHABI = 'Abu Dhabi (UAE)';
+const ABU_DHABI = 'UAE';
 
 // ---- 6.1 Capital Destination -------------------------------------------
 // Base destination affinities per origin, reflecting observed millionaire

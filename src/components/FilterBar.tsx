@@ -1,5 +1,5 @@
 import { useApp } from '../state/AppContext';
-import { UAE_FILTERS } from '../data/uaeData';
+import { SIGNAL_FILTERS } from '../data/uaeData';
 import { anyConstraint } from '../lib/filters';
 
 export function FilterBar() {
@@ -10,7 +10,7 @@ export function FilterBar() {
     <div className="subbar">
       <span className="subbl">Signal Lens</span>
       <div className="fscroll">
-        {UAE_FILTERS.map((f) => (
+        {SIGNAL_FILTERS.map((f) => (
           <button
             key={f.key}
             className={`fpill ${filters[f.key] ? 'on' : ''}`}

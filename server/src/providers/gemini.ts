@@ -1,5 +1,5 @@
 // Gemini analysis pass. Enriches a scored NewsItem with real, written
-// UAE-lens analysis (structured JSON). Free-tier friendly: thinking disabled,
+// neutral analysis (structured JSON). Free-tier friendly: thinking disabled,
 // short output, and callers cache by id so each article is enriched once.
 import type { Level, NewsItem } from '../types';
 

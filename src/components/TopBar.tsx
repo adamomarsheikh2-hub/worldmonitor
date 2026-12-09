@@ -3,14 +3,31 @@ import { useNavigate } from 'react-router-dom';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
 import { useClock } from '../hooks/useClock';
-import { REGIONS } from '../data/uaeData';
+import { REGIONS } from '../lib/filters';
+import { TensionBadge } from './TensionBadge';
+import { useWorld } from '../state/WorldContext';
 import { BookmarkIcon, SearchIcon } from './icons';
 import { HealthStatus } from './HealthStatus';
 
 export function TopBar() {
-  const { query, setQuery, region, setRegion, theme, toggleTheme, openList, openIntel, saved, prio } =
+  const { query, setQuery, region, setRegion, theme, toggleTheme, openList, openIntel, saved, prio, openPanel } =
     useApp();
   const { news, alerts } = useData();
+  const { index } = useWorld();
+
+  // Enter in the search box opens the best-matching country.
+  const openBestMatch = () => {
+    const q = query.trim().toLowerCase();
+    if (!q) return;
+    const hit =
+      index.find((c) => c.name.toLowerCase() === q || c.iso3.toLowerCase() === q) ??
+      index.find((c) => c.name.toLowerCase().startsWith(q) || c.nameDe.toLowerCase().startsWith(q)) ??
+      index.find((c) => c.name.toLowerCase().includes(q));
+    if (hit) {
+      openPanel(hit.iso3);
+      setQuery('');
+    }
+  };
   const clock = useClock();
   const navigate = useNavigate();
 
@@ -41,17 +58,22 @@ export function TopBar() {
         }}
       >
         <span className="wmk">Asteria Sentinel</span>
-        <span className="wms">Strategic News &amp; Country Intelligence</span>
+        <span className="wms">World Monitor · Country Intelligence</span>
       </div>
+
+      <TensionBadge />
 
       <div className="topmid">
         <label className="search">
           <SearchIcon />
           <input
             type="text"
-            placeholder="Search countries, deals, sectors…"
+            placeholder="Find a country (Enter) or filter news…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') openBestMatch();
+            }}
           />
         </label>
         <div className="rsel">
@@ -71,8 +93,8 @@ export function TopBar() {
       </div>
 
       <div className="topr">
-        <button className="intelbtn" onClick={openIntel} title="Abu Dhabi Global Intelligence Platform">
-          Intelligence
+        <button className="intelbtn" onClick={openIntel} title="Wealth-flow intelligence: flight-risk index, capital flows, targets">
+          Wealth Flows
           {alertCount > 0 && <span className="intelcount">{alertCount}</span>}
         </button>
         <button className="listbtn" onClick={openList}>
