@@ -15,6 +15,8 @@ import { CountryPanel } from './components/CountryPanel';
 import { ChatWidget } from './components/ChatWidget';
 import { MarketsRail, TickerStrip } from './components/MarketsRail';
 import { StockDetail } from './components/StockDetail';
+import { LayersPanel } from './components/LayersPanel';
+import { LayerDetail } from './components/LayerDetail';
 import { useWorld } from './state/WorldContext';
 import { useLang } from './i18n';
 
@@ -46,6 +48,8 @@ export function App() {
       <NewsModal />
       <MyListDrawer />
       <IntelligenceView />
+      <LayersPanel />
+      <LayerDetail />
       <StockDetail />
     </div>
   );

@@ -10,6 +10,7 @@ import { startTelegram } from './world/telegram';
 import { startBriefs } from './world/briefs';
 import { bindStore } from './world/persist';
 import { marketsRouter, startMarkets } from './markets/routes';
+import { layersRouter, startLayers } from './layers/routes';
 import {
   getAlerts,
   getCountries,
@@ -157,6 +158,7 @@ api.patch('/list/:id', async (req: Request, res: Response) => {
 
 app.use('/api', worldRouter);
 app.use('/api', marketsRouter);
+app.use('/api', layersRouter);
 app.use('/api', api);
 
 // ---- Static SPA (production build) ----
@@ -195,6 +197,7 @@ async function boot() {
     startTelegram();
     startBriefs();
     startMarkets();
+    startLayers();
   });
 }
 

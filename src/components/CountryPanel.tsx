@@ -17,10 +17,11 @@ import { Hemicycle } from './Hemicycle';
 import { Flag } from './Flag';
 import { CountryBriefView } from './CountryBrief';
 import { CountryMarkets } from './CountryMarkets';
+import { CountryCyber } from './CountryCyber';
 import { useLang, type StringKey } from '../i18n';
 import { getFeed, type FeedItem } from '../services/world';
 
-type Tab = 'overview' | 'markets' | 'briefing' | 'government' | 'news' | 'situation' | 'economy' | 'deals';
+type Tab = 'overview' | 'markets' | 'cyber' | 'briefing' | 'government' | 'news' | 'situation' | 'economy' | 'deals';
 
 const profileCache = new Map<string, { at: number; p: CountryProfile }>();
 
@@ -171,6 +172,7 @@ export function CountryPanel() {
     ['news', tr('tab.news')],
     ['situation', tr('tab.situation')],
     ['economy', tr('tab.economy')],
+    ['cyber', tr('tab.cyber')],
   );
   if (showDeals) tabs.push(['deals', tr('tab.deals')]);
 
@@ -250,10 +252,11 @@ export function CountryPanel() {
 
       <div className="cp-body">
         {err && <div className="cp-empty">{tr('cp.loadFail')}</div>}
-        {!p && !err && tab !== 'markets' && tab !== 'briefing' && <Skeleton />}
+        {!p && !err && tab !== 'markets' && tab !== 'briefing' && tab !== 'cyber' && <Skeleton />}
         {p && tab === 'overview' && <Overview p={p} onBorder={openPanel} />}
         {tab === 'briefing' && <CountryBriefView iso3={panelIso3} />}
         {tab === 'markets' && <CountryMarkets iso3={panelIso3} />}
+        {tab === 'cyber' && <CountryCyber iso3={panelIso3} />}
         {p && tab === 'government' && <Government p={p} pending={govPending} />}
         {p && tab === 'news' && <News p={p} iso3={panelIso3} />}
         {p && tab === 'situation' && <Situation p={p} />}

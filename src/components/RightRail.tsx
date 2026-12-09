@@ -8,6 +8,7 @@ import { Flag } from './Flag';
 import { THREAT_COLORS, getHotspots, type Headline } from '../services/world';
 import { useLang, type StringKey } from '../i18n';
 import { BriefCard } from './BriefCard';
+import { CyberRail } from './CyberRail';
 
 export function RightRail() {
   const { query, region, filters, openNews, openPanel } = useApp();
@@ -110,6 +111,8 @@ export function RightRail() {
             </div>
           ))}
         </div>
+
+        <CyberRail />
 
         <div className="rsec">
           <div className="rhd">

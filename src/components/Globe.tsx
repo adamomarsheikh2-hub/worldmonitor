@@ -11,6 +11,9 @@ import type { ThemeName } from '../types';
 import { useLang, type StringKey } from '../i18n';
 import { useMarkets } from '../state/MarketsContext';
 import { changeColor, fmtPct } from '../services/markets';
+import { useLayers } from '../state/LayersContext';
+import { drawOverlay, hitTest } from '../lib/overlay';
+import { overlayLabel } from './LayerDetail';
 
 interface CountryFeature {
   type: 'Feature';
@@ -58,6 +61,35 @@ export function Globe() {
   const tRef = useRef(t);
   tRef.current = t;
   const cnameRef = useRef(cname);
+  const layers = useLayers();
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const ltipRef = useRef<HTMLDivElement>(null);
+  // Draws the live layers onto the canvas over the globe (called on every globe render).
+  const drawLayers = () => {
+    const g = inst.current;
+    const cv = canvasRef.current;
+    if (!g || !cv) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth;
+    const h = cv.clientHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr);
+      cv.height = Math.round(h * dpr);
+    }
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const L = layersRef.current;
+    if (!Object.values(L.on).some(Boolean)) return;
+    drawOverlay(ctx, { proj: g.proj, rotation: g.rotation, k: g.k }, L.on, L.data, L.picked, langRef.current);
+  };
+  const drawLayersRef = useRef(drawLayers);
+  drawLayersRef.current = drawLayers;
   cnameRef.current = cname;
 
   const threatRef = useRef(threat);
@@ -144,6 +176,7 @@ export function Globe() {
       g.grat.attr('d', g.path as any);
       g.cg.selectAll('path').attr('d', g.path as any);
       renderLabels(g);
+      drawLayersRef.current();
     };
 
     // Country names appear once zoomed in, only where they fit.
@@ -389,7 +422,57 @@ export function Globe() {
       applyOpacity(inst.current, filterRef.current);
       applySelection(inst.current);
       window.addEventListener('resize', onResize);
+
+      // Live-layer points: click (capture phase, before the country under it) and hover.
+      const view = () => {
+        const gi = inst.current!;
+        return { proj: gi.proj, rotation: gi.rotation, k: gi.k };
+      };
+      const onPointClick = (ev: MouseEvent) => {
+        const gi = inst.current;
+        if (!gi || gi.dragged) return;
+        const L = layersRef.current;
+        if (!Object.values(L.on).some(Boolean)) return;
+        const [x, y] = d3.pointer(ev, host);
+        const hit = hitTest(x, y, view(), L.on, L.data);
+        if (hit) {
+          ev.stopPropagation();
+          ev.preventDefault();
+          L.pick(hit);
+        }
+      };
+      let raf = 0;
+      const onPointHover = (ev: MouseEvent) => {
+        if (raf) return;
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          const gi = inst.current;
+          const tip = ltipRef.current;
+          if (!gi || !tip) return;
+          const L = layersRef.current;
+          const [x, y] = d3.pointer(ev, host);
+          const hit = Object.values(L.on).some(Boolean) && !gi.dragging ? hitTest(x, y, view(), L.on, L.data) : null;
+          if (hit) {
+            tip.textContent = overlayLabel(hit, L.data, langRef.current);
+            tip.style.left = `${x}px`;
+            tip.style.top = `${y}px`;
+            tip.classList.add('show');
+            gi.svg.style('cursor', 'pointer');
+            if (tipRef.current) tipRef.current.classList.remove('show');
+          } else if (tip.classList.contains('show')) {
+            tip.classList.remove('show');
+            gi.svg.style('cursor', 'grab');
+          }
+        });
+      };
+      host.addEventListener('click', onPointClick, true);
+      host.addEventListener('mousemove', onPointHover);
+      cleanupPoints = () => {
+        host.removeEventListener('click', onPointClick, true);
+        host.removeEventListener('mousemove', onPointHover);
+      };
     };
+    let cleanupPoints: (() => void) | null = null;
 
     const cached = worldFeatures();
     if (cached) {
@@ -406,6 +489,7 @@ export function Globe() {
 
     return () => {
       cancelled = true;
+      cleanupPoints?.();
       window.removeEventListener('resize', onResize);
       const g = inst.current;
       if (g) {
@@ -497,9 +581,15 @@ export function Globe() {
     g.svg.transition().duration(350).call(g.zoom.scaleTo as any, 1);
   };
 
+  useEffect(() => {
+    drawLayersRef.current();
+  }, [layers.on, layers.data, layers.picked, lang]);
+
   return (
     <div className="stage">
       <div className="globe" ref={hostRef}>
+        <canvas className="glayer" ref={canvasRef} />
+        <div className="ltip" ref={ltipRef} />
         <div className="gload" ref={loadRef}>
           {t('globe.loading')}
         </div>
