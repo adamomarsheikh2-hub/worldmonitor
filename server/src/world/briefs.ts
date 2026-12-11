@@ -8,6 +8,7 @@ import { feed, type FeedItem } from './feed';
 import { kvGet, kvSet } from './persist';
 import { getGovernment } from './sources';
 import { pulseFor, threatMap, worldTension } from './sweep';
+import { whileActive } from '../activity';
 
 export type Lang = 'en' | 'de';
 const LANG_NAME: Record<Lang, string> = { en: 'English', de: 'German' };
@@ -135,7 +136,7 @@ export function startBriefs(): void {
   // English world brief: first once the sweep has covered enough countries, then every 6h.
   const tick = () => getWorldBrief('en').catch(() => {});
   setTimeout(tick, 4 * 60 * 1000);
-  setInterval(tick, 30 * 60 * 1000);
+  whileActive(tick, 30 * 60 * 1000);
 }
 
 // ---- country brief ------------------------------------------------------

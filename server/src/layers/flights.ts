@@ -1,3 +1,4 @@
+import { onWake, whileActive } from '../activity';
 // All tracked flights worldwide from the OpenSky Network.
 // OpenSky refuses anonymous requests from cloud hosts (e.g. Railway), so on a
 // server set OPENSKY_CLIENT_ID / OPENSKY_CLIENT_SECRET (free account → API
@@ -69,7 +70,8 @@ async function refresh(): Promise<void> {
 
 export function startFlights(): void {
   setTimeout(refresh, 20 * 1000);
-  setInterval(refresh, (authed() ? 5 : 15) * 60 * 1000);
+  whileActive(refresh, (authed() ? 5 : 15) * 60 * 1000);
+  onWake(refresh);
 }
 
 export const flights = () => ({ items: rows, updatedAt, ok, error });

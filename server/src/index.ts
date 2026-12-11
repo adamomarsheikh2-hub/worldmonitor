@@ -11,6 +11,7 @@ import { startBriefs } from './world/briefs';
 import { bindStore } from './world/persist';
 import { marketsRouter, startMarkets } from './markets/routes';
 import { layersRouter, startLayers } from './layers/routes';
+import { touch } from './activity';
 import {
   getAlerts,
   getCountries,
@@ -40,6 +41,11 @@ const app = express();
 // Railway terminates TLS at a proxy: trust it so req.ip is the visitor (chat rate limits).
 app.set('trust proxy', true);
 app.use(express.json({ limit: '64kb' }));
+// Any visitor request keeps background jobs running (see activity.ts).
+app.use((_req, _res, next) => {
+  touch();
+  next();
+});
 
 // ---- API ----
 const api = express.Router();

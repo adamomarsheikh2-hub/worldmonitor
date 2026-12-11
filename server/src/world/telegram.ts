@@ -8,6 +8,7 @@
 import { decodeHTML } from 'entities';
 import { tagCountries } from './geotag';
 import { classify, type ThreatCategory } from './threat';
+import { onWake, whileActive } from '../activity';
 
 export interface ChannelDef {
   handle: string;
@@ -162,7 +163,9 @@ async function refresh(): Promise<void> {
 
 export function startTelegram(): void {
   refresh().catch((err) => console.error('[telegram] refresh failed', err));
-  setInterval(() => refresh().catch((err) => console.error('[telegram] refresh failed', err)), REFRESH_MS);
+  const run = () => refresh().catch((err) => console.error('[telegram] refresh failed', err));
+  whileActive(run, REFRESH_MS);
+  onWake(run);
 }
 
 /** Recent posts, newest first, optionally only those mentioning a country. */

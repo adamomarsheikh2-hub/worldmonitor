@@ -3,6 +3,7 @@
 //  - aisstream.io: global, needs a free key (AISSTREAM_API_KEY). Subscribed to
 //    boxes around the strategic chokepoints so traffic there is visible.
 import { CHOKEPOINTS } from './chokepoints';
+import { idle, onWake, whileActive } from '../activity';
 
 export type ShipKind = 'cargo' | 'tanker' | 'passenger' | 'military' | 'fishing' | 'other';
 export type ShipRow = [mmsi: number, lat: number, lon: number, cog: number, sogKn: number, name: string, kind: ShipKind, dest: string];
@@ -107,9 +108,26 @@ function startAisstream(key: string): void {
     [c.lat + 2.5, c.lon + 3],
   ]);
   let retry = 5000;
+  let paused = false;
+  let current: WebSocket | null = null;
+  // Drop the stream while nobody is using the site (lets Railway sleep the app).
+  setInterval(() => {
+    if (idle() && current && !paused) {
+      paused = true;
+      aisstreamState = 'off';
+      current.close();
+    }
+  }, 60 * 1000);
+  onWake(() => {
+    if (paused) {
+      paused = false;
+      connect();
+    }
+  });
   const connect = () => {
     aisstreamState = 'connecting';
     const ws = new WS('wss://stream.aisstream.io/v0/stream');
+    current = ws;
     ws.onopen = () => {
       ws.send(JSON.stringify({ APIKey: key, BoundingBoxes: boxes, FilterMessageTypes: ['PositionReport', 'ShipStaticData'] }));
     };
@@ -159,6 +177,8 @@ function startAisstream(key: string): void {
       aisstreamState = 'error';
     };
     ws.onclose = () => {
+      current = null;
+      if (paused) return;
       if (aisstreamState !== 'error') aisstreamState = 'connecting';
       setTimeout(connect, retry);
       retry = Math.min(retry * 2, 5 * 60 * 1000);
@@ -174,8 +194,9 @@ function prune(): void {
 
 export function startShips(): void {
   refreshDigitrafficMeta().then(refreshDigitraffic);
-  setInterval(refreshDigitraffic, 3 * 60 * 1000);
-  setInterval(refreshDigitrafficMeta, 6 * 3600 * 1000);
+  whileActive(refreshDigitraffic, 3 * 60 * 1000);
+  whileActive(refreshDigitrafficMeta, 6 * 3600 * 1000);
+  onWake(refreshDigitraffic);
   setInterval(prune, 5 * 60 * 1000);
   const key = process.env.AISSTREAM_API_KEY;
   if (key) startAisstream(key);

@@ -5,6 +5,7 @@
 //  - Cyber news per country (Google News).
 import { BY_ISO3, COUNTRY_LIST } from '../world/countryIndex';
 import { fetchNews } from '../providers/googleNews';
+import { whileActive } from '../activity';
 
 export interface KevItem {
   cve: string;
@@ -103,8 +104,8 @@ async function refreshVictims(): Promise<void> {
 export function startCyber(): void {
   refreshKev();
   setTimeout(refreshVictims, 30 * 1000);
-  setInterval(refreshKev, 6 * 3600 * 1000);
-  setInterval(refreshVictims, 65 * 60 * 1000);
+  whileActive(refreshKev, 6 * 3600 * 1000);
+  whileActive(refreshVictims, 65 * 60 * 1000);
 }
 
 /** Ransomware victims (last 30 days) per country, for the globe layer. */

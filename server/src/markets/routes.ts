@@ -10,6 +10,7 @@ import { tvSymbol } from './tv';
 import { fetchNews } from '../providers/googleNews';
 import { chat, llmEnabled, parseJsonObject } from '../providers/llm';
 import { kvGet, kvSet } from '../world/persist';
+import { onWake, whileActive } from '../activity';
 
 export const marketsRouter = express.Router();
 
@@ -55,7 +56,9 @@ async function refreshSnapshot(): Promise<void> {
 
 export function startMarkets(): void {
   refreshSnapshot().catch((err) => console.error('[markets] snapshot failed', err));
-  setInterval(() => refreshSnapshot().catch((err) => console.error('[markets] snapshot failed', err)), 5 * 60 * 1000);
+  const run = () => refreshSnapshot().catch((err) => console.error('[markets] snapshot failed', err));
+  whileActive(run, 5 * 60 * 1000);
+  onWake(run);
 }
 
 marketsRouter.get('/markets', (_req: Request, res: Response) => {

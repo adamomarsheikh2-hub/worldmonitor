@@ -1,3 +1,4 @@
+import { onWake, whileActive } from '../activity';
 // Military aircraft broadcasting ADS-B, from adsb.lol's public /v2/mil feed
 // (community-run, no key). Only aircraft that choose to transmit show up.
 export type AircraftRow = [hex: string, lat: number, lon: number, track: number, altFt: number | null, speedKt: number | null, callsign: string, type: string, reg: string];
@@ -50,7 +51,8 @@ async function refresh(): Promise<void> {
 
 export function startAircraft(): void {
   refresh();
-  setInterval(refresh, 90 * 1000);
+  whileActive(refresh, 90 * 1000);
+  onWake(refresh);
 }
 
 export const aircraft = () => ({ items: rows, updatedAt, ok });

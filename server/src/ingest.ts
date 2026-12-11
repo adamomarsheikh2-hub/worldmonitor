@@ -36,6 +36,7 @@ import {
   type TargetEntity,
 } from './lib/predict';
 import type { CountryData, EconStats, NewsItem } from './types';
+import { onWake, whileActive } from './activity';
 
 const PER_COUNTRY = 6;
 const TOTAL_CAP = 60;
@@ -410,9 +411,9 @@ async function refresh(): Promise<void> {
 
 export function startIngestion(): void {
   refresh().catch((err) => console.error('[ingest] initial refresh failed', err));
-  setInterval(() => {
-    refresh().catch((err) => console.error('[ingest] scheduled refresh failed', err));
-  }, REFRESH_MS);
+  const run = () => refresh().catch((err) => console.error('[ingest] scheduled refresh failed', err));
+  whileActive(run, REFRESH_MS);
+  onWake(run);
 }
 
 // ---- Getters (API surface) ---------------------------------------------

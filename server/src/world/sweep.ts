@@ -6,6 +6,7 @@ import { fetchNews } from '../providers/googleNews';
 import { BY_ISO3, TRACKED, newsQueryFor, type CountryMeta } from './countryIndex';
 import { scoreThreat, toHeadlines, type Headline, type Threat } from './threat';
 import { getGovernment } from './sources';
+import { idle, onWake, whileActive } from '../activity';
 
 const GAP_MS = 1400;
 const SWEEP_EVERY_MS = 45 * 60 * 1000;
@@ -107,6 +108,7 @@ async function sweep(): Promise<void> {
   let ok = 0;
   try {
     for (const c of sweepOrder()) {
+      if (idle()) break; // nobody watching: stop so Railway can sleep the app
       try {
         if (await sweepCountry(c)) ok += 1;
       } catch (err) {
@@ -124,7 +126,9 @@ async function sweep(): Promise<void> {
 export function startSweep(): void {
   warmGovernments().catch(() => {});
   sweep().catch((err) => console.error('[sweep] failed', err));
-  setInterval(() => sweep().catch((err) => console.error('[sweep] failed', err)), SWEEP_EVERY_MS);
+  const run = () => sweep().catch((err) => console.error('[sweep] failed', err));
+  whileActive(run, SWEEP_EVERY_MS);
+  onWake(run);
 }
 
 const avg = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0);
@@ -217,6 +221,7 @@ export function latestFlagged(limit = 30): (Headline & { iso3: string })[] {
 async function warmGovernments(): Promise<void> {
   await new Promise((r) => setTimeout(r, 20000));
   for (const c of sweepOrder()) {
+    if (idle()) return;
     try {
       await getGovernment(c.iso3);
     } catch {
