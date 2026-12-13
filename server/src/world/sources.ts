@@ -53,13 +53,22 @@ interface SparqlRow {
 }
 async function sparql(query: string): Promise<SparqlRow[] | null> {
   const url = `https://query.wikidata.org/sparql?query=${encodeURIComponent(query)}`;
-  const json = await getJson<{ results: { bindings: SparqlRow[] } }>(
-    url,
-    { headers: { Accept: 'application/sparql-results+json' } },
-    30000,
-  );
-  return json?.results.bindings ?? null;
+  // The public endpoint times out or rate-limits now and then: one retry.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 3000));
+    const json = await getJson<{ results: { bindings: SparqlRow[] } }>(
+      url,
+      { headers: { Accept: 'application/sparql-results+json' } },
+      30000,
+    );
+    if (json) return json.results.bindings;
+  }
+  return null;
 }
+
+// Government results whose party lookup failed (not "no data", an actual
+// failed request): cached briefly instead of for 12 hours.
+const PARTIAL = new WeakSet<object>();
 
 // Label languages, in order. Many people (e.g. new office-holders) only have a
 // "mul" (multilingual) label, so English alone can leave a bare Q-id as the name.
@@ -136,19 +145,21 @@ async function fetchGovernment(iso3: string): Promise<Government | null> {
   const capital = capRow?.capLabel && capPoint ? { name: capRow.capLabel.value, ...capPoint } : null;
 
   let legislature: Government['legislature'] = null;
+  let partialGov = false;
   const legs = new Map<string, string>();
   for (const r of base) if (r.leg) legs.set(qid(r.leg.value), r.legLabel?.value ?? '');
   if (legs.size) {
     const ids = [...legs.keys()].slice(0, 4);
     const chambers = await fetchChambers(ids);
     if (NONPARTISAN.has(iso3)) for (const c of chambers) c.nonpartisan = true;
+    if (PARTIAL.has(chambers)) partialGov = true;
     // One listed body (e.g. "Austrian Parliament") names the whole thing; with
     // several (e.g. Bundestag + Bundesrat) they are the chambers themselves.
     const name = legs.size === 1 ? [...legs.values()][0] : 'Parliament';
     legislature = { name, chambers };
   }
 
-  return {
+  const gov: Government = {
     system,
     headOfState: leader('hos'),
     headOfGovernment: leader('hog'),
@@ -156,6 +167,8 @@ async function fetchGovernment(iso3: string): Promise<Government | null> {
     legislature,
     wikidata: qid(r0.c?.value),
   };
+  if (partialGov) PARTIAL.add(gov);
+  return gov;
 }
 
 // Countries whose national legislature has no political parties (parties are
@@ -201,13 +214,18 @@ async function fetchChambers(legIds: string[]): Promise<Chamber[]> {
   all.sort((a, b) => Number(isLower(b)) - Number(isLower(a)) || (b.seats ?? 0) - (a.seats ?? 0));
   const chambers: Chamber[] = all.slice(0, 2).map(({ name, seats, parties, wikidata }) => ({ name, seats, parties, wikidata }));
   // Party composition for the largest chamber (best effort — Wikidata coverage varies).
-  if (chambers[0]?.seats) chambers[0].parties = await fetchParties(chambers[0].wikidata, chambers[0].seats);
+  if (chambers[0]?.seats) {
+    const parties = await fetchParties(chambers[0].wikidata, chambers[0].seats);
+    if (parties) chambers[0].parties = parties;
+    else PARTIAL.add(chambers);
+  }
   return chambers;
 }
 
 const STALE_MS = 5.5 * 365 * 86400 * 1000;
 
-async function fetchParties(chamberId: string, total: number): Promise<Party[]> {
+/** Party seats, [] when the data is missing or doesn't add up, null when the query failed. */
+async function fetchParties(chamberId: string, total: number): Promise<Party[] | null> {
   // Seat statements on each party (P1410) qualified with this chamber. Wikidata
   // keeps every past term's count too, so pick the current one per party:
   // deprecated statements are skipped; when statements name a legislative term
@@ -226,7 +244,7 @@ async function fetchParties(chamberId: string, total: number): Promise<Party[]> 
       OPTIONAL { ?party wdt:P465 ?color }
       SERVICE wikibase:label { bd:serviceParam wikibase:language "${LABEL_LANGS}". }
     }`);
-  if (!rows) return [];
+  if (!rows) return null;
   interface Stmt {
     party: string;
     name: string;
@@ -292,8 +310,16 @@ async function fetchParties(chamberId: string, total: number): Promise<Party[]> 
   return parties.map(({ name, seats, color }) => ({ name, seats, color }));
 }
 
-export function getGovernment(iso3: string) {
-  return cached(`gov:${iso3}`, 12 * 3600 * 1000, () => fetchGovernment(iso3));
+const GOV_TTL = 12 * 3600 * 1000;
+export async function getGovernment(iso3: string) {
+  const key = `gov:${iso3}`;
+  const g = await cached(key, GOV_TTL, () => fetchGovernment(iso3));
+  // A failed party lookup is retried after 10 minutes rather than 12 hours.
+  if (g && PARTIAL.has(g)) {
+    const hit = cache.get(key);
+    if (hit && hit.v === g) hit.at = Math.min(hit.at, Date.now() - GOV_TTL + 10 * 60 * 1000);
+  }
+  return g;
 }
 
 // ---- Open-Meteo --------------------------------------------------------------
