@@ -18,6 +18,7 @@ import { Flag } from './Flag';
 import { CountryBriefView } from './CountryBrief';
 import { CountryMarkets } from './CountryMarkets';
 import { CountryCyber } from './CountryCyber';
+import { ScoreBreakdown } from './ScoreBreakdown';
 import { useLang, type StringKey } from '../i18n';
 import { getFeed, type FeedItem } from '../services/world';
 
@@ -518,28 +519,24 @@ function Situation({ p }: { p: CountryProfile }) {
   return (
     <>
       <div className="cp-sec">
-        <div className="cp-sechd">{tr('cp.picture')}</div>
-        <p className="cp-note">{tr('cp.share', { f: t.flagged, t: t.total })}</p>
-        {t.method && (
-          <p className="cp-note">
-            {t.method === 'keywords'
-              ? tr('cp.method.keywords')
-              : tr(t.method === 'ai' ? 'cp.method.ai' : 'cp.method.mixed', {
-                  model: t.aiModel ?? 'AI',
-                  n: t.aiLabeled ?? 0,
-                  p: t.aiPending ?? 0,
-                })}
-          </p>
+        <div className="cp-sechd">{t.breakdown ? tr('sc.title') : tr('cp.picture')}</div>
+        {t.breakdown ? (
+          <ScoreBreakdown t={{ ...t, breakdown: t.breakdown }} />
+        ) : (
+          <>
+            <p className="cp-note">{tr('sc.provisional')}</p>
+            <p className="cp-note">{tr('cp.share', { f: t.flagged, t: t.total })}</p>
+            {cats.map((c) => (
+              <div className="cp-split" key={c}>
+                <span className="cp-split-k">{tr(`cat.${c}` as StringKey)}</span>
+                <span className="cp-split-bar">
+                  <span className={`cp-split-fill c-${c}`} style={{ width: `${Math.min(100, t.split[c])}%` }} />
+                </span>
+                <span className="cp-split-v">{t.split[c]}%</span>
+              </div>
+            ))}
+          </>
         )}
-        {cats.map((c) => (
-          <div className="cp-split" key={c}>
-            <span className="cp-split-k">{tr(`cat.${c}` as StringKey)}</span>
-            <span className="cp-split-bar">
-              <span className={`cp-split-fill c-${c}`} style={{ width: `${Math.min(100, t.split[c])}%` }} />
-            </span>
-            <span className="cp-split-v">{t.split[c]}%</span>
-          </div>
-        ))}
       </div>
       <div className="cp-sec">
         <div className="cp-sechd">{tr('cp.driving')}</div>

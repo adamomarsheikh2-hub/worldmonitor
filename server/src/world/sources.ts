@@ -63,6 +63,7 @@ async function sparql(query: string): Promise<SparqlRow[] | null> {
     );
     if (json) return json.results.bindings;
   }
+  console.warn(`[wikidata] query failed twice: ${query.replace(/\s+/g, ' ').trim().slice(0, 90)}…`);
   return null;
 }
 
@@ -190,7 +191,12 @@ async function fetchChambers(legIds: string[]): Promise<Chamber[]> {
       OPTIONAL { ?ch wdt:P31 ?lowerT . FILTER(?lowerT = wd:Q375928) BIND(true AS ?lower) }
       SERVICE wikibase:label { bd:serviceParam wikibase:language "${LABEL_LANGS}". }
     }`);
-  if (!rows) return [];
+  if (!rows) {
+    // The chamber query itself failed: an empty list, retried soon (see PARTIAL).
+    const none: Chamber[] = [];
+    PARTIAL.add(none);
+    return none;
+  }
   const byId = new Map<string, Chamber & { lower: boolean; parent: string }>();
   const hasParts = new Set<string>();
   for (const r of rows) {

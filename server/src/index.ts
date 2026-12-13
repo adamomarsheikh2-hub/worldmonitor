@@ -5,8 +5,12 @@ import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { createStore, type Mark } from './store';
 import { worldRouter } from './world/routes';
-import { restorePulses, startSweep } from './world/sweep';
-import { restoreLabels } from './world/classify';
+import { onHotspotPass, restorePulses, startSweep } from './world/sweep';
+import { initEvents } from './scoring/events';
+import { seedPipeline } from './scoring/pipeline';
+import { loadBaselines } from './scoring/baseline';
+import { restoreScores, runScoring, startScoring } from './scoring/scorer';
+import { startGdacs } from './scoring/gdacs';
 import { startTelegram } from './world/telegram';
 import { startBriefs } from './world/briefs';
 import { bindStore } from './world/persist';
@@ -181,16 +185,23 @@ async function boot() {
   }
   bindStore(store);
   // Serve the last saved state immediately; fresh data is fetched in the background.
-  // AI threat labels load first so the restored sweep is scored with them.
-  await restoreLabels().catch((err) => console.error('[boot] threat label restore failed', err));
+  // Events store (threat scoring) first: the sweep and publisher feeds write to it.
+  await initEvents();
+  await seedPipeline().catch((err) => console.error('[boot] event seed failed', err));
   await Promise.all([
     restoreIngest().catch((err) => console.error('[boot] ingest snapshot restore failed', err)),
     restorePulses().catch((err) => console.error('[boot] sweep snapshot restore failed', err)),
+    loadBaselines().catch((err) => console.error('[boot] baseline load failed', err)),
   ]);
+  await restoreScores().catch((err) => console.error('[boot] score restore failed', err));
   app.listen(port, () => {
     console.log(`Asteria Sentinel server listening on :${port} (store: ${store.kind})`);
     startIngestion();
     startSweep();
+    startGdacs();
+    void startScoring();
+    // Score as soon as the flashpoints have fresh coverage, not 15 minutes later.
+    onHotspotPass(() => void runScoring('hotspot pass'));
     startTelegram();
     startBriefs();
     startMarkets();

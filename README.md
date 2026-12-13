@@ -65,6 +65,46 @@ it re-fetches). It **publishes real headlines immediately**, then upgrades them 
 the background. The frontend loads it via `DataProvider` (polling every 90s) and **falls back to the
 static fixtures** if the feed is empty or unreachable, so the UI is never blank.
 
+## Country threat score (method `threat-v1.0`)
+
+Built from the threat score design (Dec 2026), phases 1–3, in `server/src/scoring/`.
+
+- **Events table** (`events.ts`) — every source writes events (time, country, source, reliability,
+  channel, severity 0–3, story cluster, evidence URL); the scorer reads only from it. Postgres on
+  Railway, in memory for local dev. Kept 35 days.
+- **Pipeline** (`pipeline.ts`) — de-duplicates syndicated copies by title similarity (`cluster.ts`),
+  attributes each story to the country where it happened or that was targeted, not the dateline
+  (`attribution.ts`), and classifies it by fixed rules (`rules.ts`): conflict needs an action plus a
+  weapon or armed actor; negations, threats, forecasts, history and fiction count as information.
+- **Fact extraction** (`extract.ts`) — DeepSeek reads each rule-flagged story once and extracts facts
+  only (kind of event, deaths stated, hypothetical/denied, where, and a label naming the real-world
+  event so 40 outlets on one story count once). Rules turn those facts into channel and severity;
+  the model never sets a number.
+- **History** — each country's daily totals per channel come from the stored events, so its "usual
+  day" is learned from the app's own data (escalation readings need 5 days; confidence counts up
+  to 14).
+- **Score** (`scorer.ts`, every 15 min and after the first hotspot sweep) —
+  `0.35 × baseline + 0.65 × live`, where live is the larger of the weighted mean
+  (conflict 0.40, hazards 0.20, unrest 0.20, news surge 0.20) and 85% of the strongest channel. Each
+  channel takes the larger of an escalation reading (last 24 h vs the country's own median day) and
+  a sustained reading (7-day severity-weighted share of its stories). Channels without data are
+  unknown, not calm: weights are re-spread and confidence drops. Bands: Severe 80, High 65,
+  Elevated 50, Guarded 30, else Stable. The country panel's Situation tab shows the breakdown (the
+  points add up to the score), the stories behind each channel, confidence and the time. Every run
+  is saved to `score_snapshots` (14 days).
+- **Departures from the design doc**: the strongest-channel floor (a war or a Red-alert disaster can
+  reach High on its own); a hazards channel; history from the app's own events instead of a GDELT
+  backfill; the baseline is the World Bank figure only (no 365-day GDELT mix yet).
+- **Sources added**
+  - *GDACS* (European Commission JRC / UN OCHA, `gdacs.ts`) — earthquake, cyclone, flood, volcano,
+    drought and wildfire alerts per country, every 30 min, no key. Its terms page is a disclaimer only:
+    no licence, attribution or rate limit is stated; credited as GDACS. Green earthquakes/wildfires are
+    not counted; droughts count as minor stories (they are months-long and continent-wide).
+  - *World Bank WGI Political Stability* (`GOV_WGI_PV.EST`, `baseline.ts`) — the baseline, yearly,
+    CC BY 4.0.
+- **Not yet (phase 4+)**: military aircraft and ships, cyber, Telegram corroboration, de-escalation
+  term, score smoothing, the global index.
+
 ## Abu Dhabi Global Intelligence Platform
 
 On top of the country dossier, the app implements the free-data-buildable half of

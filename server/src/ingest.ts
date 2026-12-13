@@ -34,7 +34,11 @@ import { onWake, whileActive } from './activity';
 import { BY_ISO3 } from './world/countryIndex';
 import { tagCountries } from './world/geotag';
 import { kvGet, kvSet } from './world/persist';
-import { classifyStatus } from './world/classify';
+import { ingestItems, pipelineStatus } from './scoring/pipeline';
+import { extractStatus } from './scoring/extract';
+import { scorerStatus } from './scoring/scorer';
+import { gdacsStatus } from './scoring/gdacs';
+import { baselineStatus } from './scoring/baseline';
 
 const PER_COUNTRY = 6;
 const TOTAL_CAP = 80;
@@ -250,6 +254,11 @@ async function refreshPublishers(): Promise<void> {
       status.publishers.ok = false;
       return;
     }
+    // Every publisher item also goes into the events table for scoring.
+    ingestItems(
+      raw.map((r) => ({ title: r.title, url: r.url, source: r.publisher, publishedMs: r.publishedMs })),
+      'publisher',
+    ).catch((err) => console.error('[ingest] publisher event ingest failed', (err as Error).message));
     publisherNews = raw
       .sort((a, b) => b.publishedMs - a.publishedMs)
       .slice(0, PUBLISHER_KEEP)
@@ -587,7 +596,8 @@ export function getStatus() {
     economics: status.economics,
     gdelt: status.gdelt,
     policy: status.policy,
-    llm: { ...status.llm, ...llmInfo(), threatClassifier: classifyStatus() },
+    llm: { ...status.llm, ...llmInfo(), factExtraction: extractStatus() },
+    scoring: { ...scorerStatus(), pipeline: pipelineStatus(), gdacs: gdacsStatus(), baseline: baselineStatus() },
     updatedAt: cache.updatedAt,
     restoredAt,
     refreshing,

@@ -460,9 +460,9 @@ body {
   top: calc(100% + 10px);
   left: 50%;
   transform: translateX(-50%);
-  width: 296px;
+  width: 320px;
   border-radius: 16px;
-  padding: 13px 15px;
+  padding: 14px 16px 12px;
   z-index: 60;
   /* opaque so the content is readable over the globe */
   background: var(--modalbg);
@@ -483,25 +483,40 @@ body {
   margin-bottom: 10px;
 }
 .healthrow {
-  display: flex;
+  /* dot · name · status · time, aligned in the same columns on every row */
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto 48px;
   align-items: center;
-  gap: 9px;
+  column-gap: 10px;
   padding: 8px 0;
   border-top: 1px solid var(--line2);
 }
-.healthrow:first-of-type {
+.healthhd + .healthrow {
   border-top: none;
 }
 .healthname {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.healthgrp {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink);
-  flex: 1;
+}
+.healthsrc {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .healthstate {
   font-size: 10.5px;
   font-weight: 700;
+  text-align: right;
 }
 .healthstate.ok {
   color: #5e9e76;
@@ -520,7 +535,6 @@ body {
   font-weight: 600;
   color: var(--faint);
   font-variant-numeric: tabular-nums;
-  min-width: 50px;
   text-align: right;
 }
 .healthfoot {
@@ -790,7 +804,8 @@ body {
   /* fill eases so countries fade to their threat colour as data arrives */
   transition:
     filter 0.18s ease,
-    fill 0.7s ease;
+    fill 0.7s ease,
+    fill-opacity 0.5s ease;
 }
 .country:hover {
   filter: brightness(0.93) saturate(1.12);
@@ -3531,7 +3546,12 @@ body {
   stroke: rgba(8, 14, 28, 0.7);
 }
 .country.sel {
-  filter: brightness(1.08) saturate(1.15);
+  filter: brightness(1.1) saturate(1.15) drop-shadow(0 0 6px rgba(255, 255, 255, 0.35));
+}
+/* Focus mode (a country is open): the rest of the map fades back so the
+   selected country stands out; fades in again when the panel closes. */
+svg.focus .country:not(.sel) {
+  fill-opacity: 0.38;
 }
 .gctl {
   display: flex;
@@ -5773,4 +5793,146 @@ a.sigcard {
 .rail,
 .cpanel {
   transition: top 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* Zoomed in, the globe behind the panels is one flat country colour, so glass
+   blends toward the solid panel colour as --solid (0..1, set by Globe from the
+   zoom level) rises, and back to glass as the globe zooms out. */
+.app {
+  --solid: 0;
+  --solid-pct: calc(var(--solid) * 100%);
+}
+.app :is(.topbar, .lyr, .gctl, .legend, .rail).glass {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--modalbg) var(--solid-pct), var(--glassA)),
+    color-mix(in srgb, var(--modalbg) var(--solid-pct), var(--surface))
+  );
+  transition: background 0.35s ease;
+}
+.app .alertticker {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--modalbg) var(--solid-pct), rgba(255, 45, 85, 0.16)),
+    color-mix(in srgb, var(--modalbg) var(--solid-pct), var(--glassA))
+  );
+}
+
+/* Alert ticker: each alert is a button that focuses its country. */
+.at-label,
+.at-item {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+.at-item:hover strong {
+  text-decoration: underline;
+}
+
+/* Threat score breakdown (Situation tab): baseline + live channels = score. */
+.sb-sum {
+  font-size: 12.5px;
+  font-weight: 700;
+  margin-bottom: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.sb-row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) 52px;
+  align-items: center;
+  column-gap: 10px;
+  padding: 5px 0 2px;
+  font-size: 12px;
+}
+.sb-k {
+  font-weight: 600;
+}
+.sb-read {
+  font-weight: 500;
+  color: var(--muted);
+}
+.sb-bar {
+  height: 7px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+.sb-fill {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--muted);
+}
+.sb-fill.ch-conflict {
+  background: #bb755d;
+}
+.sb-fill.ch-hazard {
+  background: #c2a04e;
+}
+.sb-fill.ch-unrest {
+  background: #b08cc8;
+}
+.sb-fill.ch-news {
+  background: #6f9bd1;
+}
+.sb-v {
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.sb-detail {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.sb-ch.unknown .sb-k {
+  color: var(--muted);
+}
+.sb-ev {
+  list-style: none;
+  margin: 4px 0 6px;
+  padding: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.sb-ev li {
+  padding: 2px 0;
+}
+.sb-ev a {
+  color: var(--ink);
+}
+.sb-src {
+  color: var(--faint);
+}
+.sb-sev {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: 1px;
+  background: var(--faint);
+}
+.sb-sev.s2 {
+  background: #c2a04e;
+}
+.sb-sev.s3 {
+  background: #bb755d;
+}
+.sb-conf {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line2);
+  font-size: 12px;
+  font-weight: 700;
+}
+.sb-conf.c-low {
+  color: #c2a04e;
+}
+.sb-asof {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--faint);
 }

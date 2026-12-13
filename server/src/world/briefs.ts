@@ -150,12 +150,12 @@ export function startBriefs(): void {
 // Full briefs (developments, outlook, indicators) cost several times a short one
 // and add little for a quiet country, so they are written only when the country
 // is in active conflict or drawing unusual attention right now:
-//   - threat level Elevated or higher (score >= 45), or
+//   - threat level Elevated or higher (score >= 50), or
 //   - among the 15 highest threat scores, or
 //   - on the current world brief's watch list, or
 //   - among the 20 countries mentioned most across the last 24h of coverage.
 // Everything else gets a two-sentence brief.
-const FULL_SCORE = 45;
+const FULL_SCORE = 50;
 const TOP_HOTSPOTS = 15;
 const TOP_MENTIONED = 20;
 
@@ -201,7 +201,11 @@ async function generateCountry(iso3: string, lang: Lang, depth: BriefDepth): Pro
     `Country: ${meta.name} (${meta.subregion || meta.region}).`,
     gov?.headOfState ? `Head of state: ${gov.headOfState.name} (${gov.headOfState.office}).` : '',
     gov?.headOfGovernment ? `Head of government: ${gov.headOfGovernment.name} (${gov.headOfGovernment.office}).` : '',
-    `Threat score ${t.score}/100 (${t.level}); share of coverage flagged — conflict ${t.split.conflict}%, terrorism ${t.split.terror}%, unrest ${t.split.unrest}%, humanitarian ${t.split.crisis}%, escalation ${t.split.escalation}%.`,
+    t.breakdown
+      ? `Threat score ${t.score}/100 (${t.level}) = baseline ${t.breakdown.baseline.points} + ` +
+        t.breakdown.channels.map((c) => `${c.key} ${c.value == null ? 'unknown' : c.points}`).join(' + ') +
+        ` (method ${t.breakdown.methodVersion}, confidence ${t.breakdown.confidence.label}).`
+      : `Threat score ${t.score}/100 (${t.level}), provisional.`,
     'Recent coverage:',
     ...items.map(line),
   ]

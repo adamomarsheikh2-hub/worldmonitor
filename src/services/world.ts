@@ -51,11 +51,38 @@ export interface Threat {
   split: Record<ThreatCategory, number>;
   flagged: number;
   total: number;
-  /** How flagged headlines were categorised: keyword rules, the AI classifier, or both so far. */
-  method?: 'keywords' | 'ai' | 'mixed';
-  aiLabeled?: number;
-  aiPending?: number;
-  aiModel?: string | null;
+  /** 'v1' = scored by method threat-v1.0 with a breakdown; 'provisional' = keyword share before the first run. */
+  method?: 'v1' | 'provisional';
+  breakdown?: ThreatBreakdown;
+}
+
+export type LiveChannel = 'conflict' | 'hazard' | 'unrest' | 'news';
+
+export interface ScoreEvidence {
+  title: string;
+  url: string | null;
+  source: string;
+  ts: number;
+  severity: number;
+  rule: string;
+}
+
+/** How a country's score is made up; the points add up to the score. */
+export interface ThreatBreakdown {
+  methodVersion: string;
+  asOf: number;
+  baseline: { value: number; points: number; source: string; estimated: boolean };
+  channels: {
+    key: LiveChannel;
+    value: number | null;
+    points: number;
+    reading: 'escalation' | 'sustained' | 'official alert' | 'quiet' | 'unknown';
+    detail: string;
+    evidence: ScoreEvidence[];
+  }[];
+  confidence: { value: number; label: 'High' | 'Medium' | 'Low'; notes: string[] };
+  historyDays: number;
+  stories7d: number;
 }
 
 export interface Leader {

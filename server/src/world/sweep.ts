@@ -1,21 +1,23 @@
 // Background sweep over every tracked country: pulls recent headlines from
-// Google News, scores a neutral threat level per country, and rolls the
-// results up into a single World Tension reading. Publishes incrementally so
-// the globe fills in as the sweep progresses; hotspots are swept first.
+// Google News into the events table (scoring/pipeline.ts) and keeps each
+// country's pulse. Scores come from the scorer (scoring/scorer.ts, every 15
+// minutes); a keyword score stands in for a country until its first run.
+// Rolls the scores up into a single World Tension reading. Hotspots first.
 import { fetchNews } from '../providers/googleNews';
 import { BY_ISO3, TRACKED, newsQueryFor, type CountryMeta } from './countryIndex';
 import { scoreThreat, toHeadlines, type Headline, type Threat } from './threat';
 import { getGovernment } from './sources';
 import { idle, onWake, whileActive } from '../activity';
 import { kvGet, kvSet } from './persist';
-import { enqueue, headlineKey, labelFor, onLabels } from './classify';
+import { ingestItems } from '../scoring/pipeline';
+import { bindScores, scoreFor, type CountryScore } from '../scoring/scorer';
 
 // Requests are paced globally by the Google News limiter (providers/googleNews.ts);
 // this only sets how many countries are in flight at once.
 const SWEEP_CONCURRENCY = 4;
 const SWEEP_EVERY_MS = 45 * 60 * 1000;
 const WINDOW_DAYS = 3;
-const KEEP_HEADLINES = 40; // the full scoring sample, so AI labels can re-score it
+const KEEP_HEADLINES = 40; // kept on the pulse for the feed and briefs
 
 // Swept first so the first minute already shows the world's flashpoints.
 const HOTSPOTS = [
@@ -75,51 +77,53 @@ export function pulseFor(iso3: string): CountryPulse | undefined {
   return pulses.get(iso3);
 }
 
-/** Use the AI classifier's category + severity wherever it has labelled a headline. */
-function applyLabels(headlines: Headline[]): Headline[] {
-  for (const h of headlines) {
-    const l = labelFor(h.title);
-    if (l) {
-      h.categories = l.cats;
-      h.ai = { sev: l.sev, model: l.model };
-    }
-  }
-  return headlines;
+/** The scorer's result in the Threat shape the API and UI use. */
+function toThreat(s: CountryScore): Threat {
+  return {
+    score: s.score,
+    level: s.level,
+    // Story shares per channel, mapped onto the feed's category names.
+    split: { conflict: s.shares.conflict, terror: 0, unrest: s.shares.unrest, crisis: s.shares.hazard, escalation: 0 },
+    flagged: s.breakdown.channels.reduce((a, c) => a + c.evidence.length, 0),
+    total: s.breakdown.stories7d,
+    method: 'v1',
+    breakdown: s.breakdown,
+  };
 }
 
-/** Send keyword-flagged headlines without an AI label to the classifier. */
-function nominate(c: CountryMeta, headlines: Headline[]): void {
-  enqueue(
-    headlines.filter((h) => !h.ai && (h.kw ?? h.categories).length > 0),
-    c.name,
-  );
-}
+bindScores(
+  (s) => {
+    const p = pulses.get(s.iso3);
+    if (p) p.threat = toThreat(s);
+    else pulses.set(s.iso3, { iso3: s.iso3, threat: toThreat(s), headlines: [], updatedAt: 0 });
+    schedulePersist();
+  },
+  (iso3) => pulses.get(iso3)?.updatedAt || null,
+);
 
 async function sweepCountry(c: CountryMeta): Promise<CountryPulse | null> {
   const raw = await fetchNews(newsQueryFor(c), WINDOW_DAYS);
   if (raw.length === 0) return null;
-  const headlines = applyLabels(toHeadlines(raw)).slice(0, KEEP_HEADLINES);
+  const headlines = toHeadlines(raw).slice(0, KEEP_HEADLINES);
+  try {
+    await ingestItems(
+      raw.map((a) => ({ title: a.title, url: a.url, source: a.source, publishedMs: a.publishedMs })),
+      'gnews',
+      c.iso3,
+    );
+  } catch (err) {
+    console.error(`[sweep] ${c.iso3} event ingest failed`, (err as Error).message);
+  }
+  const scored = scoreFor(c.iso3);
   const pulse: CountryPulse = {
     iso3: c.iso3,
-    threat: scoreThreat(headlines),
+    threat: scored ? toThreat(scored) : scoreThreat(headlines),
     headlines,
     updatedAt: Date.now(),
   };
   pulses.set(c.iso3, pulse);
-  nominate(c, headlines);
   return pulse;
 }
-
-// Re-score every country whose headlines just got AI labels.
-onLabels((keys) => {
-  const set = new Set(keys);
-  for (const p of pulses.values()) {
-    if (!p.headlines.some((h) => set.has(headlineKey(h.title)))) continue;
-    applyLabels(p.headlines);
-    p.threat = scoreThreat(p.headlines, p.updatedAt);
-  }
-  schedulePersist();
-});
 
 /** Fetch one country now (on-demand, e.g. a user opened it before the sweep reached it). */
 export async function ensurePulse(iso3: string, maxAgeMs = 60 * 60 * 1000): Promise<CountryPulse | undefined> {
@@ -205,10 +209,9 @@ export async function restorePulses(): Promise<void> {
   if (!snap?.value?.pulses?.length) return;
   for (const p of snap.value.pulses) {
     if (!BY_ISO3[p.iso3] || pulses.has(p.iso3)) continue;
-    applyLabels(p.headlines);
-    p.threat = scoreThreat(p.headlines, p.updatedAt);
+    // Scores are restored separately (restoreScores); until then, provisional.
+    if (p.threat?.method !== 'v1') p.threat = scoreThreat(p.headlines, p.updatedAt);
     pulses.set(p.iso3, p);
-    nominate(BY_ISO3[p.iso3], p.headlines);
   }
   lastFull = snap.value.lastFull ?? null;
   console.log(`[sweep] restored ${snap.value.pulses.length} countries from ${new Date(snap.value.savedAt).toISOString()}`);
@@ -241,7 +244,7 @@ export function worldTension(): WorldTension {
     : 0;
   const gp = ranked.filter((d) => GREAT_POWERS.includes(d.iso3));
   const gpFriction = avg(gp.map((d) => d.score));
-  const hotspots = ranked.filter((d) => d.score >= 60).length;
+  const hotspots = ranked.filter((d) => d.score >= 65).length;
   const breadth = Math.min(100, (hotspots / Math.max(ranked.length, 1)) * 400);
 
   const score = ranked.length
@@ -274,7 +277,7 @@ export function worldTension(): WorldTension {
         label: 'Breadth of instability',
         value: Math.round(breadth),
         detail: `${hotspots} countries at High or Severe threat right now.`,
-        drivers: ranked.filter((d) => d.score >= 60).slice(0, 12),
+        drivers: ranked.filter((d) => d.score >= 65).slice(0, 12),
       },
     ],
     hotspots,

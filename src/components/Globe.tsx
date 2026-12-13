@@ -25,6 +25,11 @@ interface CountryFeature {
 
 const MIN_K = 1;
 const MAX_K = 16;
+/** Zoom range over which the glass panels go from see-through to solid. */
+const SOLID_FROM = 1.3;
+/** Furthest the globe zooms in when focusing a (small) country. */
+const FOCUS_MAX_K = 5;
+const SOLID_TO = 2.6;
 
 // d3 selections are loosely typed here to keep the port readable.
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -155,10 +160,12 @@ export function Globe() {
     const gt = GLOBE_THEME[themeRef.current];
     g.cg
       .selectAll('path')
-      .attr('stroke', (d: CountryFeature) => (isoOf(d) === panelRef.current ? '#ffffff' : gt.stroke))
-      .attr('stroke-width', (d: CountryFeature) => (isoOf(d) === panelRef.current ? 1.6 : 0.5))
+      .attr('stroke', (d: CountryFeature) => (isoOf(d) === panelRef.current ? 'rgba(255,255,255,0.9)' : gt.stroke))
+      .attr('stroke-width', (d: CountryFeature) => (isoOf(d) === panelRef.current ? 1.2 : 0.5))
       .classed('sel', (d: CountryFeature) => isoOf(d) === panelRef.current);
     g.cg.selectAll('path.sel').raise();
+    // Focus mode: everything but the selected country fades back (CSS).
+    g.svg.classed('focus', !!panelRef.current);
   };
 
   // --- init once (synchronous when the atlas is already preloaded → no flash) ---
@@ -169,9 +176,22 @@ export function Globe() {
 
     const gt0 = GLOBE_THEME[themeRef.current];
 
+    // Glass panels turn solid as the globe is zoomed in (the map behind them is
+    // then one flat country colour that shows straight through), and back to
+    // glass on the way out: 0 up to SOLID_FROM, 1 from SOLID_TO, eased between.
+    let lastSolid = -1;
+    const setSolidity = (k: number) => {
+      const x = Math.max(0, Math.min(1, (k - SOLID_FROM) / (SOLID_TO - SOLID_FROM)));
+      const v = Math.round(x * x * (3 - 2 * x) * 100) / 100;
+      if (v === lastSolid) return;
+      lastSolid = v;
+      (host.closest('.app') as HTMLElement | null)?.style.setProperty('--solid', String(v));
+    };
+
     const renderGlobe = () => {
       const g = inst.current;
       if (!g) return;
+      setSolidity(g.k);
       g.proj.rotate([g.rotation[0], g.rotation[1], 0]);
       g.sphere.attr('d', g.path as any);
       g.grat.attr('d', g.path as any);
@@ -339,9 +359,12 @@ export function Globe() {
       const zoom = d3
         .zoom<SVGSVGElement, unknown>()
         .scaleExtent([MIN_K, MAX_K])
-        .on('start', () => {
+        .on('start', (ev: d3.D3ZoomEvent<SVGSVGElement, unknown>) => {
           const gi = inst.current;
           if (!gi) return;
+          // Programmatic zooms (focusing a country) have no source event and
+          // must not cancel the rotation that runs alongside them.
+          if (!ev.sourceEvent) return;
           gi.dragging = true;
           gi.dragged = false;
           gi.fly?.stop();
@@ -540,14 +563,37 @@ export function Globe() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, region, filters]);
 
-  // --- highlight + fly to the selected country ---
+  // --- highlight + ease to the selected country ---
+  // Rotates to the country and zooms so it fills a good part of the view; on
+  // close, eases back to the zoom the user had before focusing.
+  const preFocusK = useRef<number | null>(null);
   useEffect(() => {
     const g = inst.current;
     if (!g) return;
     applySelection(g);
-    if (!panelIso3) return;
+    if (!panelIso3) {
+      if (preFocusK.current != null) {
+        g.svg.transition().duration(650).ease(d3.easeCubicInOut).call(g.zoom.scaleTo as any, preFocusK.current);
+        preFocusK.current = null;
+      }
+      return;
+    }
     const feat = (g.cg.selectAll('path').data() as any[]).find((d) => isoOf(d) === panelIso3);
     if (!feat) return;
+    if (preFocusK.current == null) preFocusK.current = g.k;
+    // Angular radius of the country: furthest bounding-box corner from its centre.
+    const [[x0, y0], [x1, y1]] = d3.geoBounds(feat);
+    const c = feat.__centroid as [number, number];
+    const span = Math.max(
+      ...[
+        [x0, y0],
+        [x0, y1],
+        [x1, y0],
+        [x1, y1],
+      ].map((p) => d3.geoDistance(c, p as [number, number])),
+    );
+    const targetK = Math.max(1, Math.min(FOCUS_MAX_K, 0.42 / Math.sin(Math.min(Math.PI / 2, Math.max(0.02, span)))));
+    g.svg.transition().duration(750).ease(d3.easeCubicInOut).call(g.zoom.scaleTo as any, targetK);
     const [lon, lat] = feat.__centroid as [number, number];
     const from: [number, number] = [g.rotation[0], g.rotation[1]];
     const to: [number, number] = [-lon, Math.max(-60, Math.min(60, -lat))];

@@ -78,7 +78,8 @@ export function HealthStatus() {
           ts: status.economics.lastOk,
         },
         {
-          name: status.llm.model ? `AI Analysis · ${status.llm.model}` : 'AI Analysis · OpenRouter',
+          // Model id without its provider prefix (deepseek/…) so it fits the row.
+          name: status.llm.model ? `AI Analysis · ${status.llm.model.split('/').pop()}` : 'AI Analysis · OpenRouter',
           tone: !status.llm.enabled ? 'off' : status.llm.ok ? 'ok' : 'warn',
           label: !status.llm.enabled ? 'Disabled' : status.llm.ok ? 'Operational' : 'Limited',
           ts: status.llm.lastOk,
@@ -120,7 +121,10 @@ export function HealthStatus() {
           {rows.map((r) => (
             <div className="healthrow" key={r.name}>
               <span className={`hdot ${r.tone}`} />
-              <span className="healthname">{r.name}</span>
+              <span className="healthname" title={r.name}>
+                <span className="healthgrp">{r.name.split(' · ')[0]}</span>
+                <span className="healthsrc">{r.name.split(' · ').slice(1).join(' · ')}</span>
+              </span>
               <span className={`healthstate ${r.tone}`}>{r.label}</span>
               <span className="healthago">{ago(r.ts)}</span>
             </div>

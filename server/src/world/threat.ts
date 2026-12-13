@@ -1,11 +1,9 @@
-// Neutral country threat scoring from recent headlines. Each headline is
-// matched against five signal families (armed conflict, terrorism, civil
-// unrest, humanitarian crisis, escalation); the recency-weighted share of
-// flagged coverage maps to a 0-100 threat score. Keyword rules nominate
-// candidates; when AI classification is on (world/classify.ts) the model's
-// category + severity replace the keyword guess for each headline it labels.
-// Every score still traces back to the headlines that drove it.
+// Headline categories for the news feed, and the provisional threat score used
+// for a country before the scorer (scoring/scorer.ts, method threat-v1.0) has
+// run for it. The real score — baseline plus live channels, with its
+// breakdown — comes from the scorer; this keyword share only fills the gap.
 import type { RawArticle } from '../types';
+import type { Breakdown } from '../scoring/scorer';
 
 export type ThreatCategory = 'conflict' | 'terror' | 'unrest' | 'crisis' | 'escalation';
 export type ThreatLevel = 'Stable' | 'Guarded' | 'Elevated' | 'High' | 'Severe';
@@ -16,10 +14,8 @@ export interface Headline {
   url: string;
   publishedMs: number;
   categories: ThreatCategory[];
-  /** Categories the keyword rules matched (the nomination for AI review). */
+  /** Categories the keyword rules matched. */
   kw?: ThreatCategory[];
-  /** Set when the categories come from the AI classifier. */
-  ai?: { sev: 0 | 1 | 2 | 3; model: string };
 }
 
 export interface Threat {
@@ -29,16 +25,10 @@ export interface Threat {
   split: Record<ThreatCategory, number>;
   flagged: number;
   total: number;
-  /** How the flagged headlines were categorised. */
-  method: 'keywords' | 'ai' | 'mixed';
-  /** Flagged-by-keyword headlines the AI has labelled / still to label. */
-  aiLabeled: number;
-  aiPending: number;
-  aiModel: string | null;
+  /** 'v1' = the scorer's score with a breakdown; 'provisional' = keyword share before the first run. */
+  method: 'v1' | 'provisional';
+  breakdown?: Breakdown;
 }
-
-// AI severity scales a headline's weight; severity 0 headlines are not flagged at all.
-const SEV_WEIGHT = [0, 0.45, 0.85, 1] as const;
 
 const rx = (words: string[]) =>
   new RegExp(`(^|[^a-z])(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'i');
@@ -99,11 +89,12 @@ export function classify(title: string): ThreatCategory[] {
   return RULES.filter((r) => r.re.test(t)).map((r) => r.cat);
 }
 
+/** Bands from the threat score design: 80 / 65 / 50 / 30 (Severe ≈ the doc's Critical, Stable ≈ Low). */
 export function levelFor(score: number): ThreatLevel {
-  if (score >= 75) return 'Severe';
-  if (score >= 60) return 'High';
-  if (score >= 45) return 'Elevated';
-  if (score >= 25) return 'Guarded';
+  if (score >= 80) return 'Severe';
+  if (score >= 65) return 'High';
+  if (score >= 50) return 'Elevated';
+  if (score >= 30) return 'Guarded';
   return 'Stable';
 }
 
@@ -133,20 +124,12 @@ export function scoreThreat(headlines: Headline[], now = Date.now()): Threat {
   let index = 0;
   let weightSum = 0;
   let flagged = 0;
-  let aiLabeled = 0;
-  let aiPending = 0;
-  let aiModel: string | null = null;
   for (const h of sample) {
     const r = recency(h.publishedMs, now);
     weightSum += r;
-    if (h.ai) {
-      aiLabeled += 1;
-      aiModel = h.ai.model;
-    } else if ((h.kw ?? h.categories).length) aiPending += 1;
     if (h.categories.length === 0) continue;
     flagged += 1;
-    const sevW = h.ai ? SEV_WEIGHT[h.ai.sev] : 1;
-    const w = sevW * Math.max(...h.categories.map((c) => RULES.find((x) => x.cat === c)!.weight));
+    const w = Math.max(...h.categories.map((c) => RULES.find((x) => x.cat === c)!.weight));
     // Several families in one headline (e.g. conflict + escalation) compound a little.
     index += r * w * (1 + 0.15 * (h.categories.length - 1));
     for (const c of h.categories) split[c] += r;
@@ -156,6 +139,5 @@ export function scoreThreat(headlines: Headline[], now = Date.now()): Threat {
   const ratio = index / denom;
   const score = Math.max(2, Math.min(98, Math.round(100 * (1 - Math.exp(-2.6 * ratio)))));
   for (const c of CATS) split[c] = Math.round((100 * split[c]) / Math.max(weightSum, 1));
-  const method = aiLabeled === 0 ? 'keywords' : aiPending === 0 ? 'ai' : 'mixed';
-  return { score, level: levelFor(score), split, flagged, total: sample.length, method, aiLabeled, aiPending, aiModel };
+  return { score, level: levelFor(score), split, flagged, total: sample.length, method: 'provisional' };
 }

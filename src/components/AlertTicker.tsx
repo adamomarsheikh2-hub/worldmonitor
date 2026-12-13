@@ -1,5 +1,6 @@
 // Live alert strip (spec §2.4 / §5.2). Shows the active WFVI alerts pushed from
-// the server via SSE; clicking one opens the Intelligence dashboard.
+// the server via SSE. Clicking an alert focuses its country on the globe;
+// the LIVE ALERTS label opens the Intelligence dashboard.
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
 
@@ -11,16 +12,18 @@ const ALERT_COLOR: Record<string, string> = {
 
 export function AlertTicker() {
   const { alerts } = useData();
-  const { openIntel } = useApp();
+  const { openIntel, selectCountry } = useApp();
   if (alerts.length === 0) return null;
 
   return (
-    <button className="alertticker" onClick={openIntel} title="Open the Intelligence dashboard">
-      <span className="at-label">LIVE ALERTS</span>
+    <div className="alertticker">
+      <button className="at-label" onClick={openIntel} title="Open the Intelligence dashboard">
+        LIVE ALERTS
+      </button>
       <div className="at-scroll">
         <div className="at-track">
           {[...alerts, ...alerts].map((a, i) => (
-            <span className="at-item" key={a.id + i}>
+            <button className="at-item" key={a.id + i} onClick={() => selectCountry(a.country)} title={`Focus ${a.country}`}>
               <span className="at-dot" style={{ background: ALERT_COLOR[a.level] }} />
               <strong>{a.country}</strong>
               <span className="at-lvl" style={{ color: ALERT_COLOR[a.level] }}>
@@ -30,10 +33,10 @@ export function AlertTicker() {
               {a.delta > 0 && <span className="at-delta">▲{a.delta}</span>}
               {a.velocity && <span className="at-velo">⚡</span>}
               <span className="at-just">{a.justification}</span>
-            </span>
+            </button>
           ))}
         </div>
       </div>
-    </button>
+    </div>
   );
 }

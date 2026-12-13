@@ -78,6 +78,19 @@ function buildMatchers(): Matcher[] {
 
 const MATCHERS = buildMatchers();
 
+/** Every country mention with where it starts in the text (earliest per country). */
+export function tagMentions(text: string): { iso3: string; index: number; length: number }[] {
+  const hits = new Map<string, { index: number; length: number }>();
+  for (const m of MATCHERS) {
+    const r = m.re.exec(text);
+    if (r) {
+      const prev = hits.get(m.iso3);
+      if (!prev || r.index < prev.index) hits.set(m.iso3, { index: r.index, length: r[0].length });
+    }
+  }
+  return [...hits.entries()].map(([iso3, h]) => ({ iso3, ...h })).sort((a, b) => a.index - b.index);
+}
+
 /** Countries mentioned in the text, most specific first (max 4). */
 export function tagCountries(text: string): string[] {
   const hits = new Map<string, number>();
