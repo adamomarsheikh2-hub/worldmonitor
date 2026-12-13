@@ -44,12 +44,12 @@ The backend ingests **real data** from free/keyless sources and serves it to the
 
 - **News** — Google News RSS per country → a rule-based neutral scorer (`server/src/lib/score.ts`)
   assigns tags, sectors, relevance/deal/risk levels, a recommended action, a 0–100 score and tier.
-- **AI analysis pass (optional)** — if `OPENROUTER_API_KEY` is set, the top items are enriched through
-  OpenRouter free models (`server/src/providers/analysis.ts`, client in `llm.ts`) with written analysis:
-  Full Detail, Why-it-matters, Opportunity, Risk, recommended action, and refined levels. Cached by item
-  id, paced under 20 requests/min, with a daily budget (`OPENROUTER_DAILY_LIMIT`, default 45) under the
-  free tier's 50/day cap and a model fallback chain (`OPENROUTER_MODELS`). Without a key it falls back
-  to templated rule-based prose.
+- **AI analysis pass (optional)** — if `OPENROUTER_API_KEY` is set, every feed item with retrieved
+  text is enriched through OpenRouter (`server/src/providers/analysis.ts`, client in `llm.ts`; production
+  runs `deepseek/deepseek-v4.1-flash-1017` via `OPENROUTER_MODELS`) with written analysis: Full Detail,
+  Why-it-matters, Opportunity, Risk, recommended action, and refined levels. Cached by item id. The only
+  limit is a daily spending guard (`OPENROUTER_DAILY_LIMIT`, default 45), with 30% kept for briefs and
+  chat. Without a key it falls back to templated rule-based prose.
 - **Article-body extraction** — before the LLM pass, `server/src/providers/article.ts` resolves the
   Google News redirect to the publisher URL and readability-extracts the article body so the model
   analyses real content, not just the headline. Best-effort (~half of publishers allow it; paywalled /

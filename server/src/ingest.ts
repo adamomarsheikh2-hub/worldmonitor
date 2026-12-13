@@ -43,10 +43,9 @@ const PUBLISHER_REFRESH_MS = 10 * 60 * 1000;
 const PUBLISHER_KEEP = 120;
 const PUBLISHER_SLOTS = 30; // of TOTAL_CAP, kept for publisher items so ingest scores can't crowd them out
 const REFRESH_MS = 30 * 60 * 1000; // 30 min
-const ENRICH_TOP = 24; // only the top items get an AI pass
-// New AI calls per 30-min refresh and requests kept back for briefs / chat,
-// scaled to the daily budget (50/day free tier vs 1,000/day with credits).
-const enrichPerRefresh = () => (llmInfo().limit >= 200 ? 12 : 3);
+// Every item in the feed gets an AI pass (paid model, no per-refresh cap). The
+// only limit is the daily spending guard (OPENROUTER_DAILY_LIMIT in llm.ts), of
+// which 30% is kept back for briefs, chat and stock notes.
 const enrichReserve = () => Math.max(15, Math.round(llmInfo().limit * 0.3));
 const ENRICH_CACHE_CAP = 400;
 
@@ -272,8 +271,8 @@ async function refreshPublishers(): Promise<void> {
 }
 
 // ---- LLM enrichment queue ---------------------------------------------------
-// Runs after every publish (fast start, each ingest cycle) over the top items
-// that have retrieved text to ground a summary in. A few workers in parallel;
+// Runs after every publish (fast start, each ingest cycle) over every feed item
+// that has retrieved text to ground a summary in. A few workers in parallel;
 // pacing and the daily budget are enforced by providers/llm.ts.
 let enriching = false;
 const attempted = new Set<string>();
@@ -285,15 +284,13 @@ async function enrichPending(): Promise<void> {
   let enriched = 0;
   let withBody = 0;
   try {
-    const queue = cache.news.slice(0, ENRICH_TOP).filter((n) => !enrichCache.has(n.id) && !attempted.has(n.id));
-    let allowance = enrichPerRefresh();
+    const queue = cache.news.filter((n) => !enrichCache.has(n.id) && !attempted.has(n.id));
     const worker = async () => {
-      while (queue.length && allowance > 0 && llmRemaining() > enrichReserve()) {
+      while (queue.length && llmRemaining() > enrichReserve()) {
         const item = queue.shift()!;
         attempted.add(item.id);
         const articleText = item.url ? await fetchArticleText(item.url) : null;
         if (!canEnrich(item, articleText)) continue; // nothing retrieved to summarise: skip, spend nothing
-        allowance -= 1;
         if (articleText) withBody += 1;
         const patch = await enrichNews(item, articleText);
         if (!patch) continue;
