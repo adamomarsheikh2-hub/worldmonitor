@@ -16,14 +16,12 @@ interface DataContextValue {
   economics: Record<string, Record<string, string>>;
   /** Real per-country dossier feeds (signals, intelligence, agreements). */
   countries: Record<string, api.CountryData>;
-  // ---- Wealth-flow intelligence ----
+  // ---- WFVI intelligence ----
   wfvi: api.WfviResult[];
   alerts: api.Alert[];
   predictions: api.PredictionsResponse | null;
-  targets: api.TargetEntity[];
   profiles: Record<string, api.CountryProfile>;
   tiers: api.TierGroup[];
-  flows: api.FlowLink[];
   /** country -> traffic-light tier derived from WFVI (for globe tinting). */
   wfviTier: Record<string, 'red' | 'yellow' | 'green'>;
   /** True once real ingested news has loaded. */
@@ -52,10 +50,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [wfvi, setWfvi] = useState<api.WfviResult[]>([]);
   const [alerts, setAlerts] = useState<api.Alert[]>([]);
   const [predictions, setPredictions] = useState<api.PredictionsResponse | null>(null);
-  const [targets, setTargets] = useState<api.TargetEntity[]>([]);
   const [profiles, setProfiles] = useState<Record<string, api.CountryProfile>>({});
   const [tiers, setTiers] = useState<api.TierGroup[]>([]);
-  const [flows, setFlows] = useState<api.FlowLink[]>([]);
   const [live, setLive] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
 
@@ -70,13 +66,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
         api.getWfvi(),
         api.getAlerts(),
         api.getPredictions(),
-        api.getTargets(),
         api.getProfiles(),
         api.getTiers(),
-        api.getFlows(),
       ]).then((r) => {
         if (!alive) return;
-        const [n, e, c, w, al, pr, tg, pf, ti, fl] = r;
+        const [n, e, c, w, al, pr, pf, ti] = r;
         let gotNews = false;
         if (n.status === 'fulfilled' && n.value.items?.length) {
           setNews(n.value.items);
@@ -89,10 +83,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         if (w.status === 'fulfilled' && w.value.countries?.length) setWfvi(w.value.countries);
         if (al.status === 'fulfilled') setAlerts(al.value.alerts ?? []);
         if (pr.status === 'fulfilled') setPredictions(pr.value);
-        if (tg.status === 'fulfilled') setTargets(tg.value.targets ?? []);
         if (pf.status === 'fulfilled' && pf.value.profiles) setProfiles(pf.value.profiles);
         if (ti.status === 'fulfilled') setTiers(ti.value.tiers ?? []);
-        if (fl.status === 'fulfilled') setFlows(fl.value.links ?? []);
         // Ingest may still be warming up on a fresh server; retry a few times.
         if (!gotNews && isRetry && tries < 6) {
           tries += 1;
@@ -146,10 +138,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       wfvi,
       alerts,
       predictions,
-      targets,
       profiles,
       tiers,
-      flows,
       wfviTier,
       live,
       updatedAt,
@@ -159,7 +149,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       wfviFor: (country) => wfviByCountry.get(country),
       profileFor: (country) => profiles[country],
     };
-  }, [news, economics, countries, wfvi, alerts, predictions, targets, profiles, tiers, flows, live, updatedAt]);
+  }, [news, economics, countries, wfvi, alerts, predictions, profiles, tiers, live, updatedAt]);
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }

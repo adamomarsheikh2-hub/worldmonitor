@@ -61,6 +61,7 @@ export interface SourceState {
 
 export interface StatusResponse {
   news: SourceState;
+  publishers?: SourceState;
   economics: SourceState;
   gdelt?: SourceState;
   policy?: SourceState;
@@ -69,7 +70,7 @@ export interface StatusResponse {
   refreshing: boolean;
 }
 
-// ---- Wealth-flow intelligence ----
+// ---- WFVI intelligence ----
 export type AlertLevel = 'Low' | 'Medium' | 'High' | 'Critical';
 
 export interface SubScores {
@@ -117,15 +118,6 @@ export interface AlertsResponse {
   updatedAt: number | null;
 }
 
-export interface DestinationShare {
-  name: string;
-  probability: number;
-}
-export interface CapitalDestination {
-  origin: string;
-  destinations: DestinationShare[];
-  abuDhabi: { probability: number; rank: number };
-}
 export interface PolicyPassage {
   country: string;
   title: string;
@@ -134,22 +126,7 @@ export interface PolicyPassage {
   estimatedEnactment: string;
 }
 export interface PredictionsResponse {
-  capitalDestinations: CapitalDestination[];
   policyPassage: PolicyPassage[];
-  updatedAt: number | null;
-}
-
-export interface TargetEntity {
-  name: string;
-  type: string;
-  country: string;
-  tier: number;
-  flightRisk: number;
-  expansionPropensity: number;
-  note: string;
-}
-export interface TargetsResponse {
-  targets: TargetEntity[];
   updatedAt: number | null;
 }
 
@@ -180,7 +157,6 @@ export interface CountryProfile {
   wealth: WealthProfile;
   wfvi: WfviResult | null;
   policyEvents: PolicyEvent[];
-  capitalDestination: CapitalDestination | null;
   sectorBreakdown: { sector: string; pct: number }[];
   exposure: { outbound: string; inbound: string; funds: string[] };
 }
@@ -210,16 +186,6 @@ export interface TiersResponse {
   updatedAt: number | null;
 }
 
-export interface FlowLink {
-  source: string;
-  target: string;
-  value: number;
-}
-export interface FlowsResponse {
-  links: FlowLink[];
-  updatedAt: number | null;
-}
-
 async function getJSON<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`);
   if (!res.ok) throw new Error(`GET ${path} ${res.status}`);
@@ -229,10 +195,8 @@ async function getJSON<T>(path: string): Promise<T> {
 export const getWfvi = () => getJSON<WfviResponse>('/wfvi');
 export const getAlerts = () => getJSON<AlertsResponse>('/alerts');
 export const getPredictions = () => getJSON<PredictionsResponse>('/predictions');
-export const getTargets = () => getJSON<TargetsResponse>('/targets');
 export const getProfiles = () => getJSON<ProfilesResponse>('/profiles');
 export const getTiers = () => getJSON<TiersResponse>('/tiers');
-export const getFlows = () => getJSON<FlowsResponse>('/flows');
 
 /** Live source health from the last ingest cycle. */
 export async function getStatus(): Promise<StatusResponse> {

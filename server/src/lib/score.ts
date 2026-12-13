@@ -56,7 +56,7 @@ function hashId(seed: string): string {
   return `r${(h >>> 0).toString(36)}`;
 }
 
-function relTime(ms: number): string {
+export function relTime(ms: number): string {
   const diff = Math.max(0, Date.now() - ms);
   const mins = Math.round(diff / 60000);
   if (mins < 1) return 'just now';
@@ -199,6 +199,10 @@ export function scoreArticle(article: RawArticle, countryName: string): NewsItem
     sectors,
     related,
     tags,
+    provider: article.provider,
+    publishedMs: article.publishedMs,
+    retrievedMs: article.retrievedMs,
+    feedSummary: article.summary || undefined,
   };
 }
 

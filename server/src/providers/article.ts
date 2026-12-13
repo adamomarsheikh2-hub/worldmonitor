@@ -72,7 +72,8 @@ async function resolveGoogleNewsUrl(gnUrl: string): Promise<string | null> {
 export async function fetchArticleText(gnUrl: string): Promise<string | null> {
   if (!gnUrl) return null;
   try {
-    const real = await resolveGoogleNewsUrl(gnUrl);
+    // Publisher-feed items already carry the real URL; only Google News links need resolving.
+    const real = /^https?:\/\/news\.google\.com\//.test(gnUrl) ? await resolveGoogleNewsUrl(gnUrl) : gnUrl;
     if (!real) return null;
     const html = await getText(real, 12000);
     if (!html) return null;

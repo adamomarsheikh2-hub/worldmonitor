@@ -105,8 +105,8 @@ export function TopBar() {
           <span className="term-live-dot" />
           {t('top.terminal')} ↗
         </a>
-        <button className="intelbtn" onClick={openIntel} title="Wealth-flow intelligence: flight-risk index, capital flows, targets">
-          {t('top.wealth')}
+        <button className="intelbtn" onClick={openIntel} title="Intelligence: WFVI index, alerts, policy passage">
+          {t('top.intel')}
           {alerts.length > 0 && <span className="intelcount">{alerts.length}</span>}
         </button>
         <button className="listbtn" onClick={openList}>

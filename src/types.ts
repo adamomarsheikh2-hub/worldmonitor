@@ -160,4 +160,11 @@ export interface NewsItem {
   sectors: string[];
   related: string[];
   tags: string[];
+  // ---- provenance (set by the server's source adapters) ----
+  provider?: string;
+  publishedMs?: number;
+  retrievedMs?: number;
+  feedSummary?: string;
+  /** Present when the summary / analysis fields were written by the LLM. */
+  ai?: { model: string | null; generatedMs: number; basis: 'article' | 'feed-summary' };
 }

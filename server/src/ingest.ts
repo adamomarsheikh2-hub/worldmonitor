@@ -1,53 +1,53 @@
-// Ingestion orchestrator for the wealth-flow intelligence layer.
+// Ingestion orchestrator for the WFVI intelligence layer.
 // Per cycle, for each monitored jurisdiction it pulls real signals from
 // free/keyless sources — Google News (rule-scored),
 // GDELT instability, and legislative/policy feeds — then runs them through the
 // WFVI scoring engine and the prediction layer to produce:
 //   • per-country WFVI (+ sub-scores, trend, alert level, velocity)
 //   • the active alert list
-//   • capital-destination + policy-passage predictions
-//   • the Flight-Risk-ranked target list
+//   • policy-passage predictions
 //   • per-country intelligence profiles (policy events, sector mix)
-//   • capital-flow links for the Sankey view
-// Held in an in-memory cache refreshed on boot and every 30 min. Headlines +
-// scores publish immediately; the LLM pass upgrades top items in the background.
+// Startup order: publisher RSS feeds publish within seconds (fast start), then
+// jurisdictions are ingested a few at a time and published one by one. GDELT runs
+// in its own slow lane. The LLM pass enriches top items from retrieved text in
+// the background. The last state is saved to the KV store and restored at boot.
+// Refreshed every 30 min (publisher feeds every 10) while the site is in use.
 import {
   COUNTRIES,
-  COUNTRY_BY_NAME,
   HOME_COUNTRY,
   type WealthProfile,
 } from './data/countries';
 import { fetchNews } from './providers/googleNews';
+import { fetchPublisherFeeds, publisherFeedStatus, type PublisherItem } from './providers/rss';
 import { fetchEconomics } from './providers/worldbank';
 import { fetchInstability, type GdeltSignal } from './providers/gdelt';
 import { fetchPolicyEvents, type PolicyEvent } from './providers/policy';
-import { enrichNews, analysisEnabled } from './providers/analysis';
+import { enrichNews, analysisEnabled, canEnrich } from './providers/analysis';
 import { llmInfo, llmRemaining } from './providers/llm';
 import { fetchArticleText } from './providers/article';
-import { scoreArticle } from './lib/score';
+import { relTime, scoreArticle } from './lib/score';
 import { buildAgreements, buildIntelligence, buildSignals } from './lib/feeds';
 import { computeWfvi, deriveAlerts, type Alert, type WfviResult } from './lib/wfvi';
-import {
-  predictCapitalDestination,
-  predictPolicyPassage,
-  buildTargetList,
-  type CapitalDestination,
-  type PolicyPassage,
-  type TargetEntity,
-} from './lib/predict';
+import { predictPolicyPassage, type PolicyPassage } from './lib/predict';
 import type { CountryData, EconStats, NewsItem } from './types';
 import { onWake, whileActive } from './activity';
+import { BY_ISO3 } from './world/countryIndex';
+import { tagCountries } from './world/geotag';
+import { kvGet, kvSet } from './world/persist';
 
 const PER_COUNTRY = 6;
-const TOTAL_CAP = 60;
+const TOTAL_CAP = 80;
+const COUNTRY_CONCURRENCY = 3; // WFVI jurisdictions ingested in parallel
+const ENRICH_CONCURRENCY = 3; // LLM enrichment workers
+const PUBLISHER_REFRESH_MS = 10 * 60 * 1000;
+const PUBLISHER_KEEP = 120;
+const PUBLISHER_SLOTS = 30; // of TOTAL_CAP, kept for publisher items so ingest scores can't crowd them out
 const REFRESH_MS = 30 * 60 * 1000; // 30 min
-const THROTTLE_MS = 500; // politeness delay between fetches
 const ENRICH_TOP = 24; // only the top items get an AI pass
 // New AI calls per 30-min refresh and requests kept back for briefs / chat,
 // scaled to the daily budget (50/day free tier vs 1,000/day with credits).
 const enrichPerRefresh = () => (llmInfo().limit >= 200 ? 12 : 3);
 const enrichReserve = () => Math.max(15, Math.round(llmInfo().limit * 0.3));
-const ENRICH_DELAY_MS = 3500; // under the free-tier 20 requests/minute
 const ENRICH_CACHE_CAP = 400;
 
 const SIGNAL_TERMS =
@@ -68,15 +68,9 @@ export interface CountryProfile {
   wealth: WealthProfile;
   wfvi: WfviResult | null;
   policyEvents: PolicyEvent[];
-  capitalDestination: CapitalDestination | null;
   sectorBreakdown: SectorSlice[];
 }
 
-export interface FlowLink {
-  source: string;
-  target: string;
-  value: number;
-}
 export interface TierGroup {
   tier: number;
   label: string;
@@ -99,11 +93,8 @@ interface IngestCache {
   countries: Record<string, CountryData>;
   wfvi: WfviResult[];
   alerts: Alert[];
-  capitalDestinations: CapitalDestination[];
   policyPassage: PolicyPassage[];
-  targets: TargetEntity[];
   profiles: Record<string, CountryProfile>;
-  flows: FlowLink[];
   tiers: TierGroup[];
   updatedAt: number | null;
 }
@@ -114,17 +105,15 @@ const cache: IngestCache = {
   countries: {},
   wfvi: [],
   alerts: [],
-  capitalDestinations: [],
   policyPassage: [],
-  targets: [],
   profiles: {},
-  flows: [],
   tiers: [],
   updatedAt: null,
 };
 
 const status = {
   news: { ok: false, lastOk: null as number | null },
+  publishers: { ok: false, lastOk: null as number | null },
   economics: { ok: false, lastOk: null as number | null },
   gdelt: { ok: false, lastOk: null as number | null },
   policy: { ok: false, lastOk: null as number | null },
@@ -132,7 +121,6 @@ const status = {
 };
 
 let refreshing = false;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Live-update pub/sub (drives the SSE stream). Listeners are notified whenever
 // the cache publishes fresh WFVI / alerts.
@@ -196,229 +184,379 @@ function buildTiers(results: WfviResult[]): TierGroup[] {
   return [...groups.values()].sort((a, b) => a.tier - b.tier);
 }
 
-function buildFlows(results: WfviResult[], destinations: CapitalDestination[]): FlowLink[] {
-  const links: FlowLink[] = [];
-  const wByCountry = new Map(results.map((r) => [r.country, r]));
-  for (const d of destinations) {
-    const cfg = COUNTRY_BY_NAME[d.origin];
-    const r = wByCountry.get(d.origin);
-    if (!cfg || !r) continue;
-    if (cfg.wealth.flowDir !== 'outflow') continue;
-    const scale = Math.max(1, cfg.wealth.flowMagnitude / 1000); // ~k millionaires
-    for (const dest of d.destinations.slice(0, 3)) {
-      links.push({
-        source: d.origin,
-        target: dest.name,
-        value: Math.round(scale * dest.probability * (r.wfvi / 100)),
-      });
+// ---- Fast start: publisher RSS ------------------------------------------
+// Official publisher feeds (providers/rss.ts) arrive in well under a second, so
+// they are published first and the rail is never empty while the slower
+// per-country ingest runs. Each item keeps its publisher, URL, publication time
+// and retrieval time.
+let publisherNews: NewsItem[] = [];
+let ingestNews: NewsItem[] = [];
+let publishersRunning = false;
+
+function publisherToNews(p: PublisherItem): NewsItem {
+  const iso = tagCountries(`${p.title} ${p.summary}`)[0];
+  const country = (iso && BY_ISO3[iso]?.name) || 'World';
+  const item = scoreArticle(
+    {
+      title: p.title,
+      source: p.publisher,
+      url: p.url,
+      publishedMs: p.publishedMs,
+      retrievedMs: p.retrievedMs,
+      provider: p.provider,
+      summary: p.summary,
+    },
+    country,
+  );
+  // The publisher's own summary is retrieved text, not generated.
+  if (p.summary) item.summary = p.summary;
+  return item;
+}
+
+/**
+ * Merge ingest + publisher items, dedupe, rank, cap, and re-apply cached AI
+ * enrichment. Publisher items get a reserved share of the feed (filled by any
+ * unused ingest slots and vice versa) so the higher-scoring per-country items
+ * don't push the official publisher feeds out entirely.
+ */
+function rankNews(): NewsItem[] {
+  const dedupe = (items: NewsItem[]) => {
+    const byId = new Map<string, NewsItem>();
+    for (const item of items) {
+      const existing = byId.get(item.id);
+      if (!existing || item.score > existing.score) byId.set(item.id, item);
     }
+    return [...byId.values()].sort((a, b) => b.score - a.score);
+  };
+  const pub = dedupe(publisherNews);
+  const pubIds = new Set(pub.map((n) => n.id));
+  const ing = dedupe(ingestNews).filter((n) => !pubIds.has(n.id));
+  const pubTake = Math.min(pub.length, Math.max(PUBLISHER_SLOTS, TOTAL_CAP - ing.length));
+  const ingTake = Math.min(ing.length, TOTAL_CAP - pubTake);
+  const news = [...pub.slice(0, pubTake), ...ing.slice(0, ingTake)].sort((a, b) => b.score - a.score);
+  for (const item of news) {
+    const patch = enrichCache.get(item.id);
+    if (patch) Object.assign(item, patch);
   }
-  return links.filter((l) => l.value > 0);
+  return news;
+}
+
+async function refreshPublishers(): Promise<void> {
+  if (publishersRunning) return;
+  publishersRunning = true;
+  try {
+    const raw = await fetchPublisherFeeds();
+    if (raw.length === 0) {
+      status.publishers.ok = false;
+      return;
+    }
+    publisherNews = raw
+      .sort((a, b) => b.publishedMs - a.publishedMs)
+      .slice(0, PUBLISHER_KEEP)
+      .map(publisherToNews);
+    status.publishers.ok = true;
+    status.publishers.lastOk = Date.now();
+    cache.news = rankNews();
+    status.news.ok = cache.news.length > 0;
+    if (status.news.ok) status.news.lastOk = Date.now();
+    cache.updatedAt ??= Date.now();
+    console.log(`[ingest] fast start: ${publisherNews.length} publisher items from ${new Set(raw.map((r) => r.publisher)).size} feeds`);
+    emit();
+    schedulePersist();
+    void enrichPending();
+  } catch (err) {
+    console.error('[ingest] publisher feeds failed', err);
+  } finally {
+    publishersRunning = false;
+  }
+}
+
+// ---- LLM enrichment queue ---------------------------------------------------
+// Runs after every publish (fast start, each ingest cycle) over the top items
+// that have retrieved text to ground a summary in. A few workers in parallel;
+// pacing and the daily budget are enforced by providers/llm.ts.
+let enriching = false;
+const attempted = new Set<string>();
+
+async function enrichPending(): Promise<void> {
+  status.llm.enabled = analysisEnabled();
+  if (enriching || !analysisEnabled()) return;
+  enriching = true;
+  let enriched = 0;
+  let withBody = 0;
+  try {
+    const queue = cache.news.slice(0, ENRICH_TOP).filter((n) => !enrichCache.has(n.id) && !attempted.has(n.id));
+    let allowance = enrichPerRefresh();
+    const worker = async () => {
+      while (queue.length && allowance > 0 && llmRemaining() > enrichReserve()) {
+        const item = queue.shift()!;
+        attempted.add(item.id);
+        const articleText = item.url ? await fetchArticleText(item.url) : null;
+        if (!canEnrich(item, articleText)) continue; // nothing retrieved to summarise: skip, spend nothing
+        allowance -= 1;
+        if (articleText) withBody += 1;
+        const patch = await enrichNews(item, articleText);
+        if (!patch) continue;
+        enrichCache.set(item.id, patch);
+        for (const n of cache.news) if (n.id === item.id) Object.assign(n, patch);
+        enriched += 1;
+        status.llm.ok = true;
+        status.llm.lastOk = Date.now();
+      }
+    };
+    await Promise.all(Array.from({ length: ENRICH_CONCURRENCY }, worker));
+    while (enrichCache.size > ENRICH_CACHE_CAP) {
+      const oldest = enrichCache.keys().next().value;
+      if (oldest === undefined) break;
+      enrichCache.delete(oldest);
+    }
+    if (attempted.size > 3000) attempted.clear();
+    if (enrichCache.size > 0) status.llm.ok = true;
+    if (enriched > 0) {
+      cache.updatedAt = Date.now();
+      console.log(`[ingest] enriched ${enriched} items (${withBody} from article text, ${enriched - withBody} from publisher summaries)`);
+      emit();
+      schedulePersist();
+    }
+  } catch (err) {
+    console.error('[ingest] enrichment failed', err);
+  } finally {
+    enriching = false;
+  }
+}
+
+// ---- GDELT lane ---------------------------------------------------------------
+// GDELT asks for <= 1 request / 5s and often rate-limits, so it never blocks a
+// publish: it runs on its own after each ingest cycle and its readings feed the
+// Macro Stability sub-score on the next cycle.
+const gdeltCache = new Map<string, GdeltSignal>();
+let gdeltRunning = false;
+
+async function refreshGdelt(): Promise<void> {
+  if (gdeltRunning) return;
+  gdeltRunning = true;
+  let ok = false;
+  try {
+    for (const c of COUNTRIES) {
+      try {
+        const g = await fetchInstability(c.term); // throttled inside the provider
+        if (g) {
+          gdeltCache.set(c.name, g);
+          ok = true;
+        }
+      } catch (err) {
+        console.error(`[ingest] gdelt failed for ${c.name}`, err);
+      }
+    }
+    status.gdelt.ok = ok;
+    if (ok) status.gdelt.lastOk = Date.now();
+  } finally {
+    gdeltRunning = false;
+  }
+}
+
+// ---- Per-country ingest --------------------------------------------------------
+interface CountryResult {
+  news: NewsItem[];
+  wfvi: WfviResult;
+  policyEvents: PolicyEvent[];
+  dossier: CountryData;
+  econ: EconStats | null;
+  profile: CountryProfile;
+}
+
+async function ingestCountry(c: (typeof COUNTRIES)[number], now: number): Promise<CountryResult> {
+  // --- News (scored) ---
+  let scoredAll: NewsItem[] = [];
+  try {
+    const raw = await fetchNews(c.query);
+    scoredAll = raw.map((a) => scoreArticle(a, c.name)).sort((a, b) => b.score - a.score);
+  } catch (err) {
+    console.error(`[ingest] news failed for ${c.name}`, err);
+  }
+
+  // --- Policy / legislative events (Policy Risk sub-score) ---
+  let policyEvents: PolicyEvent[] = [];
+  try {
+    policyEvents = await fetchPolicyEvents(c);
+  } catch (err) {
+    console.error(`[ingest] policy failed for ${c.name}`, err);
+  }
+
+  // --- WFVI (GDELT reading from the background lane, if it has one yet) ---
+  const wfvi = computeWfvi(c, scoredAll.slice(0, 24), policyEvents, gdeltCache.get(c.name) ?? null, now);
+
+  // --- Per-country dossier (signals / intelligence / agreements) ---
+  let dossier: CountryData;
+  try {
+    const [sig, intel] = await Promise.all([fetchNews(`${c.term} ${SIGNAL_TERMS}`), fetchNews(`${c.term} ${INTEL_TERMS}`)]);
+    dossier = {
+      signals: buildSignals(sig),
+      intelligence: buildIntelligence(intel),
+      agreements: buildAgreements(scoredAll),
+    };
+  } catch (err) {
+    console.error(`[ingest] dossier failed for ${c.name}`, err);
+    dossier = { signals: buildSignals([]), intelligence: buildIntelligence([]), agreements: buildAgreements(scoredAll) };
+  }
+
+  // --- Economics ---
+  let econ: EconStats | null = null;
+  try {
+    econ = await fetchEconomics(c.iso3);
+  } catch (err) {
+    console.error(`[ingest] economics failed for ${c.name}`, err);
+  }
+
+  return {
+    news: scoredAll.slice(0, PER_COUNTRY),
+    wfvi,
+    policyEvents,
+    dossier,
+    econ,
+    profile: {
+      tier: c.tier,
+      registry: c.registry,
+      wealth: c.wealth,
+      wfvi,
+      policyEvents,
+      sectorBreakdown: sectorBreakdown(scoredAll.slice(0, 30)),
+    },
+  };
 }
 
 async function refresh(): Promise<void> {
   if (refreshing) return;
   refreshing = true;
   const collected: NewsItem[] = [];
-  const economics: Record<string, EconStats> = {};
-  const countryData: Record<string, CountryData> = {};
-  const profiles: Record<string, CountryProfile> = {};
   const wfviResults: WfviResult[] = [];
-  const capitalDestinations: CapitalDestination[] = [];
   const allPolicyEvents: PolicyEvent[] = [];
   const now = Date.now();
-
-  let gdeltOk = false;
   let policyOk = false;
+  let econOk = false;
 
   try {
-    for (const c of COUNTRIES) {
-      // --- News (scored) ---
-      let scoredAll: NewsItem[] = [];
-      try {
-        const raw = await fetchNews(c.query);
-        scoredAll = raw.map((a) => scoreArticle(a, c.name)).sort((a, b) => b.score - a.score);
-        collected.push(...scoredAll.slice(0, PER_COUNTRY));
-      } catch (err) {
-        console.error(`[ingest] news failed for ${c.name}`, err);
+    // A few jurisdictions at a time; each is published the moment it is done.
+    const queue = [...COUNTRIES];
+    const worker = async () => {
+      for (let c = queue.shift(); c; c = queue.shift()) {
+        const r = await ingestCountry(c, now);
+        collected.push(...r.news);
+        wfviResults.push(r.wfvi);
+        allPolicyEvents.push(...r.policyEvents);
+        if (r.policyEvents.length > 0) policyOk = true;
+        cache.countries[c.name] = r.dossier;
+        if (r.econ && Object.keys(r.econ).length > 0) {
+          cache.economics[c.name] = r.econ;
+          econOk = true;
+        }
+        cache.profiles[c.name] = r.profile;
+        cache.wfvi = [...cache.wfvi.filter((w) => w.country !== c.name), r.wfvi].sort((a, b) => b.wfvi - a.wfvi);
+        emit();
       }
-      await sleep(THROTTLE_MS);
+    };
+    await Promise.all(Array.from({ length: COUNTRY_CONCURRENCY }, worker));
 
-      // --- GDELT instability (Macro Stability sub-score) ---
-      let gdelt: GdeltSignal | null = null;
-      try {
-        gdelt = await fetchInstability(c.term);
-        if (gdelt) gdeltOk = true;
-      } catch (err) {
-        console.error(`[ingest] gdelt failed for ${c.name}`, err);
-      }
-      await sleep(THROTTLE_MS);
-
-      // --- Policy / legislative events (Policy Risk sub-score) ---
-      let policyEvents: PolicyEvent[] = [];
-      try {
-        policyEvents = await fetchPolicyEvents(c);
-        if (policyEvents.length > 0) policyOk = true;
-        allPolicyEvents.push(...policyEvents);
-      } catch (err) {
-        console.error(`[ingest] policy failed for ${c.name}`, err);
-      }
-      await sleep(THROTTLE_MS);
-
-      // --- WFVI ---
-      const wfvi = computeWfvi(c, scoredAll.slice(0, 24), policyEvents, gdelt, now);
-      wfviResults.push(wfvi);
-
-      // --- Capital destination prediction (for outflow / elevated countries) ---
-      let capDest: CapitalDestination | null = null;
-      if (c.wealth.flowDir === 'outflow' || wfvi.wfvi >= 55) {
-        capDest = predictCapitalDestination(c.name);
-        capitalDestinations.push(capDest);
-      }
-
-      // --- Per-country dossier (signals / intelligence / agreements) ---
-      // Runs for every monitored jurisdiction so each opens with live feeds.
-      try {
-        const sig = await fetchNews(`${c.term} ${SIGNAL_TERMS}`);
-        await sleep(THROTTLE_MS);
-        const intel = await fetchNews(`${c.term} ${INTEL_TERMS}`);
-        countryData[c.name] = {
-          signals: buildSignals(sig),
-          intelligence: buildIntelligence(intel),
-          agreements: buildAgreements(scoredAll),
-        };
-      } catch (err) {
-        console.error(`[ingest] dossier failed for ${c.name}`, err);
-        countryData[c.name] = {
-          signals: buildSignals([]),
-          intelligence: buildIntelligence([]),
-          agreements: buildAgreements(scoredAll),
-        };
-      }
-
-      // --- Economics ---
-      try {
-        economics[c.name] = await fetchEconomics(c.iso3);
-      } catch (err) {
-        console.error(`[ingest] economics failed for ${c.name}`, err);
-      }
-
-      // --- Assemble the country profile ---
-      profiles[c.name] = {
-        tier: c.tier,
-        registry: c.registry,
-        wealth: c.wealth,
-        wfvi,
-        policyEvents,
-        capitalDestination: capDest,
-        sectorBreakdown: sectorBreakdown(scoredAll.slice(0, 30)),
-      };
-
-      await sleep(THROTTLE_MS);
-    }
-
-    // --- Global news feed: dedupe, rank, cap ---
-    const byId = new Map<string, NewsItem>();
-    for (const item of collected) {
-      const existing = byId.get(item.id);
-      if (!existing || item.score > existing.score) byId.set(item.id, item);
-    }
-    const news = [...byId.values()].sort((a, b) => b.score - a.score).slice(0, TOTAL_CAP);
+    // --- Global news feed: ingest items + publisher items ---
+    ingestNews = collected;
+    const news = rankNews();
 
     // --- Derived intelligence ---
     const alerts = deriveAlerts(wfviResults, now);
     const policyPassage = predictPolicyPassage(allPolicyEvents);
-    const targets = buildTargetList(wfviResults);
     const tiers = buildTiers(wfviResults);
-    const flows = buildFlows(wfviResults, capitalDestinations);
 
     // --- Source health ---
     status.news.ok = news.length > 0;
     if (status.news.ok) status.news.lastOk = now;
-    const econOk = Object.values(economics).some((e) => Object.keys(e).length > 0);
     status.economics.ok = econOk;
     if (econOk) status.economics.lastOk = now;
-    status.gdelt.ok = gdeltOk;
-    if (gdeltOk) status.gdelt.lastOk = now;
     status.policy.ok = policyOk;
     if (policyOk) status.policy.lastOk = now;
 
-    // --- Apply cached enrichment, then PUBLISH ---
-    for (const item of news) {
-      const patch = enrichCache.get(item.id);
-      if (patch) Object.assign(item, patch);
-    }
+    // --- Publish ---
     if (news.length > 0) cache.news = news;
-    if (Object.keys(economics).length > 0) cache.economics = economics;
-    if (Object.keys(countryData).length > 0) cache.countries = countryData;
     cache.wfvi = wfviResults.sort((a, b) => b.wfvi - a.wfvi);
     cache.alerts = alerts;
-    // Ordered by how much capital is actually in motion (origin outflow size),
-    // not by how much of it flows to any one hub.
-    cache.capitalDestinations = capitalDestinations.sort((a, b) => {
-      const am = COUNTRY_BY_NAME[a.origin]?.wealth.flowMagnitude ?? 0;
-      const bm = COUNTRY_BY_NAME[b.origin]?.wealth.flowMagnitude ?? 0;
-      return bm - am;
-    });
     cache.policyPassage = policyPassage;
-    cache.targets = targets;
-    cache.profiles = profiles;
-    cache.flows = flows;
     cache.tiers = tiers;
     cache.updatedAt = now;
     console.log(
-      `[ingest] published ${cache.news.length} news · WFVI for ${wfviResults.length} countries · ${alerts.length} alerts · ${targets.length} targets`,
+      `[ingest] published ${cache.news.length} news · WFVI for ${wfviResults.length} countries · ${alerts.length} alerts · ${Math.round((Date.now() - now) / 1000)}s`,
     );
     emit();
-
-    // --- Background LLM enrichment of top news ---
-    status.llm.enabled = analysisEnabled();
-    if (analysisEnabled()) {
-      let enriched = 0;
-      let withBody = 0;
-      for (const item of news.slice(0, ENRICH_TOP)) {
-        if (enrichCache.has(item.id)) continue;
-        if (enriched >= enrichPerRefresh()) break;
-        if (llmRemaining() <= enrichReserve()) break;
-        const articleText = item.url ? await fetchArticleText(item.url) : null;
-        if (articleText) withBody += 1;
-        const patch = await enrichNews(item, articleText);
-        if (patch) {
-          enrichCache.set(item.id, patch);
-          Object.assign(item, patch);
-          enriched += 1;
-          status.llm.ok = true;
-          status.llm.lastOk = Date.now();
-        }
-        await sleep(ENRICH_DELAY_MS);
-      }
-      if (enrichCache.size > 0) status.llm.ok = true;
-      while (enrichCache.size > ENRICH_CACHE_CAP) {
-        const oldest = enrichCache.keys().next().value;
-        if (oldest === undefined) break;
-        enrichCache.delete(oldest);
-      }
-      if (enriched > 0) {
-        cache.updatedAt = Date.now();
-        console.log(`[ingest] enriched ${enriched} items (${withBody} with article body)`);
-        emit();
-      }
-    }
+    schedulePersist();
+    void enrichPending();
+    void refreshGdelt();
   } finally {
     refreshing = false;
   }
 }
 
+// ---- Snapshot persistence -----------------------------------------------------
+// The last published state is saved to the KV store (Postgres in production) so
+// a restart, or the first visit after Railway wakes the app, shows the previous
+// data at once — each item still carries its own publication and retrieval
+// time — while fresh data is fetched in the background.
+const SNAPSHOT_KEY = 'snapshot:ingest:v1';
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let restoredAt: number | null = null;
+
+function schedulePersist(): void {
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    kvSet(SNAPSHOT_KEY, {
+      savedAt: Date.now(),
+      cache,
+      ingestNews,
+      publisherNews,
+      enrich: [...enrichCache.entries()],
+    }).catch(() => {});
+  }, 15000);
+}
+
+/** Load the last saved snapshot into memory (call once at boot, before serving). */
+export async function restoreIngest(): Promise<void> {
+  const snap = await kvGet<{
+    savedAt: number;
+    cache: IngestCache;
+    ingestNews: NewsItem[];
+    publisherNews: NewsItem[];
+    enrich: [string, Partial<NewsItem>][];
+  }>(SNAPSHOT_KEY);
+  if (!snap?.value?.cache) return;
+  const v = snap.value;
+  Object.assign(cache, v.cache);
+  ingestNews = v.ingestNews ?? [];
+  publisherNews = v.publisherNews ?? [];
+  for (const [id, patch] of v.enrich ?? []) enrichCache.set(id, patch);
+  restoredAt = v.savedAt;
+  console.log(`[ingest] restored snapshot from ${new Date(v.savedAt).toISOString()} (${cache.news.length} news, ${cache.wfvi.length} WFVI)`);
+}
+
 export function startIngestion(): void {
+  // Fast start first (seconds), then the full per-country ingest.
+  void refreshPublishers();
   refresh().catch((err) => console.error('[ingest] initial refresh failed', err));
   const run = () => refresh().catch((err) => console.error('[ingest] scheduled refresh failed', err));
+  const runPublishers = () => void refreshPublishers();
   whileActive(run, REFRESH_MS);
+  whileActive(runPublishers, PUBLISHER_REFRESH_MS);
   onWake(run);
+  onWake(runPublishers);
+}
+
+/** Publisher items for the unified live feed (news terminal, briefs). */
+export function publisherItems(): NewsItem[] {
+  return publisherNews;
 }
 
 // ---- Getters (API surface) ---------------------------------------------
 export function getNews() {
-  return { items: cache.news, updatedAt: cache.updatedAt };
+  // Relative times are recomputed on read so restored items don't show stale "x min ago".
+  const items = cache.news.map((n) => (n.publishedMs ? { ...n, time: relTime(n.publishedMs) } : n));
+  return { items, updatedAt: cache.updatedAt };
 }
 export function getEconomics() {
   return { countries: cache.economics, updatedAt: cache.updatedAt };
@@ -434,13 +572,9 @@ export function getAlerts() {
 }
 export function getPredictions() {
   return {
-    capitalDestinations: cache.capitalDestinations,
     policyPassage: cache.policyPassage,
     updatedAt: cache.updatedAt,
   };
-}
-export function getTargets() {
-  return { targets: cache.targets, updatedAt: cache.updatedAt };
 }
 export function getProfiles() {
   return { profiles: cache.profiles, updatedAt: cache.updatedAt };
@@ -448,17 +582,16 @@ export function getProfiles() {
 export function getTiers() {
   return { tiers: cache.tiers, updatedAt: cache.updatedAt };
 }
-export function getFlows() {
-  return { links: cache.flows, updatedAt: cache.updatedAt };
-}
 export function getStatus() {
   return {
     news: status.news,
+    publishers: { ...status.publishers, feeds: publisherFeedStatus() },
     economics: status.economics,
     gdelt: status.gdelt,
     policy: status.policy,
     llm: { ...status.llm, ...llmInfo() },
     updatedAt: cache.updatedAt,
+    restoredAt,
     refreshing,
   };
 }

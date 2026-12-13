@@ -2,7 +2,7 @@
 // Enriches a rule-scored NewsItem with written, neutral analysis. Callers cache
 // by id so each article is enriched at most once.
 import type { Level, NewsItem } from '../types';
-import { chat, llmEnabled, parseJsonObject } from './llm';
+import { complete, llmEnabled, parseJsonObject } from './llm';
 
 const LEVELS: Level[] = ['High', 'Medium', 'Low'];
 const ACTIONS = ['Invest', 'Allocate', 'Partner', 'Contact', 'Monitor', 'Urgent Review', 'Avoid'];
@@ -28,12 +28,11 @@ const SYSTEM =
   'Do not favour any country, fund or region; note who benefits and who is exposed. ' +
   'Be concise, factual and professional. Reply with a single JSON object only — no prose, no code fences.';
 
-function buildPrompt(item: NewsItem, articleText?: string | null): string {
-  const hasBody = !!articleText && articleText.length > 0;
+function buildPrompt(item: NewsItem, sourceText: string, basis: 'article' | 'feed-summary'): string {
   const lines = [
-    hasBody
+    basis === 'article'
       ? 'Analyze the article below, grounded strictly in its content. Do not invent facts beyond it.'
-      : 'You are given ONLY a news headline (no article body). Do NOT invent specific facts, figures, names or quotes beyond what it supports.',
+      : 'Analyze the publisher-provided summary below, grounded strictly in it. It is short: do not add facts, figures, names or quotes it does not contain.',
     '',
     `Headline: "${item.headline}"`,
     `Source: ${item.source}`,
@@ -41,7 +40,7 @@ function buildPrompt(item: NewsItem, articleText?: string | null): string {
     `Category: ${item.category}`,
     `Detected sectors: ${item.sectors.join(', ')}`,
   ];
-  if (hasBody) lines.push('', 'Article body (may be truncated):', articleText.slice(0, 6000));
+  lines.push('', basis === 'article' ? 'Article body (may be truncated):' : 'Publisher summary:', sourceText.slice(0, 6000));
   lines.push(
     '',
     'Return a JSON object with exactly these keys:',
@@ -60,19 +59,44 @@ function buildPrompt(item: NewsItem, articleText?: string | null): string {
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const lvl = (v: unknown): Level | null => (LEVELS.includes(v as Level) ? (v as Level) : null);
 
-/** Enrich one item. Returns null if AI is off, out of budget, or the reply is unusable. */
+/** Shortest retrieved text we will summarise; anything less is headline-only. */
+const MIN_FEED_SUMMARY = 120;
+
+/** True when there is retrieved text (article body or publisher summary) to ground an enrichment in. */
+export function canEnrich(item: NewsItem, articleText?: string | null): boolean {
+  return (!!articleText && articleText.length > 0) || (item.feedSummary?.length ?? 0) >= MIN_FEED_SUMMARY;
+}
+
+/**
+ * Enrich one item from text that was actually retrieved: the extracted article
+ * body, else the publisher's own feed summary. Returns null (no AI output at
+ * all) if AI is off, there is no usable retrieved text, out of budget, or the
+ * reply is unusable — never analyses a bare headline.
+ */
 export async function enrichNews(
   item: NewsItem,
   articleText?: string | null,
 ): Promise<Partial<NewsItem> | null> {
   if (!llmEnabled()) return null;
-  const text = await chat(
+  let basis: 'article' | 'feed-summary';
+  let sourceText: string;
+  if (articleText && articleText.length > 0) {
+    basis = 'article';
+    sourceText = articleText;
+  } else if (item.feedSummary && item.feedSummary.length >= MIN_FEED_SUMMARY) {
+    basis = 'feed-summary';
+    sourceText = item.feedSummary;
+  } else {
+    return null;
+  }
+  const res = await complete(
     [
       { role: 'system', content: SYSTEM },
-      { role: 'user', content: buildPrompt(item, articleText) },
+      { role: 'user', content: buildPrompt(item, sourceText, basis) },
     ],
     { maxTokens: 900, json: true },
   );
+  const text = res?.text ?? null;
   const e = parseJsonObject<Partial<Enrichment>>(text);
   if (!e) {
     if (text) console.warn(`[analysis] unparseable reply: ${text.slice(0, 200)}`);
@@ -94,5 +118,6 @@ export async function enrichNews(
     console.warn(`[analysis] reply missing fields: ${JSON.stringify(e).slice(0, 200)}`);
     return null;
   }
+  patch.ai = { model: res?.model ?? null, generatedMs: Date.now(), basis };
   return patch;
 }

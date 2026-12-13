@@ -48,6 +48,12 @@ export function HealthStatus() {
   const rows: { name: string; tone: Tone; label: string; ts: number | null }[] = status
     ? [
         {
+          name: 'News · Publisher RSS',
+          tone: status.publishers?.ok ? 'ok' : 'warn',
+          label: status.publishers?.ok ? 'Operational' : 'Limited',
+          ts: status.publishers?.lastOk ?? null,
+        },
+        {
           name: 'News · Google News',
           tone: status.news.ok ? 'ok' : 'down',
           label: status.news.ok ? 'Operational' : 'Unavailable',

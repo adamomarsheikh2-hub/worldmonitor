@@ -5,7 +5,7 @@ import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { createStore, type Mark } from './store';
 import { worldRouter } from './world/routes';
-import { startSweep } from './world/sweep';
+import { restorePulses, startSweep } from './world/sweep';
 import { startTelegram } from './world/telegram';
 import { startBriefs } from './world/briefs';
 import { bindStore } from './world/persist';
@@ -16,15 +16,14 @@ import {
   getAlerts,
   getCountries,
   getEconomics,
-  getFlows,
   getLiveSnapshot,
   getNews,
   getPredictions,
   getProfiles,
   getStatus,
-  getTargets,
   getTiers,
   getWfvi,
+  restoreIngest,
   startIngestion,
   subscribe,
 } from './ingest';
@@ -73,7 +72,7 @@ api.get('/status', (_req: Request, res: Response) => {
   res.json(getStatus());
 });
 
-// ---- Wealth-flow intelligence (WFVI, predictions, targets) ----
+// ---- WFVI intelligence (index, alerts, policy predictions) ----
 // WFVI (Wealth Flight Vulnerability Index) per country, with sub-scores + trend.
 api.get('/wfvi', (_req: Request, res: Response) => {
   res.json(getWfvi());
@@ -84,14 +83,9 @@ api.get('/alerts', (_req: Request, res: Response) => {
   res.json(getAlerts());
 });
 
-// Prediction models: capital destinations + policy passage.
+// Prediction models: policy passage.
 api.get('/predictions', (_req: Request, res: Response) => {
   res.json(getPredictions());
-});
-
-// Flight-Risk-ranked target list (family offices / UHNWIs).
-api.get('/targets', (_req: Request, res: Response) => {
-  res.json(getTargets());
 });
 
 // Per-country intelligence profiles (WFVI, policy events, sector mix, exposure).
@@ -102,11 +96,6 @@ api.get('/profiles', (_req: Request, res: Response) => {
 // Target-market tiers with wealth-concentration figures.
 api.get('/tiers', (_req: Request, res: Response) => {
   res.json(getTiers());
-});
-
-// Capital-flow links for the Sankey view.
-api.get('/flows', (_req: Request, res: Response) => {
-  res.json(getFlows());
 });
 
 // Live push (Server-Sent Events): server pushes WFVI + alerts on each refresh,
@@ -196,6 +185,11 @@ async function boot() {
     }
   }
   bindStore(store);
+  // Serve the last saved state immediately; fresh data is fetched in the background.
+  await Promise.all([
+    restoreIngest().catch((err) => console.error('[boot] ingest snapshot restore failed', err)),
+    restorePulses().catch((err) => console.error('[boot] sweep snapshot restore failed', err)),
+  ]);
   app.listen(port, () => {
     console.log(`Asteria Sentinel server listening on :${port} (store: ${store.kind})`);
     startIngestion();

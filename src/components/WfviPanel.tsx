@@ -1,5 +1,5 @@
 // Country-profile intelligence panel (spec §7.1): WFVI gauge + alert banner,
-// sub-score breakdown, capital-destination prediction, classified
+// sub-score breakdown, classified
 // policy events, wealth-concentration figures, sector mix.
 // Injected into the country dossier; renders only when backend WFVI is present.
 import { useData } from '../state/DataContext';
@@ -131,29 +131,6 @@ export function WfviPanel({ country }: { country: string }) {
 
       {p && (
         <div className="wf-lower">
-          {p.capitalDestination && (
-            <div className="wf-block">
-              <div className="wf-block-hd">Capital Destination · predicted share of outflow</div>
-              <div className="wf-dests">
-                {p.capitalDestination.destinations.slice(0, 5).map((d) => {
-                  const isAD = false;
-                  return (
-                    <div className={`wf-dest ${isAD ? 'wf-dest-ad' : ''}`} key={d.name}>
-                      <span>{d.name}</span>
-                      <div className="wf-dest-track">
-                        <div
-                          className="wf-dest-fill"
-                          style={{ width: `${Math.min(100, d.probability * 2.6)}%`, background: isAD ? '#37b26b' : 'rgba(255,255,255,0.24)' }}
-                        />
-                      </div>
-                      <span>{d.probability}%</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
           {p.policyEvents.length > 0 && (
             <div className="wf-block">
               <div className="wf-block-hd">Policy Signals · classified</div>

@@ -7,7 +7,7 @@ import { BY_ISO3 } from './countryIndex';
 import { feed, type FeedItem } from './feed';
 import { kvGet, kvSet } from './persist';
 import { getGovernment } from './sources';
-import { pulseFor, threatMap, worldTension } from './sweep';
+import { onHotspotPass, pulseFor, threatMap, worldTension } from './sweep';
 import { whileActive } from '../activity';
 
 export type Lang = 'en' | 'de';
@@ -133,9 +133,12 @@ export async function getWorldBrief(lang: Lang): Promise<{ brief: WorldBrief | n
 }
 
 export function startBriefs(): void {
-  // English world brief: first once the sweep has covered enough countries, then every 6h.
+  // English world brief: as soon as the hotspot pass is swept (or right away when
+  // a restored sweep already covers enough countries), then checked every 30 min
+  // and regenerated when older than 6h.
   const tick = () => getWorldBrief('en').catch(() => {});
-  setTimeout(tick, 4 * 60 * 1000);
+  onHotspotPass(tick);
+  setTimeout(tick, 10 * 1000);
   whileActive(tick, 30 * 60 * 1000);
 }
 

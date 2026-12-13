@@ -7,8 +7,11 @@ import { BY_ISO3, TRACKED, newsQueryFor, type CountryMeta } from './countryIndex
 import { scoreThreat, toHeadlines, type Headline, type Threat } from './threat';
 import { getGovernment } from './sources';
 import { idle, onWake, whileActive } from '../activity';
+import { kvGet, kvSet } from './persist';
 
-const GAP_MS = 1400;
+// Requests are paced globally by the Google News limiter (providers/googleNews.ts);
+// this only sets how many countries are in flight at once.
+const SWEEP_CONCURRENCY = 4;
 const SWEEP_EVERY_MS = 45 * 60 * 1000;
 const WINDOW_DAYS = 3;
 const KEEP_HEADLINES = 30;
@@ -61,6 +64,12 @@ const pulses = new Map<string, CountryPulse>();
 let sweeping = false;
 let lastFull: number | null = null;
 
+// Fired once per sweep when every HOTSPOTS country has been swept.
+const hotspotListeners: (() => void)[] = [];
+export function onHotspotPass(fn: () => void): void {
+  hotspotListeners.push(fn);
+}
+
 export function pulseFor(iso3: string): CountryPulse | undefined {
   return pulses.get(iso3);
 }
@@ -105,22 +114,65 @@ function sweepOrder(): CountryMeta[] {
 async function sweep(): Promise<void> {
   if (sweeping) return;
   sweeping = true;
+  const started = Date.now();
   let ok = 0;
+  const queue = sweepOrder();
+  const hotLeft = new Set(HOTSPOTS.filter((i) => BY_ISO3[i]));
+  let hotFired = false;
   try {
-    for (const c of sweepOrder()) {
-      if (idle()) break; // nobody watching: stop so Railway can sleep the app
-      try {
-        if (await sweepCountry(c)) ok += 1;
-      } catch (err) {
-        console.error(`[sweep] ${c.iso3} failed`, err);
+    const worker = async () => {
+      for (let c = queue.shift(); c; c = queue.shift()) {
+        if (idle()) return; // nobody watching: stop so Railway can sleep the app
+        try {
+          if (await sweepCountry(c)) ok += 1;
+        } catch (err) {
+          console.error(`[sweep] ${c.iso3} failed`, err);
+        }
+        hotLeft.delete(c.iso3);
+        if (!hotFired && hotLeft.size === 0) {
+          hotFired = true;
+          console.log(`[sweep] hotspot pass done in ${Math.round((Date.now() - started) / 1000)}s`);
+          schedulePersist();
+          for (const fn of hotspotListeners) {
+            try {
+              fn();
+            } catch (err) {
+              console.error('[sweep] hotspot listener failed', err);
+            }
+          }
+        }
       }
-      await new Promise((r) => setTimeout(r, GAP_MS));
-    }
+    };
+    await Promise.all(Array.from({ length: SWEEP_CONCURRENCY }, worker));
     lastFull = Date.now();
-    console.log(`[sweep] complete · ${ok}/${TRACKED.length} countries · tension ${worldTension().score}`);
+    schedulePersist();
+    console.log(
+      `[sweep] complete · ${ok}/${TRACKED.length} countries · ${Math.round((Date.now() - started) / 1000)}s · tension ${worldTension().score}`,
+    );
   } finally {
     sweeping = false;
   }
+}
+
+// ---- persistence: restore the last threat map at boot ------------------------
+const PULSES_KEY = 'snapshot:pulses:v1';
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function schedulePersist(): void {
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    kvSet(PULSES_KEY, { savedAt: Date.now(), lastFull, pulses: [...pulses.values()] }).catch(() => {});
+  }, 10000);
+}
+
+/** Load the last saved threat sweep into memory (call once at boot, before serving). */
+export async function restorePulses(): Promise<void> {
+  const snap = await kvGet<{ savedAt: number; lastFull: number | null; pulses: CountryPulse[] }>(PULSES_KEY);
+  if (!snap?.value?.pulses?.length) return;
+  for (const p of snap.value.pulses) if (BY_ISO3[p.iso3] && !pulses.has(p.iso3)) pulses.set(p.iso3, p);
+  lastFull = snap.value.lastFull ?? null;
+  console.log(`[sweep] restored ${snap.value.pulses.length} countries from ${new Date(snap.value.savedAt).toISOString()}`);
 }
 
 export function startSweep(): void {

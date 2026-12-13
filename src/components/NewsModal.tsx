@@ -81,6 +81,20 @@ export function NewsModal() {
             </a>
           )}
 
+          <div className="mprov">
+            {n.source}
+            {n.publishedMs ? ` · published ${new Date(n.publishedMs).toLocaleString()}` : ''}
+            {n.retrievedMs ? ` · retrieved ${new Date(n.retrievedMs).toLocaleString()}` : ''}
+            {n.provider ? ` · via ${n.provider}` : ''}
+          </div>
+          {n.ai && (
+            <div className="mprov mprov-ai">
+              AI-generated summary and analysis, from{' '}
+              {n.ai.basis === 'article' ? 'the article text' : 'the publisher’s summary'}
+              {n.ai.model ? ` · ${n.ai.model}` : ''}. It can be wrong — check the source.
+            </div>
+          )}
+
           <div className="mblock">
             <div className="mblabel">
               <span className="mbi" />

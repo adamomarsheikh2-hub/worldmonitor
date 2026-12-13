@@ -102,6 +102,14 @@ export interface ChatOptions {
 
 /** One chat completion through the fallback chain. Returns the text, or null. */
 export async function chat(messages: ChatMessage[], opts: ChatOptions = {}): Promise<string | null> {
+  return (await complete(messages, opts))?.text ?? null;
+}
+
+/** Like chat(), but also reports which model OpenRouter actually routed to. */
+export async function complete(
+  messages: ChatMessage[],
+  opts: ChatOptions = {},
+): Promise<{ text: string; model: string } | null> {
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) return null;
 
@@ -174,7 +182,7 @@ export async function chat(messages: ChatMessage[], opts: ChatOptions = {}): Pro
       const routed = json.model ?? model;
       stats.routedTo[routed] = (stats.routedTo[routed] ?? 0) + 1;
       lastModel = routed;
-      return text;
+      return { text, model: routed };
     } catch (err) {
       fail(model, (err as Error).name === 'AbortError' ? 'timeout' : 'network', String(err));
       continue;

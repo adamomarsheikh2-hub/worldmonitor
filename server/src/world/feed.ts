@@ -1,11 +1,13 @@
 // Unified live feed for the news terminal: Telegram channel posts merged with
-// the Google News headlines from the all-country sweep, newest first.
+// official publisher RSS items and the Google News headlines from the
+// all-country sweep, newest first.
 import { createHash } from 'node:crypto';
 import { BY_ISO3, TRACKED } from './countryIndex';
 import { tagCountries } from './geotag';
 import { pulseFor } from './sweep';
 import { telegramPosts } from './telegram';
-import type { ThreatCategory } from './threat';
+import { classify, type ThreatCategory } from './threat';
+import { publisherItems } from '../ingest';
 
 export interface FeedItem {
   id: string;
@@ -45,6 +47,28 @@ function newsItems(iso3?: string): FeedItem[] {
   return out;
 }
 
+function publisherFeedItems(iso3?: string): FeedItem[] {
+  const out: FeedItem[] = [];
+  for (const n of publisherItems()) {
+    if (!n.url) continue;
+    const text = `${n.headline} ${n.feedSummary ?? ''}`;
+    const countries = tagCountries(text);
+    if (iso3 && !countries.includes(iso3)) continue;
+    out.push({
+      id: `rss:${hash(n.url)}`,
+      kind: 'news',
+      source: n.source,
+      url: n.url,
+      title: n.headline,
+      text: n.feedSummary,
+      publishedMs: n.publishedMs ?? Date.now(),
+      countries,
+      categories: classify(text),
+    });
+  }
+  return out;
+}
+
 export interface FeedQuery {
   iso3?: string;
   kind?: 'all' | 'telegram' | 'news';
@@ -58,7 +82,7 @@ export function feed(query: FeedQuery = {}): FeedItem[] {
   const iso3 = query.iso3 && BY_ISO3[query.iso3] ? query.iso3 : undefined;
   let items: FeedItem[] = [];
   if (query.kind !== 'news') items.push(...telegramPosts({ iso3, limit: 400 }));
-  if (query.kind !== 'telegram') items.push(...newsItems(iso3));
+  if (query.kind !== 'telegram') items.push(...publisherFeedItems(iso3), ...newsItems(iso3));
 
   if (query.sinceMs) items = items.filter((i) => i.publishedMs >= query.sinceMs!);
   if (query.category === 'flagged') items = items.filter((i) => i.categories.length > 0);

@@ -1,18 +1,10 @@
-// Wealth-flow intelligence — the command dashboard.
-// Renders the live WFVI board, alert stack, capital-destination and
-// policy-passage predictions and capital-flow
-// links, all driven by the backend intelligence layer (spec §3, §5, §6, §7).
+// Intelligence dashboard.
+// Renders the live WFVI board, the alert stack and policy-passage predictions,
+// all driven by the backend intelligence layer (spec §3, §5, §6, §7).
 import { useState } from 'react';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
-import type {
-  Alert,
-  CapitalDestination,
-  FlowLink,
-  PolicyPassage,
-  TierGroup,
-  WfviResult,
-} from '../services/api';
+import type { Alert, PolicyPassage, TierGroup, WfviResult } from '../services/api';
 
 const ALERT_COLOR: Record<string, string> = {
   Critical: '#ff2d55',
@@ -117,38 +109,6 @@ function TierBoard({ tiers, wfvi, onOpen }: { tiers: TierGroup[]; wfvi: WfviResu
   );
 }
 
-function CapitalDest({ items }: { items: CapitalDestination[] }) {
-  if (items.length === 0) return <div className="ig-empty">No outflow markets in alert.</div>;
-  return (
-    <div className="ig-preds">
-      {items.slice(0, 6).map((d) => (
-        <div className="ig-pred" key={d.origin}>
-          <div className="ig-pred-hd">
-            <span>{d.origin}</span>
-          </div>
-          <div className="ig-dest-bars">
-            {d.destinations.map((dest) => {
-              const isAD = false;
-              return (
-                <div className={`ig-dest ${isAD ? 'ig-dest-ad' : ''}`} key={dest.name}>
-                  <span className="ig-dest-name">{dest.name}</span>
-                  <div className="ig-dest-track">
-                    <div
-                      className="ig-dest-fill"
-                      style={{ width: `${Math.min(100, dest.probability * 2.6)}%`, background: isAD ? '#37b26b' : 'rgba(255,255,255,0.28)' }}
-                    />
-                  </div>
-                  <span className="ig-dest-pct">{dest.probability}%</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function PolicyPassageList({ items }: { items: PolicyPassage[] }) {
   if (items.length === 0) return <div className="ig-empty">No pending policy of note.</div>;
   return (
@@ -173,45 +133,9 @@ function PolicyPassageList({ items }: { items: PolicyPassage[] }) {
 }
 
 
-function FlowBoard({ flows }: { flows: FlowLink[] }) {
-  if (flows.length === 0) return <div className="ig-empty">No estimated capital flows yet.</div>;
-  const max = Math.max(...flows.map((f) => f.value), 1);
-  const total = flows.reduce((s, f) => s + f.value, 0);
-  return (
-    <>
-      <div className="ig-flow-summary">
-        Estimated capital in motion across tracked corridors: <strong>{total.toLocaleString()}</strong> index units
-      </div>
-      <div className="ig-flowlist">
-        {flows
-          .slice()
-          .sort((a, b) => b.value - a.value)
-          .slice(0, 14)
-          .map((f, i) => {
-            const isAD = false;
-            return (
-              <div className="ig-flowrow" key={f.source + f.target + i}>
-                <span className="ig-flow-src">{f.source}</span>
-                <span className="ig-flow-arrow">→</span>
-                <span className={`ig-flow-dst ${isAD ? 'ig-flow-dst-ad' : ''}`}>{f.target}</span>
-                <div className="ig-flow-track">
-                  <div
-                    className="ig-flow-fill"
-                    style={{ width: `${(f.value / max) * 100}%`, background: isAD ? '#37b26b' : 'rgba(255,255,255,0.22)' }}
-                  />
-                </div>
-                <span className="ig-flow-val">{f.value.toLocaleString()}</span>
-              </div>
-            );
-          })}
-      </div>
-    </>
-  );
-}
-
 export function IntelligenceView() {
   const { intelOpen, closeIntel, selectCountry } = useApp();
-  const { wfvi, alerts, predictions, tiers, flows, updatedAt, live } = useData();
+  const { wfvi, alerts, predictions, tiers, updatedAt, live } = useData();
   const [q, setQ] = useState('');
   const [tierSel, setTierSel] = useState<'all' | 'alerts' | 0 | 1 | 2 | 3>('all');
 
@@ -240,9 +164,7 @@ export function IntelligenceView() {
   const fTiers = tiers
     .map((g) => ({ ...g, countries: g.countries.filter((c) => keep(c.name, g.tier)) }))
     .filter((g) => g.countries.length > 0);
-  const fCapDest = (predictions?.capitalDestinations ?? []).filter((d) => keep(d.origin, tierOf(d.origin)));
   const fPolicy = (predictions?.policyPassage ?? []).filter((p) => keep(p.country, tierOf(p.country)));
-  const fFlows = flows.filter((f) => nameHit(f.source) || nameHit(f.target));
 
   return (
     <div className="ig-overlay">
@@ -252,10 +174,8 @@ export function IntelligenceView() {
             ← Globe
           </button>
           <div className="ig-hero-main">
-            <div className="ig-hero-title">Wealth-Flow Intelligence</div>
-            <div className="ig-hero-sub">
-              Wealth-migration &amp; capital-flow monitor · WFVI live scoring · {wfvi.length} jurisdictions
-            </div>
+            <div className="ig-hero-title">Intelligence</div>
+            <div className="ig-hero-sub">WFVI live scoring · alerts · policy passage · {wfvi.length} jurisdictions</div>
           </div>
           <div className="ig-hero-stats">
             <div className="ig-hero-stat">
@@ -322,7 +242,7 @@ export function IntelligenceView() {
         {!live && (
           <div className="ig-warming">
             Acquiring global intelligence — the first ingest cycle is running. Live WFVI, alerts and
-            predictions will populate within a minute.
+            policy predictions will populate within a minute.
           </div>
         )}
 
@@ -347,28 +267,12 @@ export function IntelligenceView() {
             )}
           </section>
 
-          <section className="ig-panel">
-            <div className="ig-panel-hd">
-              <span>Capital Destination Prediction</span>
-              <span className="ig-panel-sub">Where outflow capital is heading</span>
-            </div>
-            <CapitalDest items={fCapDest} />
-          </section>
-
-          <section className="ig-panel">
+          <section className="ig-panel ig-span2">
             <div className="ig-panel-hd">
               <span>Policy Passage Prediction</span>
               <span className="ig-panel-sub">Likelihood pending wealth policy is enacted</span>
             </div>
             <PolicyPassageList items={fPolicy} />
-          </section>
-
-          <section className="ig-panel ig-span2">
-            <div className="ig-panel-hd">
-              <span>Estimated Capital Flows</span>
-              <span className="ig-panel-sub">Origin → destination, weighted by WFVI &amp; migration corridors</span>
-            </div>
-            <FlowBoard flows={fFlows} />
           </section>
         </div>
       </div>

@@ -11,7 +11,7 @@ const STRINGS = {
   'top.tagline': { en: 'World Monitor · Country Intelligence', de: 'Weltmonitor · Länderlage' },
   'top.search': { en: 'Find a country (Enter) or filter news…', de: 'Land suchen (Enter) oder News filtern…' },
   'top.terminal': { en: 'Terminal', de: 'Terminal' },
-  'top.wealth': { en: 'Wealth Flows', de: 'Kapitalflüsse' },
+  'top.intel': { en: 'Intelligence', de: 'Lagebild' },
   'top.list': { en: 'My List', de: 'Merkliste' },
   'top.dark': { en: 'Dark', de: 'Dunkel' },
   'top.light': { en: 'Light', de: 'Hell' },
@@ -135,7 +135,7 @@ const STRINGS = {
   'cp.military': { en: 'Military spend', de: 'Militärausgaben' },
   'cp.fx': { en: 'Exchange rate', de: 'Wechselkurs' },
   'cp.loadFail': { en: 'Couldn’t load this country right now. Try again in a moment.', de: 'Land konnte nicht geladen werden. Bitte gleich erneut versuchen.' },
-  'cp.dealsText': { en: 'Market signals, regulatory intelligence, opportunities and the wealth-flow read for {name}.', de: 'Marktsignale, Regulierung, Chancen und Kapitalflüsse für {name}.' },
+  'cp.dealsText': { en: 'Market signals, regulatory intelligence, opportunities and the WFVI read for {name}.', de: 'Marktsignale, Regulierung, Chancen und WFVI-Einschätzung für {name}.' },
   'cp.dealsOpen': { en: 'Open the deals & investment dossier →', de: 'Deals- & Investment-Dossier öffnen →' },
   'cp.telegram': { en: 'Telegram mentions', de: 'Telegram-Erwähnungen' },
   // terminal

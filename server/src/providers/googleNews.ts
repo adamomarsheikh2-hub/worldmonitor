@@ -26,8 +26,42 @@ function splitTitle(rawTitle: string, sourceEl: string): { headline: string; sou
   return { headline: rawTitle.trim(), source: sourceEl || 'Google News' };
 }
 
+// Shared politeness limit for every Google News caller (WFVI ingest, threat
+// sweep, dossiers, markets, cyber): at most MAX_CONCURRENT requests in flight
+// and at least GAP_MS between request starts (~2.5 requests/second overall).
+const MAX_CONCURRENT = 4;
+const GAP_MS = 400;
+let active = 0;
+let nextStart = 0;
+const waiting: (() => void)[] = [];
+
+async function acquire(): Promise<void> {
+  // A freed slot is handed straight to the next waiter, so `active` never exceeds the cap.
+  if (active < MAX_CONCURRENT) active += 1;
+  else await new Promise<void>((r) => waiting.push(r));
+  const now = Date.now();
+  const wait = Math.max(0, nextStart - now);
+  nextStart = Math.max(now, nextStart) + GAP_MS;
+  if (wait) await new Promise((r) => setTimeout(r, wait));
+}
+
+function release(): void {
+  const next = waiting.shift();
+  if (next) next();
+  else active -= 1;
+}
+
 /** Fetch and parse a Google News RSS query into raw articles. */
 export async function fetchNews(query: string, windowDays = 7): Promise<RawArticle[]> {
+  await acquire();
+  try {
+    return await fetchNewsNow(query, windowDays);
+  } finally {
+    release();
+  }
+}
+
+async function fetchNewsNow(query: string, windowDays: number): Promise<RawArticle[]> {
   const q = encodeURIComponent(`${query} when:${windowDays}d`);
   const url = `https://news.google.com/rss/search?q=${q}&hl=en-US&gl=US&ceid=US:en`;
   const controller = new AbortController();
@@ -43,6 +77,7 @@ export async function fetchNews(query: string, windowDays = 7): Promise<RawArtic
     const rawItems = parsed?.rss?.channel?.item;
     if (!rawItems) return [];
     const items = Array.isArray(rawItems) ? rawItems : [rawItems];
+    const retrievedMs = Date.now();
 
     return items
       .map((it): RawArticle | null => {
@@ -56,6 +91,8 @@ export async function fetchNews(query: string, windowDays = 7): Promise<RawArtic
           source,
           url: typeof it.link === 'string' ? it.link : '',
           publishedMs: Number.isFinite(publishedMs) ? publishedMs : Date.now(),
+          retrievedMs,
+          provider: 'google-news-rss',
         };
       })
       .filter((a): a is RawArticle => a !== null);

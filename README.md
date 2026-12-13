@@ -32,6 +32,16 @@ Copy `.env.example` to `.env` if you want to point local dev at a real Postgres.
 
 The backend ingests **real data** from free/keyless sources and serves it to the frontend:
 
+- **Fast start: publisher RSS** — official feeds from BBC News, Al Jazeera, UN News, DW and The
+  Guardian (`server/src/providers/rss.ts`) are fetched in parallel on boot and published within
+  seconds, then refreshed every 10 min. The slower per-country ingest and threat sweep run in
+  parallel behind them (Google News requests share one rate limiter), GDELT runs in its own lane,
+  and the last state is saved to Postgres and restored at boot.
+- **Provenance** — every news item carries its publisher, original URL, publication time,
+  retrieval time and the adapter that fetched it. AI summaries are only written from retrieved
+  text (the article body, else the publisher's own summary) and are labelled as AI-generated
+  with the model that wrote them; items with only a headline are not summarised.
+
 - **News** — Google News RSS per country → a rule-based neutral scorer (`server/src/lib/score.ts`)
   assigns tags, sectors, relevance/deal/risk levels, a recommended action, a 0–100 score and tier.
 - **AI analysis pass (optional)** — if `OPENROUTER_API_KEY` is set, the top items are enriched through
@@ -58,8 +68,9 @@ static fixtures** if the feed is empty or unreachable, so the UI is never blank.
 ## Abu Dhabi Global Intelligence Platform
 
 On top of the country dossier, the app implements the free-data-buildable half of
-the *Abu Dhabi Global Intelligence Platform* technical spec — a wealth-migration
-and capital-flow monitor. Open it from the top-bar **Intelligence** button.
+the *Abu Dhabi Global Intelligence Platform* technical spec: the WFVI board,
+alerts and policy-passage predictions. Open it from the top-bar **Intelligence** button.
+(The earlier capital-flow, capital-destination and target-list views have been removed.)
 
 - **WFVI (Wealth Flight Vulnerability Index)** — a live 0–100 score per
   jurisdiction (`server/src/lib/wfvi.ts`), a weighted composite of four
@@ -77,22 +88,20 @@ and capital-flow monitor. Open it from the top-bar **Intelligence** button.
   outflow markets, Tier 2 competitor hubs, Tier 3 SPV/foundation jurisdictions,
   each with the spec's wealth-concentration figures (UHNWI/HNWI populations, net
   millionaire flow, key wealth structures).
-- **Prediction layer** (`server/src/lib/predict.ts`) — heuristic **Capital
-  Destination** (where outflow capital goes, and Abu Dhabi's competitive
-  position), **Policy Passage** (odds a pending policy is enacted), and a
-  Flight-Risk-ranked **Target List** of family offices / UHNWIs.
+- **Prediction layer** (`server/src/lib/predict.ts`) — heuristic **Policy
+  Passage** (odds a pending policy is enacted).
 - **Alerts + live push** — active alerts (Medium and above) surface in a
   top-bar ticker and the dashboard; the server pushes fresh WFVI + alerts to the
   client over **Server-Sent Events** (`GET /api/stream`), so the board updates
   without polling. The globe re-tints monitored countries by alert level.
 - **Per-country intelligence panel** — the country dossier leads with the WFVI
-  gauge, sub-score breakdown, Abu Dhabi capital-destination position, classified
-  policy signals, domestic-wealth sector mix and sovereign-fund exposure.
+  gauge, sub-score breakdown, classified policy signals, wealth-concentration
+  figures and domestic-wealth sector mix.
 
-Endpoints: `/api/wfvi`, `/api/alerts`, `/api/predictions`, `/api/targets`,
-`/api/tiers`, `/api/flows`, `/api/profiles`, and the SSE `/api/stream`.
+Endpoints: `/api/wfvi`, `/api/alerts`, `/api/predictions` (policy passage),
+`/api/tiers`, `/api/profiles`, and the SSE `/api/stream`.
 
-> The wealth figures, target roster and Abu Dhabi exposure are curated/illustrative —
+> The wealth figures are curated/illustrative —
 > the spec sources those from licensed datasets (Henley, PitchBook, FINTRX,
 > Altrata) with no free API. The Bloomberg-grade real-time streaming stack
 > (Kafka/Flink/Neo4j, X firehose, licensed market/deal feeds) is out of scope

@@ -443,20 +443,17 @@ body {
 .hdot {
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: 2px;
   flex-shrink: 0;
 }
 .hdot.ok {
   background: #5e9e76;
-  box-shadow: 0 0 0 3px rgba(94, 158, 118, 0.18);
 }
 .hdot.warn {
   background: #d4b45f;
-  box-shadow: 0 0 0 3px rgba(212, 180, 95, 0.18);
 }
 .hdot.down {
   background: #c2806b;
-  box-shadow: 0 0 0 3px rgba(194, 128, 107, 0.18);
 }
 .hdot.off {
   background: var(--faint);
@@ -967,10 +964,9 @@ body {
 .dot {
   width: 9px;
   height: 9px;
-  border-radius: 50%;
+  border-radius: 2px;
   background: var(--tier);
   flex-shrink: 0;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tier) 22%, transparent);
 }
 .oppn {
   font-size: 13.5px;
@@ -1127,10 +1123,9 @@ body {
 .legd {
   width: 11px;
   height: 11px;
-  border-radius: 50%;
+  border-radius: 2px;
   background: var(--tier);
   flex-shrink: 0;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tier) 20%, transparent);
 }
 .legl {
   font-size: 12.5px;
@@ -1635,9 +1630,8 @@ body {
 .sbdot {
   width: 9px;
   height: 9px;
-  border-radius: 50%;
+  border-radius: 2px;
   background: var(--tier);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--tier) 20%, transparent);
 }
 .sbl {
   font-size: 11px;
@@ -2310,6 +2304,16 @@ body {
 .msrclink:hover {
   text-decoration: underline;
 }
+.mprov {
+  margin-top: 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.mprov-ai {
+  color: var(--ink);
+  font-weight: 600;
+}
 .mblock {
   margin-top: 20px;
 }
@@ -2815,12 +2819,11 @@ body {
 .ig-dot {
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: 2px;
   background: var(--faint);
 }
 .ig-dot.on {
   background: #37b26b;
-  box-shadow: 0 0 8px #37b26b;
 }
 .ig-warming {
   margin: 14px 0 0;
@@ -3169,62 +3172,6 @@ body {
   text-transform: uppercase;
 }
 
-/* Predictions */
-.ig-preds {
-  display: grid;
-  gap: 12px;
-}
-.ig-pred {
-  border-top: 1px solid var(--line);
-  padding-top: 10px;
-}
-.ig-pred-hd {
-  display: flex;
-  justify-content: space-between;
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--ink);
-  margin-bottom: 6px;
-}
-.ig-ad-pos {
-  color: #37b26b;
-  font-size: 11.5px;
-}
-.ig-dest-bars,
-.wf-dests {
-  display: grid;
-  gap: 4px;
-}
-.ig-dest,
-.wf-dest {
-  display: grid;
-  grid-template-columns: 130px 1fr 40px;
-  gap: 8px;
-  align-items: center;
-  font-size: 11px;
-  color: var(--muted);
-}
-.ig-dest-ad .ig-dest-name,
-.wf-dest-ad {
-  color: #37b26b;
-  font-weight: 700;
-}
-.ig-dest-track,
-.wf-dest-track {
-  height: 6px;
-  border-radius: 3px;
-  background: rgba(130, 130, 140, 0.18);
-  overflow: hidden;
-}
-.ig-dest-fill,
-.wf-dest-fill {
-  height: 100%;
-  border-radius: 3px;
-}
-.ig-dest-pct {
-  text-align: right;
-}
-
 .ig-policies {
   display: grid;
   gap: 10px;
@@ -3264,122 +3211,9 @@ body {
   color: var(--muted);
 }
 
-/* Target list */
-.ig-targets {
-  display: grid;
-  gap: 8px;
-}
-.ig-target {
-  display: grid;
-  grid-template-columns: 34px 1fr 260px;
-  gap: 12px;
-  align-items: center;
-  background: var(--surfaceH);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 9px 12px;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-.ig-target:hover {
-  border-color: var(--navyline);
-}
-.ig-target-rank {
-  font-size: 15px;
-  font-weight: 800;
-  color: var(--faint);
-}
-.ig-target-name {
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--ink);
-}
-.ig-target-note {
-  font-size: 10.5px;
-  color: var(--muted);
-  margin-top: 2px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.ig-target-scores {
-  display: grid;
-  gap: 5px;
-}
-.ig-ts {
-  display: grid;
-  grid-template-columns: 62px 1fr;
-  gap: 8px;
-  align-items: center;
-  font-size: 10px;
-  color: var(--faint);
-}
-
-/* Capital flows */
-.ig-flow-summary {
-  font-size: 12.5px;
-  color: var(--muted);
-  margin-bottom: 10px;
-}
-.ig-flow-summary strong {
-  color: #37b26b;
-}
-.ig-flowlist {
-  display: grid;
-  gap: 6px;
-}
-.ig-flowrow {
-  display: grid;
-  grid-template-columns: 130px 16px 150px 1fr 70px;
-  gap: 8px;
-  align-items: center;
-  font-size: 11px;
-  color: var(--muted);
-}
-.ig-flow-src {
-  text-align: right;
-  color: var(--ink);
-}
-.ig-flow-arrow {
-  color: var(--faint);
-  text-align: center;
-}
-.ig-flow-dst-ad {
-  color: #37b26b;
-  font-weight: 700;
-}
-.ig-flow-track {
-  height: 8px;
-  border-radius: 4px;
-  background: rgba(130, 130, 140, 0.16);
-  overflow: hidden;
-}
-.ig-flow-fill {
-  height: 100%;
-  border-radius: 4px;
-}
-.ig-flow-val {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
 @media (max-width: 900px) {
   .ig-grid {
     grid-template-columns: 1fr;
-  }
-  .ig-target {
-    grid-template-columns: 28px 1fr;
-  }
-  .ig-target-scores {
-    grid-column: 1 / -1;
-  }
-  .ig-flowrow {
-    grid-template-columns: 1fr 12px 1fr;
-  }
-  .ig-flow-track,
-  .ig-flow-val {
-    display: none;
   }
 }
 
@@ -3694,8 +3528,7 @@ body {
 }
 /* Snappier, more premium cards across the dashboard. */
 .ig-alert,
-.ig-tcard,
-.ig-target {
+.ig-tcard {
   transition:
     transform 0.18s cubic-bezier(0.2, 0.7, 0.2, 1),
     border-color 0.18s,
@@ -3710,7 +3543,6 @@ body {
 .hicard:focus-visible,
 .ig-tcard:focus-visible,
 .ig-alert:focus-visible,
-.ig-target:focus-visible,
 .intelbtn:focus-visible,
 .listbtn:focus-visible {
   outline: 2px solid var(--navy);
@@ -4626,15 +4458,8 @@ body {
 .term-live-dot {
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: 2px;
   background: #4cc38a;
-  box-shadow: 0 0 0 3px rgba(76, 195, 138, 0.22);
-  animation: livepulse 1.6s ease-in-out infinite;
-}
-@keyframes livepulse {
-  50% {
-    opacity: 0.45;
-  }
 }
 
 /* --- brief --- */
