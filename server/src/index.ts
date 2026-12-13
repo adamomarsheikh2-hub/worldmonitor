@@ -6,12 +6,12 @@ import { existsSync } from 'node:fs';
 import { createStore, type Mark } from './store';
 import { worldRouter } from './world/routes';
 import { restorePulses, startSweep } from './world/sweep';
+import { restoreLabels } from './world/classify';
 import { startTelegram } from './world/telegram';
 import { startBriefs } from './world/briefs';
 import { bindStore } from './world/persist';
 import { marketsRouter, startMarkets } from './markets/routes';
 import { layersRouter, startLayers } from './layers/routes';
-import { touch } from './activity';
 import {
   getAlerts,
   getCountries,
@@ -40,11 +40,6 @@ const app = express();
 // Railway terminates TLS at a proxy: trust it so req.ip is the visitor (chat rate limits).
 app.set('trust proxy', true);
 app.use(express.json({ limit: '64kb' }));
-// Any visitor request keeps background jobs running (see activity.ts).
-app.use((_req, _res, next) => {
-  touch();
-  next();
-});
 
 // ---- API ----
 const api = express.Router();
@@ -186,6 +181,8 @@ async function boot() {
   }
   bindStore(store);
   // Serve the last saved state immediately; fresh data is fetched in the background.
+  // AI threat labels load first so the restored sweep is scored with them.
+  await restoreLabels().catch((err) => console.error('[boot] threat label restore failed', err));
   await Promise.all([
     restoreIngest().catch((err) => console.error('[boot] ingest snapshot restore failed', err)),
     restorePulses().catch((err) => console.error('[boot] sweep snapshot restore failed', err)),

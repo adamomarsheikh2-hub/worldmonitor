@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useIntroGlobe } from './useIntroGlobe';
 import styles from './Intro.module.css';
+import { LS_THEME } from '../lib/constants';
 
 const LS_INTRO_THEME = 'asteriaIntroTheme';
 
@@ -41,6 +42,13 @@ export function Intro() {
       const introCy = vh / 2;
       const introR = Math.max(220, Math.min(vh * 0.62, vw * 0.6));
       box.style.transform = `translate(${dashCx - introCx}px, ${dashCy - introCy}px) scale(${dashR / introR})`;
+    }
+    // Carry the intro's light/dark choice into the dashboard so entering doesn't
+    // switch colour scheme.
+    try {
+      localStorage.setItem(LS_THEME, light ? 'warm' : 'navy');
+    } catch {
+      /* ignore */
     }
     setExiting(true);
     window.setTimeout(() => navigate('/app'), 700);

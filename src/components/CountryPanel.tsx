@@ -425,7 +425,7 @@ function Government({ p, pending }: { p: CountryProfile; pending: boolean }) {
               </div>
               {c.seats ? <Hemicycle seats={c.seats} parties={c.parties} /> : null}
               {c.seats && c.parties.length === 0 && (
-                <div className="cp-note">{tr('cp.noParties')}</div>
+                <div className="cp-note">{tr(c.nonpartisan ? 'cp.nonpartisan' : 'cp.noParties')}</div>
               )}
             </div>
           ))}
@@ -520,6 +520,17 @@ function Situation({ p }: { p: CountryProfile }) {
       <div className="cp-sec">
         <div className="cp-sechd">{tr('cp.picture')}</div>
         <p className="cp-note">{tr('cp.share', { f: t.flagged, t: t.total })}</p>
+        {t.method && (
+          <p className="cp-note">
+            {t.method === 'keywords'
+              ? tr('cp.method.keywords')
+              : tr(t.method === 'ai' ? 'cp.method.ai' : 'cp.method.mixed', {
+                  model: t.aiModel ?? 'AI',
+                  n: t.aiLabeled ?? 0,
+                  p: t.aiPending ?? 0,
+                })}
+          </p>
+        )}
         {cats.map((c) => (
           <div className="cp-split" key={c}>
             <span className="cp-split-k">{tr(`cat.${c}` as StringKey)}</span>

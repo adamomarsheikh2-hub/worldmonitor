@@ -77,6 +77,7 @@ export function CountryBriefView({ iso3 }: { iso3: string }) {
         </div>
       )}
       <div className="brief-foot">
+        {b.depth === 'short' && <span>{t('brief.short')}</span>}
         <span>{t('brief.ai', { time: ago(b.generatedAt) })}</span>
       </div>
     </div>

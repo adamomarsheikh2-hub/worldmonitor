@@ -124,9 +124,6 @@ body {
 .app .topbar {
   animation: chrometop 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both 0.18s;
 }
-.app .subbar {
-  animation: chrometop 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both 0.26s;
-}
 .app .rail {
   animation: chromeright 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) both 0.22s;
 }
@@ -168,10 +165,10 @@ body {
 /* topbar */
 .topbar {
   position: absolute;
-  top: 18px;
-  left: 26px;
-  right: 26px;
-  height: 66px;
+  top: var(--topbar-top);
+  left: var(--edge);
+  right: var(--edge);
+  height: var(--topbar-h);
   border-radius: 18px;
   padding: 0 16px 0 22px;
   z-index: 30;
@@ -707,34 +704,12 @@ body {
   background: var(--line);
 }
 
-/* filter sub-bar */
-.subbar {
-  position: absolute;
-  top: 96px;
-  left: 26px;
-  right: 418px;
-  z-index: 22;
+/* Signal Lens: collapsible filter menu in the left column (shares the .lyr panel look) */
+.lens-list {
   display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.subbl {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--muted);
-  flex-shrink: 0;
-  margin-right: 2px;
-}
-.fscroll {
-  display: flex;
-  gap: 7px;
-  overflow-x: auto;
-  padding: 3px 0;
-}
-.fscroll::-webkit-scrollbar {
-  height: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 var(--gap) var(--gap);
 }
 .fpill {
   flex-shrink: 0;
@@ -812,7 +787,10 @@ body {
 }
 .country {
   cursor: pointer;
-  transition: filter 0.18s ease;
+  /* fill eases so countries fade to their threat colour as data arrives */
+  transition:
+    filter 0.18s ease,
+    fill 0.7s ease;
 }
 .country:hover {
   filter: brightness(0.93) saturate(1.12);
@@ -893,9 +871,9 @@ body {
 /* rail */
 .rail {
   position: absolute;
-  right: 26px;
-  top: 98px;
-  bottom: 26px;
+  right: var(--edge);
+  top: var(--chrome-top);
+  bottom: var(--edge);
   width: 354px;
   border-radius: 22px;
   padding: 4px 0;
@@ -1096,8 +1074,8 @@ body {
 /* legend */
 .legend {
   position: absolute;
-  left: 26px;
-  bottom: 26px;
+  left: var(--edge);
+  bottom: var(--edge);
   border-radius: 18px;
   padding: 15px 18px;
   z-index: 20;
@@ -2504,9 +2482,6 @@ body {
   .rail {
     display: none;
   }
-  .subbar {
-    right: 26px;
-  }
   .rsel,
   .clockmeta {
     display: none;
@@ -2536,8 +2511,6 @@ body {
 }
 @media (max-width: 900px) {
   .topbar {
-    left: 14px;
-    right: 14px;
     padding: 0 12px 0 16px;
   }
   .topmid {
@@ -2549,10 +2522,9 @@ body {
   .themebtn {
     padding: 8px 10px;
   }
-  .subbar,
   .alertticker {
-    left: 14px;
-    right: 14px;
+    left: var(--edge);
+    right: var(--edge);
   }
 }
 @media (max-width: 720px) {
@@ -2628,9 +2600,9 @@ body {
    filter row and news rail shift down (via .app.has-alerts) to make room. */
 .alertticker {
   position: absolute;
-  top: 90px;
-  left: 26px;
-  right: 26px;
+  top: calc(var(--topbar-top) + var(--topbar-h) + var(--gap));
+  left: var(--edge);
+  right: var(--edge);
   z-index: 24;
   display: flex;
   align-items: center;
@@ -2647,13 +2619,6 @@ body {
   font-family: inherit;
   animation: chrometop 0.5s both 0.22s;
   box-shadow: 0 12px 30px -18px rgba(0, 0, 0, 0.55);
-}
-/* When the alert bar is present, drop the filter row + rail below it. */
-.app.has-alerts .subbar {
-  top: 130px;
-}
-.app.has-alerts .rail {
-  top: 132px;
 }
 .at-label {
   display: flex;
@@ -3569,10 +3534,6 @@ body {
   filter: brightness(1.08) saturate(1.15);
 }
 .gctl {
-  position: absolute;
-  left: 26px;
-  top: 50%;
-  transform: translateY(-50%);
   display: flex;
   flex-direction: column;
   border-radius: 14px;
@@ -3863,9 +3824,9 @@ body {
 /* --- country panel --- */
 .cpanel {
   position: absolute;
-  right: 26px;
-  top: 98px;
-  bottom: 26px;
+  right: var(--edge);
+  top: var(--chrome-top);
+  bottom: var(--edge);
   width: 420px;
   border-radius: 22px;
   z-index: 28;
@@ -3874,9 +3835,6 @@ body {
   overflow: hidden;
   background: var(--modalbg);
   animation: chromeright 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-}
-.app.has-alerts .cpanel {
-  top: 134px;
 }
 .cp-head {
   position: relative;
@@ -4389,9 +4347,6 @@ body {
   .tension-txt {
     display: none;
   }
-  .gctl {
-    left: 10px;
-  }
 }
 .flag {
   display: inline-block;
@@ -4545,8 +4500,8 @@ body {
 /* --- chat --- */
 .chatw {
   position: absolute;
-  right: 410px;
-  bottom: 26px;
+  right: calc(var(--edge) + var(--rail-w) + var(--gap));
+  bottom: var(--edge);
   z-index: 40;
   display: flex;
   flex-direction: column;
@@ -5456,13 +5411,10 @@ body {
   opacity: 1;
 }
 .lyr {
-  position: absolute;
-  left: 26px;
-  top: 150px;
-  z-index: 16;
-  width: 230px;
+  width: 100%;
   border-radius: 14px;
   overflow: hidden;
+  flex-shrink: 0;
 }
 .lyr-hd {
   width: 100%;
@@ -5684,12 +5636,6 @@ a.sigcard {
   text-decoration: none;
 }
 @media (max-width: 900px) {
-  .lyr {
-    left: 10px;
-    top: auto;
-    bottom: 120px;
-    width: 200px;
-  }
   .ld {
     left: 10px;
     right: 10px;
@@ -5697,4 +5643,134 @@ a.sigcard {
     transform: none;
     bottom: 80px;
   }
+}
+
+/* ===================== Layout: spacing tokens + left column ===================== */
+/* One set of spacing values for every floating panel, so nothing is positioned
+   with its own hard-coded offset and panels stack instead of overlapping. */
+.app {
+  --edge: 26px; /* gutter between panels and the window edge */
+  --gap: 12px; /* gap between stacked panels */
+  --topbar-top: 18px;
+  --topbar-h: 66px;
+  --ticker-h: 30px;
+  --legend-space: 232px; /* legend height (~190px) + --edge + --gap, kept clear by the left column */
+  --chrome-top: calc(var(--topbar-top) + var(--topbar-h) + var(--gap));
+}
+.app.has-alerts {
+  --chrome-top: calc(var(--topbar-top) + var(--topbar-h) + var(--gap) + var(--ticker-h) + var(--gap));
+}
+
+/* Left column: Signal Lens, Live Layers and the zoom controls, stacked. */
+.lstack {
+  position: absolute;
+  left: var(--edge);
+  top: var(--chrome-top);
+  z-index: 22;
+  width: 236px;
+  max-height: calc(100% - var(--chrome-top) - var(--legend-space));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--gap);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.lstack::-webkit-scrollbar {
+  width: 0;
+}
+
+/* Narrow windows: the top bar wraps to two rows (search on the second) and
+   everything below follows via --topbar-h. */
+@media (max-width: 1100px) {
+  .app {
+    --topbar-h: 108px;
+  }
+  .topbar {
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 8px;
+  }
+  .topr {
+    margin-left: auto;
+  }
+  .topmid {
+    order: 10;
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+  .topmid .search {
+    max-width: none;
+  }
+  /* The globe hint collides with the legend and Ask AI at this width. */
+  .hint {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .app {
+    --edge: 14px;
+  }
+  .lstack {
+    width: 200px;
+  }
+}
+
+/* Chat sits just left of whichever right-hand panel is open (news rail or the
+   country panel), and narrows rather than running under the left column. */
+.app {
+  --rail-w: 354px;
+  --cpanel-w: 420px;
+  --lstack-w: 236px;
+}
+.app.has-country .chatw {
+  right: calc(var(--edge) + var(--cpanel-w) + var(--gap));
+}
+.app .chat-panel {
+  max-width: calc(100vw - 2 * var(--edge) - var(--lstack-w) - var(--rail-w) - 2 * var(--gap));
+}
+.app.has-country .chat-panel {
+  max-width: calc(100vw - 2 * var(--edge) - var(--lstack-w) - var(--cpanel-w) - 2 * var(--gap));
+}
+@media (max-width: 900px) {
+  .app {
+    --lstack-w: 200px;
+  }
+  .app .chat-panel,
+  .app.has-country .chat-panel {
+    max-width: calc(100vw - 28px);
+  }
+  .app.has-country .chatw {
+    right: 14px;
+  }
+}
+
+/* Smooth entry from the intro: the dashboard fades in as one piece instead of
+   the top bar, rail, legend and ticker popping in on separate delays, and the
+   panels below the top bar glide (rather than jump) when the alert ticker
+   arrives and pushes them down. */
+.app {
+  animation: appin 0.6s ease both;
+}
+@keyframes appin {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.app .topbar,
+.app .rail,
+.app .legend {
+  animation: none;
+}
+.alertticker {
+  animation: appin 0.4s ease both;
+}
+.lstack,
+.rail,
+.cpanel {
+  transition: top 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
 }

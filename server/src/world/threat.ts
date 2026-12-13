@@ -1,8 +1,10 @@
 // Neutral country threat scoring from recent headlines. Each headline is
 // matched against five signal families (armed conflict, terrorism, civil
 // unrest, humanitarian crisis, escalation); the recency-weighted share of
-// flagged coverage maps to a 0-100 threat score. Transparent keyword rules —
-// no LLM — so every score can be traced back to the headlines that drove it.
+// flagged coverage maps to a 0-100 threat score. Keyword rules nominate
+// candidates; when AI classification is on (world/classify.ts) the model's
+// category + severity replace the keyword guess for each headline it labels.
+// Every score still traces back to the headlines that drove it.
 import type { RawArticle } from '../types';
 
 export type ThreatCategory = 'conflict' | 'terror' | 'unrest' | 'crisis' | 'escalation';
@@ -14,6 +16,10 @@ export interface Headline {
   url: string;
   publishedMs: number;
   categories: ThreatCategory[];
+  /** Categories the keyword rules matched (the nomination for AI review). */
+  kw?: ThreatCategory[];
+  /** Set when the categories come from the AI classifier. */
+  ai?: { sev: 0 | 1 | 2 | 3; model: string };
 }
 
 export interface Threat {
@@ -23,7 +29,16 @@ export interface Threat {
   split: Record<ThreatCategory, number>;
   flagged: number;
   total: number;
+  /** How the flagged headlines were categorised. */
+  method: 'keywords' | 'ai' | 'mixed';
+  /** Flagged-by-keyword headlines the AI has labelled / still to label. */
+  aiLabeled: number;
+  aiPending: number;
+  aiModel: string | null;
 }
+
+// AI severity scales a headline's weight; severity 0 headlines are not flagged at all.
+const SEV_WEIGHT = [0, 0.45, 0.85, 1] as const;
 
 const rx = (words: string[]) =>
   new RegExp(`(^|[^a-z])(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'i');
@@ -106,7 +121,8 @@ export function toHeadlines(raw: RawArticle[]): Headline[] {
     const key = a.title.toLowerCase().slice(0, 80);
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ ...a, categories: classify(a.title) });
+    const cats = classify(a.title);
+    out.push({ ...a, categories: cats, kw: cats });
   }
   return out.sort((a, b) => b.publishedMs - a.publishedMs);
 }
@@ -117,12 +133,20 @@ export function scoreThreat(headlines: Headline[], now = Date.now()): Threat {
   let index = 0;
   let weightSum = 0;
   let flagged = 0;
+  let aiLabeled = 0;
+  let aiPending = 0;
+  let aiModel: string | null = null;
   for (const h of sample) {
     const r = recency(h.publishedMs, now);
     weightSum += r;
+    if (h.ai) {
+      aiLabeled += 1;
+      aiModel = h.ai.model;
+    } else if ((h.kw ?? h.categories).length) aiPending += 1;
     if (h.categories.length === 0) continue;
     flagged += 1;
-    const w = Math.max(...h.categories.map((c) => RULES.find((x) => x.cat === c)!.weight));
+    const sevW = h.ai ? SEV_WEIGHT[h.ai.sev] : 1;
+    const w = sevW * Math.max(...h.categories.map((c) => RULES.find((x) => x.cat === c)!.weight));
     // Several families in one headline (e.g. conflict + escalation) compound a little.
     index += r * w * (1 + 0.15 * (h.categories.length - 1));
     for (const c of h.categories) split[c] += r;
@@ -132,5 +156,6 @@ export function scoreThreat(headlines: Headline[], now = Date.now()): Threat {
   const ratio = index / denom;
   const score = Math.max(2, Math.min(98, Math.round(100 * (1 - Math.exp(-2.6 * ratio)))));
   for (const c of CATS) split[c] = Math.round((100 * split[c]) / Math.max(weightSum, 1));
-  return { score, level: levelFor(score), split, flagged, total: sample.length };
+  const method = aiLabeled === 0 ? 'keywords' : aiPending === 0 ? 'ai' : 'mixed';
+  return { score, level: levelFor(score), split, flagged, total: sample.length, method, aiLabeled, aiPending, aiModel };
 }

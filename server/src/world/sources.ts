@@ -61,6 +61,10 @@ async function sparql(query: string): Promise<SparqlRow[] | null> {
   return json?.results.bindings ?? null;
 }
 
+// Label languages, in order. Many people (e.g. new office-holders) only have a
+// "mul" (multilingual) label, so English alone can leave a bare Q-id as the name.
+const LABEL_LANGS = 'en,mul,de,fr,es,it,pt,nl,sv,pl,cs,hr,sl,ro,tr,id';
+
 const qid = (uri?: string) => (uri ? uri.split('/').pop()! : '');
 const img = (uri?: string) => (uri ? `${uri.replace(/^http:/, 'https:')}?width=120` : null);
 
@@ -80,6 +84,8 @@ export interface Chamber {
   seats: number | null;
   parties: Party[];
   wikidata: string;
+  /** Set when the country has no political parties in this chamber (curated list below). */
+  nonpartisan?: boolean;
 }
 export interface Government {
   system: string[];
@@ -108,7 +114,7 @@ async function fetchGovernment(iso3: string): Promise<Government | null> {
       OPTIONAL { ?c wdt:P1313 ?hogOffice }
       OPTIONAL { ?c wdt:P36 ?cap . OPTIONAL { ?cap wdt:P625 ?capCoord } }
       OPTIONAL { ?c wdt:P194 ?leg }
-      SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+      SERVICE wikibase:label { bd:serviceParam wikibase:language "${LABEL_LANGS}". }
     } LIMIT 60`);
   if (!base || base.length === 0) return null;
   const r0 = base[0];
@@ -135,6 +141,7 @@ async function fetchGovernment(iso3: string): Promise<Government | null> {
   if (legs.size) {
     const ids = [...legs.keys()].slice(0, 4);
     const chambers = await fetchChambers(ids);
+    if (NONPARTISAN.has(iso3)) for (const c of chambers) c.nonpartisan = true;
     // One listed body (e.g. "Austrian Parliament") names the whole thing; with
     // several (e.g. Bundestag + Bundesrat) they are the chambers themselves.
     const name = legs.size === 1 ? [...legs.values()][0] : 'Parliament';
@@ -151,6 +158,11 @@ async function fetchGovernment(iso3: string): Promise<Government | null> {
   };
 }
 
+// Countries whose national legislature has no political parties (parties are
+// banned or do not exist; members are appointed or stand as individuals).
+// Curated, because Wikidata has no reliable "nonpartisan legislature" flag.
+const NONPARTISAN = new Set(['SAU', 'ARE', 'OMN', 'QAT', 'KWT', 'BRN', 'SWZ', 'PLW', 'FSM', 'TUV', 'NRU']);
+
 async function fetchChambers(legIds: string[]): Promise<Chamber[]> {
   const values = legIds.map((id) => `wd:${id}`).join(' ');
   const pairs = legIds.map((id) => `(wd:${id} wd:${id})`).join(' ');
@@ -163,7 +175,7 @@ async function fetchChambers(legIds: string[]): Promise<Chamber[]> {
       UNION { VALUES (?leg ?ch) { ${pairs} } }
       OPTIONAL { ?ch wdt:P1342 ?seats }
       OPTIONAL { ?ch wdt:P31 ?lowerT . FILTER(?lowerT = wd:Q375928) BIND(true AS ?lower) }
-      SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+      SERVICE wikibase:label { bd:serviceParam wikibase:language "${LABEL_LANGS}". }
     }`);
   if (!rows) return [];
   const byId = new Map<string, Chamber & { lower: boolean; parent: string }>();
@@ -193,39 +205,90 @@ async function fetchChambers(legIds: string[]): Promise<Chamber[]> {
   return chambers;
 }
 
+const STALE_MS = 5.5 * 365 * 86400 * 1000;
+
 async function fetchParties(chamberId: string, total: number): Promise<Party[]> {
+  // Seat statements on each party (P1410) qualified with this chamber. Wikidata
+  // keeps every past term's count too, so pick the current one per party:
+  // deprecated statements are skipped; when statements name a legislative term
+  // (P2937), only the newest term counts; otherwise preferred rank wins, then
+  // the latest date.
   const rows = await sparql(`
-    SELECT ?party ?partyLabel ?seats ?color ?when ?end WHERE {
+    SELECT ?party ?partyLabel ?seats ?color ?when ?end ?rank ?term ?termStart WHERE {
       ?party p:P1410 ?st .
-      ?st ps:P1410 ?seats ; ?q wd:${chamberId} .
+      ?st ps:P1410 ?seats ; ?q wd:${chamberId} ; wikibase:rank ?rank .
+      FILTER(?rank != wikibase:DeprecatedRank)
       OPTIONAL { ?st pq:P585 ?t1 } OPTIONAL { ?st pq:P580 ?t2 }
       BIND(COALESCE(?t1, ?t2) AS ?when)
       OPTIONAL { ?st pq:P582 ?end }
+      OPTIONAL { ?st pq:P2937 ?term . OPTIONAL { ?term wdt:P580 ?termStart } }
       ?party wdt:P31/wdt:P279* wd:Q7278 .
       OPTIONAL { ?party wdt:P465 ?color }
-      SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+      SERVICE wikibase:label { bd:serviceParam wikibase:language "${LABEL_LANGS}". }
     }`);
   if (!rows) return [];
-  const latest = new Map<string, { name: string; seats: number; color: string; when: number }>();
-  for (const r of rows) {
-    if (r.end) continue;
-    const id = qid(r.party?.value);
-    const seats = Math.round(Number(r.seats?.value ?? 0));
-    const when = r.when ? Date.parse(r.when.value) || 0 : 0;
-    const prev = latest.get(id);
-    if (!prev || when > prev.when) {
-      latest.set(id, {
-        name: r.partyLabel?.value ?? '',
-        seats,
-        color: r.color ? `#${r.color.value}` : '',
-        when,
-      });
-    }
+  interface Stmt {
+    party: string;
+    name: string;
+    seats: number;
+    color: string;
+    when: number;
+    preferred: boolean;
+    term: string;
+    termStart: number;
   }
-  const parties = [...latest.values()].filter((p) => p.seats > 0).sort((a, b) => b.seats - a.seats);
-  const sum = parties.reduce((s, p) => s + p.seats, 0);
+  const stmts: Stmt[] = rows
+    .filter((r) => !r.end)
+    .map((r) => ({
+      party: qid(r.party?.value),
+      name: r.partyLabel?.value ?? '',
+      seats: Math.round(Number(r.seats?.value ?? 0)),
+      color: r.color ? `#${r.color.value}` : '',
+      when: r.when ? Date.parse(r.when.value) || 0 : 0,
+      preferred: (r.rank?.value ?? '').endsWith('PreferredRank'),
+      term: qid(r.term?.value),
+      termStart: r.termStart ? Date.parse(r.termStart.value) || 0 : 0,
+    }));
+
+  // Newest legislative term any statement names, if any do.
+  const current = stmts.reduce<Stmt | null>((b, s) => (s.term && (!b || s.termStart > b.termStart) ? s : b), null);
+  const better = (a: Stmt, b: Stmt) =>
+    Number(b.preferred) - Number(a.preferred) || b.when - a.when || b.termStart - a.termStart;
+
+  const byParty = new Map<string, Stmt[]>();
+  for (const st of stmts) byParty.set(st.party, [...(byParty.get(st.party) ?? []), st]);
+  const pick = (useTerm: boolean): Stmt[] => {
+    const out: Stmt[] = [];
+    for (const list of byParty.values()) {
+      let pool = list;
+      if (useTerm && current) {
+        const inTerm = list.filter((s) => s.term === current.term);
+        // A party with no statement for the current term only counts through a
+        // preferred, term-less statement that isn't dated before the term began.
+        pool = inTerm.length
+          ? inTerm
+          : list.filter((s) => s.preferred && !s.term && (!s.when || s.when >= current.termStart));
+      }
+      const best = [...pool].sort(better)[0];
+      if (best && best.seats > 0) out.push(best);
+    }
+    return out;
+  };
+
+  // Term-based selection where the data supports it, otherwise rank/date only.
   // Stale or partial data that doesn't add up to the chamber is worse than none.
-  if (sum < total * 0.6 || sum > total * 1.1) return [];
+  const sumOf = (ps: Stmt[]) => ps.reduce((n, p) => n + p.seats, 0);
+  const fits = (ps: Stmt[]) => sumOf(ps) >= total * 0.6 && sumOf(ps) <= total * 1.1;
+  const chosen = (current ? [pick(true), pick(false)] : [pick(false)]).find(fits);
+  if (!chosen) return [];
+  // When most of the dated seats are older than any normal legislative term,
+  // the figures are from a previous parliament that nobody has updated (e.g. the
+  // UK Commons still at its 2019 result). Undated statements don't count either way.
+  const dateOf = (p: Stmt) => Math.max(p.when, p.termStart);
+  const dated = chosen.filter((p) => dateOf(p) > 0);
+  const staleSeats = sumOf(dated.filter((p) => Date.now() - dateOf(p) > STALE_MS));
+  if (dated.length && staleSeats > sumOf(dated) / 2) return [];
+  const parties = [...chosen].sort((a, b) => b.seats - a.seats);
   return parties.map(({ name, seats, color }) => ({ name, seats, color }));
 }
 

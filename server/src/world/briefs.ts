@@ -29,9 +29,13 @@ export interface CountryBrief {
   developments: string[];
   outlook: string;
   watch: string[];
+  /** 'full' for countries in active conflict or high current interest; 'short' otherwise. */
+  depth: BriefDepth;
   generatedAt: number;
   lang: Lang;
 }
+
+export type BriefDepth = 'full' | 'short';
 
 const SYSTEM = (lang: Lang) =>
   [
@@ -143,12 +147,54 @@ export function startBriefs(): void {
 }
 
 // ---- country brief ------------------------------------------------------
-async function generateCountry(iso3: string, lang: Lang): Promise<CountryBrief | null> {
+// Full briefs (developments, outlook, indicators) cost several times a short one
+// and add little for a quiet country, so they are written only when the country
+// is in active conflict or drawing unusual attention right now:
+//   - threat level Elevated or higher (score >= 45), or
+//   - among the 15 highest threat scores, or
+//   - on the current world brief's watch list, or
+//   - among the 20 countries mentioned most across the last 24h of coverage.
+// Everything else gets a two-sentence brief.
+const FULL_SCORE = 45;
+const TOP_HOTSPOTS = 15;
+const TOP_MENTIONED = 20;
+
+let mentionCache: { at: number; top: Set<string> } | null = null;
+function mostMentioned(): Set<string> {
+  if (mentionCache && Date.now() - mentionCache.at < 10 * 60 * 1000) return mentionCache.top;
+  const counts = new Map<string, number>();
+  for (const i of feed({ limit: 400, sinceMs: Date.now() - 86400 * 1000 })) {
+    for (const c of i.countries) counts.set(c, (counts.get(c) ?? 0) + 1);
+  }
+  const top = new Set(
+    [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, TOP_MENTIONED)
+      .map(([c]) => c),
+  );
+  mentionCache = { at: Date.now(), top };
+  return top;
+}
+
+export async function briefDepth(iso3: string): Promise<BriefDepth> {
+  const score = pulseFor(iso3)?.threat.score ?? 0;
+  if (score >= FULL_SCORE) return 'full';
+  const hot = Object.entries(threatMap())
+    .sort((a, b) => b[1].score - a[1].score)
+    .slice(0, TOP_HOTSPOTS)
+    .map(([iso]) => iso);
+  if (hot.includes(iso3)) return 'full';
+  const world = await kvGet<WorldBrief>('brief:world:en');
+  if (world?.value.watch.some((w) => w.iso3 === iso3)) return 'full';
+  return mostMentioned().has(iso3) ? 'full' : 'short';
+}
+
+async function generateCountry(iso3: string, lang: Lang, depth: BriefDepth): Promise<CountryBrief | null> {
   const meta = BY_ISO3[iso3];
   const pulse = pulseFor(iso3);
   if (!meta || !pulse) return null;
   const gov = await getGovernment(iso3).catch(() => null);
-  const items = feed({ iso3, limit: 45, sinceMs: Date.now() - 4 * 86400 * 1000 });
+  const items = feed({ iso3, limit: depth === 'full' ? 45 : 15, sinceMs: Date.now() - 4 * 86400 * 1000 });
   const t = pulse.threat;
 
   const data = [
@@ -162,14 +208,20 @@ async function generateCountry(iso3: string, lang: Lang): Promise<CountryBrief |
     .filter(Boolean)
     .join('\n');
 
+  const keys =
+    depth === 'full'
+      ? [
+          '"headline" (one line, max 14 words),',
+          '"situation" (3-4 sentences: what is happening now),',
+          '"developments" (3-6 short bullet strings, the key recent developments),',
+          '"outlook" (2-3 sentences: what to expect next, hedged where uncertain),',
+          '"watch" (2-4 short bullet strings: indicators to watch).',
+        ]
+      : ['"headline" (one line, max 14 words),', '"situation" (at most 2 sentences: what is happening now).'];
   const prompt = [
     `Write a current-situation brief on ${meta.name} from the DATA below.`,
     'Return JSON with keys:',
-    '"headline" (one line, max 14 words),',
-    '"situation" (3-4 sentences: what is happening now),',
-    '"developments" (3-6 short bullet strings, the key recent developments),',
-    '"outlook" (2-3 sentences: what to expect next, hedged where uncertain),',
-    '"watch" (2-4 short bullet strings: indicators to watch).',
+    ...keys,
     '',
     'DATA:',
     data,
@@ -180,30 +232,35 @@ async function generateCountry(iso3: string, lang: Lang): Promise<CountryBrief |
       { role: 'system', content: SYSTEM(lang) },
       { role: 'user', content: prompt },
     ],
-    { json: true, maxTokens: 1100, temperature: 0.3 },
+    { json: true, maxTokens: depth === 'full' ? 1100 : 300, temperature: 0.3 },
   );
   const j = parseJsonObject<Partial<CountryBrief>>(text);
   if (!j?.situation || !j.headline) return null;
-  const list = (v: unknown) => (Array.isArray(v) ? v.map(String).filter(Boolean).slice(0, 6) : []);
+  const list = (v: unknown) => (depth === 'full' && Array.isArray(v) ? v.map(String).filter(Boolean).slice(0, 6) : []);
   return {
     headline: String(j.headline),
     situation: String(j.situation),
     developments: list(j.developments),
-    outlook: String(j.outlook ?? ''),
+    outlook: depth === 'full' ? String(j.outlook ?? '') : '',
     watch: list(j.watch),
+    depth,
     generatedAt: Date.now(),
     lang,
   };
 }
 
-/** Country brief, generated on first request and cached for 6h. */
+/** Country brief, generated on first request and cached for 6h. A cached short
+ *  brief is rewritten early when the country has since become a hotspot. */
 export async function getCountryBrief(iso3: string, lang: Lang): Promise<CountryBrief | null> {
   const key = `brief:${iso3}:${lang}`;
   const have = await kvGet<CountryBrief>(key);
-  if (have && Date.now() - have.value.generatedAt < TTL_MS) return have.value;
+  const depth = await briefDepth(iso3);
+  const cachedDepth = have?.value.depth ?? 'full'; // briefs from before depths were all full
+  const upgrade = depth === 'full' && cachedDepth === 'short';
+  if (have && !upgrade && Date.now() - have.value.generatedAt < TTL_MS) return have.value;
   if (!llmEnabled()) return have?.value ?? null;
   const b = await once(key, async () => {
-    const g = await generateCountry(iso3, lang);
+    const g = await generateCountry(iso3, lang, depth);
     if (g) await kvSet(key, g);
     return g;
   });

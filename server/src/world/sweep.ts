@@ -8,13 +8,14 @@ import { scoreThreat, toHeadlines, type Headline, type Threat } from './threat';
 import { getGovernment } from './sources';
 import { idle, onWake, whileActive } from '../activity';
 import { kvGet, kvSet } from './persist';
+import { enqueue, headlineKey, labelFor, onLabels } from './classify';
 
 // Requests are paced globally by the Google News limiter (providers/googleNews.ts);
 // this only sets how many countries are in flight at once.
 const SWEEP_CONCURRENCY = 4;
 const SWEEP_EVERY_MS = 45 * 60 * 1000;
 const WINDOW_DAYS = 3;
-const KEEP_HEADLINES = 30;
+const KEEP_HEADLINES = 40; // the full scoring sample, so AI labels can re-score it
 
 // Swept first so the first minute already shows the world's flashpoints.
 const HOTSPOTS = [
@@ -74,19 +75,51 @@ export function pulseFor(iso3: string): CountryPulse | undefined {
   return pulses.get(iso3);
 }
 
+/** Use the AI classifier's category + severity wherever it has labelled a headline. */
+function applyLabels(headlines: Headline[]): Headline[] {
+  for (const h of headlines) {
+    const l = labelFor(h.title);
+    if (l) {
+      h.categories = l.cats;
+      h.ai = { sev: l.sev, model: l.model };
+    }
+  }
+  return headlines;
+}
+
+/** Send keyword-flagged headlines without an AI label to the classifier. */
+function nominate(c: CountryMeta, headlines: Headline[]): void {
+  enqueue(
+    headlines.filter((h) => !h.ai && (h.kw ?? h.categories).length > 0),
+    c.name,
+  );
+}
+
 async function sweepCountry(c: CountryMeta): Promise<CountryPulse | null> {
   const raw = await fetchNews(newsQueryFor(c), WINDOW_DAYS);
   if (raw.length === 0) return null;
-  const headlines = toHeadlines(raw);
+  const headlines = applyLabels(toHeadlines(raw)).slice(0, KEEP_HEADLINES);
   const pulse: CountryPulse = {
     iso3: c.iso3,
     threat: scoreThreat(headlines),
-    headlines: headlines.slice(0, KEEP_HEADLINES),
+    headlines,
     updatedAt: Date.now(),
   };
   pulses.set(c.iso3, pulse);
+  nominate(c, headlines);
   return pulse;
 }
+
+// Re-score every country whose headlines just got AI labels.
+onLabels((keys) => {
+  const set = new Set(keys);
+  for (const p of pulses.values()) {
+    if (!p.headlines.some((h) => set.has(headlineKey(h.title)))) continue;
+    applyLabels(p.headlines);
+    p.threat = scoreThreat(p.headlines, p.updatedAt);
+  }
+  schedulePersist();
+});
 
 /** Fetch one country now (on-demand, e.g. a user opened it before the sweep reached it). */
 export async function ensurePulse(iso3: string, maxAgeMs = 60 * 60 * 1000): Promise<CountryPulse | undefined> {
@@ -170,7 +203,13 @@ function schedulePersist(): void {
 export async function restorePulses(): Promise<void> {
   const snap = await kvGet<{ savedAt: number; lastFull: number | null; pulses: CountryPulse[] }>(PULSES_KEY);
   if (!snap?.value?.pulses?.length) return;
-  for (const p of snap.value.pulses) if (BY_ISO3[p.iso3] && !pulses.has(p.iso3)) pulses.set(p.iso3, p);
+  for (const p of snap.value.pulses) {
+    if (!BY_ISO3[p.iso3] || pulses.has(p.iso3)) continue;
+    applyLabels(p.headlines);
+    p.threat = scoreThreat(p.headlines, p.updatedAt);
+    pulses.set(p.iso3, p);
+    nominate(BY_ISO3[p.iso3], p.headlines);
+  }
   lastFull = snap.value.lastFull ?? null;
   console.log(`[sweep] restored ${snap.value.pulses.length} countries from ${new Date(snap.value.savedAt).toISOString()}`);
 }

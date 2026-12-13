@@ -51,6 +51,11 @@ export interface Threat {
   split: Record<ThreatCategory, number>;
   flagged: number;
   total: number;
+  /** How flagged headlines were categorised: keyword rules, the AI classifier, or both so far. */
+  method?: 'keywords' | 'ai' | 'mixed';
+  aiLabeled?: number;
+  aiPending?: number;
+  aiModel?: string | null;
 }
 
 export interface Leader {
@@ -65,6 +70,7 @@ export interface Chamber {
   seats: number | null;
   parties: { name: string; seats: number; color: string }[];
   wikidata: string;
+  nonpartisan?: boolean;
 }
 
 export interface CountryProfile {
@@ -221,6 +227,8 @@ export interface CountryBrief {
   developments: string[];
   outlook: string;
   watch: string[];
+  /** 'short' for quiet countries: headline and two sentences only. */
+  depth?: 'full' | 'short';
   generatedAt: number;
   lang: 'en' | 'de';
 }

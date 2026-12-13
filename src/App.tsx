@@ -28,13 +28,18 @@ export function App() {
 
   return (
     <div
-      className={`app ${theme === 'navy' ? 'navy' : ''} ${alerts.length ? 'has-alerts' : ''}`}
+      className={`app ${theme === 'navy' ? 'navy' : ''} ${alerts.length ? 'has-alerts' : ''} ${panelIso3 ? 'has-country' : ''}`}
     >
       <div className="bgwash" />
 
       <TopBar />
       <AlertTicker />
-      <FilterBar />
+      {/* Left column: filters, live layers and (via a portal from Globe) the zoom controls. */}
+      <div className="lstack">
+        <FilterBar />
+        <LayersPanel />
+        <div id="zoom-slot" />
+      </div>
       <Globe />
       {mode === 'markets' ? <MarketsRail /> : <RightRail />}
       {mode === 'markets' && <TickerStrip />}
@@ -48,7 +53,6 @@ export function App() {
       <NewsModal />
       <MyListDrawer />
       <IntelligenceView />
-      <LayersPanel />
       <LayerDetail />
       <StockDetail />
     </div>

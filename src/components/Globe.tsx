@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as d3 from 'd3';
 import { useApp } from '../state/AppContext';
 import { useWorld } from '../state/WorldContext';
@@ -570,6 +571,11 @@ export function Globe() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panelIso3]);
 
+  // The zoom controls render into the app's left column (#zoom-slot) so they
+  // stack under the other panels instead of floating at a fixed offset.
+  const [zoomSlot, setZoomSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => setZoomSlot(document.getElementById('zoom-slot')), []);
+
   const zoomBy = (factor: number) => {
     const g = inst.current;
     if (!g) return;
@@ -601,17 +607,21 @@ export function Globe() {
         </div>
         <div className="tipt" ref={tipSubRef} />
       </div>
-      <div className="gctl glass">
-        <button onClick={() => zoomBy(1.6)} aria-label="Zoom in">
-          +
-        </button>
-        <button onClick={() => zoomBy(1 / 1.6)} aria-label="Zoom out">
-          −
-        </button>
-        <button onClick={resetView} aria-label="Reset zoom" className="gctl-reset">
-          ⟲
-        </button>
-      </div>
+      {zoomSlot &&
+        createPortal(
+          <div className="gctl glass">
+            <button onClick={() => zoomBy(1.6)} aria-label="Zoom in">
+              +
+            </button>
+            <button onClick={() => zoomBy(1 / 1.6)} aria-label="Zoom out">
+              −
+            </button>
+            <button onClick={resetView} aria-label="Reset zoom" className="gctl-reset">
+              ⟲
+            </button>
+          </div>,
+          zoomSlot,
+        )}
       <div className="hint">
         {t('globe.hint')}
       </div>

@@ -1,46 +1,20 @@
-// Activity gate for Railway's sleep mode. Railway sleeps a service after 10
-// minutes with no outbound traffic, so background jobs (news, Telegram,
-// markets, map layers, AI briefs) only run while someone has used the site in
-// the last IDLE_MS. The first request after a quiet spell wakes them again.
-const IDLE_MS = 8 * 60 * 1000;
+// Background-job scheduling helpers.
+//
+// The app runs always-on (Railway sleep mode is off), so background jobs —
+// news, threat sweep, Telegram, markets, map layers, AI briefs — run on their
+// schedules whether or not anyone is on the site. These helpers used to pause
+// jobs after 8 idle minutes so Railway could sleep the app; that gate has been
+// removed. The API is kept so callers stay unchanged.
 
-let last = Date.now();
-const wakers: (() => void)[] = [];
+/** Never idle: jobs always run. */
+export const idle = (): boolean => false;
 
-export const idle = (): boolean => Date.now() - last > IDLE_MS;
-
-/** Record a visitor request; fires wake handlers when coming out of idle. */
-export function touch(): void {
-  const wasIdle = idle();
-  last = Date.now();
-  if (wasIdle) {
-    console.log('[activity] visitor back — resuming background jobs');
-    for (const w of wakers) {
-      try {
-        w();
-      } catch (err) {
-        console.error('[activity] wake handler failed', err);
-      }
-    }
-  }
-}
-
-/** setInterval that skips ticks while the site is idle. */
+/** setInterval for a background job. */
 export function whileActive(fn: () => unknown, ms: number): ReturnType<typeof setInterval> {
-  return setInterval(() => {
-    if (!idle()) fn();
-  }, ms);
+  return setInterval(fn, ms);
 }
 
-/** Run when the first visitor arrives after an idle spell. */
-export function onWake(fn: () => void): void {
-  wakers.push(fn);
+/** Formerly ran when a visitor arrived after an idle spell; jobs never pause now. */
+export function onWake(_fn: () => void): void {
+  /* no-op */
 }
-
-let announced = false;
-setInterval(() => {
-  if (idle() && !announced) {
-    announced = true;
-    console.log('[activity] no visitors for 8 min — background jobs paused (Railway can sleep the app)');
-  } else if (!idle()) announced = false;
-}, 60 * 1000).unref();

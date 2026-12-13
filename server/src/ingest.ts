@@ -34,6 +34,7 @@ import { onWake, whileActive } from './activity';
 import { BY_ISO3 } from './world/countryIndex';
 import { tagCountries } from './world/geotag';
 import { kvGet, kvSet } from './world/persist';
+import { classifyStatus } from './world/classify';
 
 const PER_COUNTRY = 6;
 const TOTAL_CAP = 80;
@@ -586,7 +587,7 @@ export function getStatus() {
     economics: status.economics,
     gdelt: status.gdelt,
     policy: status.policy,
-    llm: { ...status.llm, ...llmInfo() },
+    llm: { ...status.llm, ...llmInfo(), threatClassifier: classifyStatus() },
     updatedAt: cache.updatedAt,
     restoredAt,
     refreshing,
