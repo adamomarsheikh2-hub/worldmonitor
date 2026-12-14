@@ -276,15 +276,20 @@ export function CountryPanel() {
   );
 }
 
+/** Office label, marked when the holder is acting / interim. */
+function useOffice() {
+  const { t: tr } = useLang();
+  return (l: Leader) => (l.acting ? tr('cp.acting', { office: l.office }) : l.office);
+}
+
 function LeaderChip({ l }: { l: Leader }) {
+  const office = useOffice();
   return (
-    <a className="cp-leader" href={`https://www.wikidata.org/wiki/${l.wikidata}`} target="_blank" rel="noreferrer">
+    <a className="cp-leader" href={`https://www.wikidata.org/wiki/${l.wikidata}`} target="_blank" rel="noopener noreferrer">
       {l.photo ? <img src={l.photo} alt="" loading="lazy" /> : <span className="cp-leader-ph">{l.name[0]}</span>}
       <span>
         <span className="cp-leader-n">{l.name}</span>
-        <span className="cp-leader-r">
-          {l.office}
-        </span>
+        <span className={`cp-leader-r${l.acting ? ' acting' : ''}`}>{office(l)}</span>
       </span>
     </a>
   );
@@ -438,13 +443,14 @@ function Government({ p, pending }: { p: CountryProfile; pending: boolean }) {
 }
 
 function LeaderCard({ l, role }: { l: Leader; role: string }) {
+  const office = useOffice();
   return (
-    <a className="cp-lcard" href={`https://www.wikidata.org/wiki/${l.wikidata}`} target="_blank" rel="noreferrer">
+    <a className="cp-lcard" href={`https://www.wikidata.org/wiki/${l.wikidata}`} target="_blank" rel="noopener noreferrer">
       {l.photo ? <img src={l.photo} alt="" loading="lazy" /> : <span className="cp-leader-ph">{l.name[0]}</span>}
       <span>
         <span className="cp-lcard-r">{role.toUpperCase()}</span>
         <span className="cp-lcard-n">{l.name}</span>
-        <span className="cp-lcard-o">{l.office}</span>
+        <span className={`cp-lcard-o${l.acting ? ' acting' : ''}`}>{office(l)}</span>
       </span>
       <span className="cp-ext">↗</span>
     </a>

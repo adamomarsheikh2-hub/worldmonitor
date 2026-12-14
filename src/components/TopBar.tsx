@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
@@ -18,6 +18,9 @@ export function TopBar() {
   const { t, lang, setLang } = useLang();
   const clock = useClock();
   const navigate = useNavigate();
+  // Phones: the search box hides behind a button and opens over the second row.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   // Enter in the search box opens the best-matching country (English or German name).
   const openBestMatch = () => {
@@ -30,6 +33,7 @@ export function TopBar() {
     if (hit) {
       openPanel(hit.iso3);
       setQuery('');
+      setSearchOpen(false);
     }
   };
 
@@ -39,7 +43,7 @@ export function TopBar() {
   );
 
   return (
-    <header className="topbar glass">
+    <header className={`topbar glass${searchOpen ? ' search-open' : ''}`}>
       <div
         className="wm"
         onClick={() => navigate('/')}
@@ -65,17 +69,49 @@ export function TopBar() {
       </div>
 
       <div className="topmid">
+        <button
+          type="button"
+          className="searchbtn"
+          aria-label={t('top.searchShort')}
+          aria-expanded={searchOpen}
+          onClick={() => {
+            setSearchOpen(true);
+            setTimeout(() => searchRef.current?.focus(), 0);
+          }}
+        >
+          <SearchIcon />
+        </button>
         <label className="search">
           <SearchIcon />
           <input
+            ref={searchRef}
             type="text"
-            placeholder={t('top.search')}
+            placeholder={t('top.searchPh')}
+            aria-label={t('top.searchPh')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') openBestMatch();
+              if (e.key === 'Escape') setSearchOpen(false);
+            }}
+            onBlur={() => {
+              if (!query.trim()) setSearchOpen(false);
             }}
           />
+          {searchOpen && (
+            <button
+              type="button"
+              className="searchclose"
+              aria-label={t('cp.close')}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setQuery('');
+                setSearchOpen(false);
+              }}
+            >
+              ×
+            </button>
+          )}
         </label>
         <div className="rsel">
           <select value={region} onChange={(e) => setRegion(e.target.value)}>
@@ -87,9 +123,14 @@ export function TopBar() {
           </select>
         </div>
         <HealthStatus />
-        <button className="themebtn" onClick={toggleTheme}>
+        <button
+          className="themebtn"
+          onClick={toggleTheme}
+          title={theme === 'navy' ? t('top.dark') : t('top.light')}
+          aria-label={theme === 'navy' ? t('top.dark') : t('top.light')}
+        >
           <span className="themesw" />
-          {theme === 'navy' ? t('top.dark') : t('top.light')}
+          <span className="themetxt">{theme === 'navy' ? t('top.dark') : t('top.light')}</span>
         </button>
         <div className="langsw" role="group" aria-label="Language">
           {(['en', 'de'] as const).map((l) => (
@@ -105,13 +146,18 @@ export function TopBar() {
           <span className="term-live-dot" />
           {t('top.terminal')} ↗
         </a>
-        <button className="intelbtn" onClick={openIntel} title="Intelligence: WFVI index, alerts, policy passage">
-          {t('top.intel')}
+        <button className="intelbtn" onClick={openIntel} title={t('top.intel')}
+          aria-label={`${t('top.intel')}${alerts.length ? ` (${alerts.length})` : ''}`}
+        >
+          <span className="inteltxt">{t('top.intel')}</span>
+          <span className="intelic" aria-hidden>
+            ◎
+          </span>
           {alerts.length > 0 && <span className="intelcount">{alerts.length}</span>}
         </button>
-        <button className="listbtn" onClick={openList}>
+        <button className="listbtn" onClick={openList} aria-label={t('top.list')}>
           <BookmarkIcon />
-          {t('top.list')}
+          <span className="listtxt">{t('top.list')}</span>
           {markCount > 0 && <span className="listcount">{markCount}</span>}
         </button>
         <div className="tdiv" />

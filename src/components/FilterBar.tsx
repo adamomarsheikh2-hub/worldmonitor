@@ -4,6 +4,7 @@ import { SIGNAL_FILTERS } from '../data/uaeData';
 import { anyConstraint, matchNews } from '../lib/filters';
 import { useData } from '../state/DataContext';
 import { useWorld } from '../state/WorldContext';
+import { useLang, type StringKey } from '../i18n';
 
 const LS_OPEN = 'wmLensOpen';
 
@@ -11,8 +12,11 @@ const LS_OPEN = 'wmLensOpen';
 // open/closed choice is remembered). The header shows how many are active.
 export function FilterBar() {
   const { filters, toggleFilter, clearFilters, query, region } = useApp();
+  const { t } = useLang();
   const [open, setOpen] = useState(() => {
     try {
+      // Short or narrow screens start collapsed so the lens never covers the globe or Live Layers.
+      if (window.matchMedia('(max-height: 860px), (max-width: 900px)').matches) return false;
       return localStorage.getItem(LS_OPEN) === '1';
     } catch {
       return false;
@@ -43,15 +47,15 @@ export function FilterBar() {
   return (
     <div className="lyr glass lens">
       <button className="lyr-hd" onClick={toggleOpen} aria-expanded={open} aria-controls="lens-list">
-        <span>Signal Lens</span>
+        <span>{t('lens.title')}</span>
         {active > 0 && <span className="lyr-n">{active}</span>}
         <span className="lyr-caret">{open ? '▾' : '▸'}</span>
       </button>
       {open && (
         <div className="lens-list" id="lens-list">
           <div className="lens-note">
-            Filters the Business &amp; Markets news list
-            {showClear ? ` · ${matching} of ${news.length} stories match` : ''}
+            {t('lens.note')}
+            {showClear ? ` · ${t('lens.match', { m: matching, n: news.length })}` : ''}
           </div>
           {SIGNAL_FILTERS.map((f) => (
             <button
@@ -61,12 +65,12 @@ export function FilterBar() {
               aria-pressed={!!filters[f.key]}
             >
               <span className="fdotk" />
-              {f.short}
+              {t(`lens.${f.key}` as StringKey)}
             </button>
           ))}
           {showClear && (
             <button className="fclear" onClick={clearFilters}>
-              Clear
+              {t('lens.clear')}
             </button>
           )}
         </div>

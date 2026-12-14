@@ -99,7 +99,7 @@ diplomacy-heavy coverage diluted wars) and credited attacks only to the country 
   - Verified deaths (up to 40) outweigh headline volume (up to 35): English-language coverage is
     uneven (Colombia or Kuwait get far more wire copies than Ethiopia or Burkina Faso).
   - *Ceasefires & talks* (down to −6) — truce, ceasefire and talks reporting, only where there is fighting.
-  - *UCDP war floor* — state-based deaths (located + abroad) annualised from the 90-day window of at
+  - *UCDP war floor* — state-based deaths (located + 0.6 × abroad) annualised from the 90-day window of at
     least 1,000/yr (UCDP's war threshold) plus a direct-attack report this week lift the score to at
     least 55, rising on a log scale to 85 at 30,000/yr; at least 100 deaths/yr in the country plus
     an attack report → at least 30. *Severe* is reserved for UCDP war-level violence: otherwise the
@@ -116,6 +116,13 @@ diplomacy-heavy coverage diluted wars) and credited attacks only to the country 
     key (UCDP's API needs a token); CC BY 4.0, cite UCDP. Gaza and West Bank events are moved from
     Israel to Palestine by location. A 90-day window ending more than 150 days ago is treated as
     missing (annual history is used). Rebuilt weekly.
+- **Safeguards on every story**, including those DeepSeek labelled: history, anniversaries, funding
+  and aid news, forecasts and threats, sport and denials don't count as events; running totals
+  ("killed 60,000 since 2021", "in the past 6 months") don't count as one event's toll; foiled or
+  alleged coups count low; nationality words ("Indian crew", "Chinese chef") and names containing a
+  place ("Indian Ocean", "Paris Hilton") don't select a country.
+- **Score messages** are sent as translatable keys (`lines`) next to the English text, so the panel
+  can show them in German.
 - **Not yet**: military aircraft and ships, cyber, Telegram corroboration, score smoothing, the
   global index.
 

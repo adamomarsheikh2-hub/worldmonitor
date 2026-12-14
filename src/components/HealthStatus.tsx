@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as api from '../services/api';
+import { useLang } from '../i18n';
 
 type Tone = 'ok' | 'warn' | 'down' | 'off';
 
@@ -15,6 +16,7 @@ function ago(ts: number | null): string {
 
 /** Top-bar source-health indicator, reflecting the last real ingest cycle. */
 export function HealthStatus() {
+  const { t } = useLang();
   const [status, setStatus] = useState<api.StatusResponse | null>(null);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -145,7 +147,7 @@ export function HealthStatus() {
         title={overallLabel}
         aria-label={`Source health: ${overallLabel}`}
       >
-        Sources
+        {t('top.sources')}
       </button>
       {open && (
         <div className="healthpop">

@@ -3,6 +3,7 @@
 // the LIVE ALERTS label opens the Intelligence dashboard.
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
+import { useLang } from '../i18n';
 
 const ALERT_COLOR: Record<string, string> = {
   Critical: '#ff2d55',
@@ -13,17 +14,26 @@ const ALERT_COLOR: Record<string, string> = {
 export function AlertTicker() {
   const { alerts } = useData();
   const { openIntel, selectCountry } = useApp();
+  const { t } = useLang();
   if (alerts.length === 0) return null;
 
   return (
     <div className="alertticker">
-      <button className="at-label" onClick={openIntel} title="Open the Intelligence dashboard">
-        LIVE ALERTS
+      <button className="at-label" onClick={openIntel} title={t('top.liveAlertsOpen')}>
+        {t('top.liveAlerts')}
       </button>
       <div className="at-scroll">
         <div className="at-track">
+          {/* The list runs twice for a seamless loop; the copy is hidden from assistive tech and the tab order. */}
           {[...alerts, ...alerts].map((a, i) => (
-            <button className="at-item" key={a.id + i} onClick={() => selectCountry(a.country)} title={`Focus ${a.country}`}>
+            <button
+              className="at-item"
+              key={a.id + i}
+              onClick={() => selectCountry(a.country)}
+              title={`Focus ${a.country}`}
+              aria-hidden={i >= alerts.length || undefined}
+              tabIndex={i >= alerts.length ? -1 : undefined}
+            >
               <span className="at-dot" style={{ background: ALERT_COLOR[a.level] }} />
               <strong>{a.country}</strong>
               <span className="at-lvl" style={{ color: ALERT_COLOR[a.level] }}>

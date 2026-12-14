@@ -41,7 +41,7 @@ export async function ingestItems(items: RawItem[], sourceType: SourceType, feed
     const clusterId = clusterFor(title, ts, now);
     const known = factsByCluster.get(clusterId);
     const byRule = classifyText(title);
-    const cls = known ? classifyFacts(known.facts) : byRule;
+    const cls = known ? classifyFacts(known.facts, title) : byRule;
     let countries = known?.facts.where.length ? known.facts.where : attribute(title, feedIso3);
     if (!countries.length) continue;
     countries = [...new Set(countries)];
@@ -80,9 +80,10 @@ export async function ingestItems(items: RawItem[], sourceType: SourceType, feed
 /** Apply extracted facts to every stored event of the story. */
 async function applyFacts(clusterId: string, x: Extracted): Promise<void> {
   factsByCluster.set(clusterId, { facts: x.facts, eventKey: x.eventKey });
-  const cls = classifyFacts(x.facts);
   const rows = await events().byCluster(clusterId);
   if (!rows.length) return;
+  // The headline keeps the keyword safeguards and tolls in play (rules.classifyFacts).
+  const cls = classifyFacts(x.facts, rows[0].title);
   const where = new Set(x.facts.where);
   await events().updateFacts(clusterId, { channel: cls.channel, severity: cls.severity, rule: cls.rule, facts: x.facts, eventKey: x.eventKey });
   if (where.size) {

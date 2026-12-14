@@ -26,7 +26,9 @@ import { BY_ISO3 } from '../world/countryIndex';
 import { kvGet, kvSet } from '../world/persist';
 
 const PAGE = 'https://ucdp.uu.se/downloads/';
-const KEY = 'baseline:ucdp:v3';
+// v4 adds stateAbroad; until it is built the v3 table stands in (abroad then counts in full).
+const KEY = 'baseline:ucdp:v4';
+const PREV_KEY = 'baseline:ucdp:v3';
 const RECENT_DAYS = 90;
 const TTL = 7 * 86400000;
 const FULL_DEATHS = 10000;
@@ -39,6 +41,8 @@ export interface RecentViolence {
   abroad: number;
   /** State-based (type 1) deaths, located + abroad. */
   stateBased: number;
+  /** The abroad part of stateBased (the war floor credits it at a reduced weight, like the structural part). */
+  stateAbroad?: number;
   /** Window covered, inclusive (YYYY-MM-DD). */
   from: string;
   to: string;
@@ -269,7 +273,7 @@ async function build(): Promise<Table | null> {
   const recentBy = new Map<string, RecentViolence>();
   if (firstDate && firstDate <= winFrom) {
     const rv = (iso: string) =>
-      recentBy.get(iso) ?? recentBy.set(iso, { located: 0, abroad: 0, stateBased: 0, from: winFrom, to: lastDate }).get(iso)!;
+      recentBy.get(iso) ?? recentBy.set(iso, { located: 0, abroad: 0, stateBased: 0, stateAbroad: 0, from: winFrom, to: lastDate }).get(iso)!;
     for (const e of evs) {
       if (e.date < winFrom) continue;
       const here = rv(e.iso);
@@ -279,7 +283,10 @@ async function build(): Promise<Table | null> {
       for (const g of e.govs) {
         const there = rv(g);
         there.abroad += e.deaths / e.govs.length;
-        if (e.state) there.stateBased += e.deaths / e.govs.length;
+        if (e.state) {
+          there.stateBased += e.deaths / e.govs.length;
+          there.stateAbroad = (there.stateAbroad ?? 0) + e.deaths / e.govs.length;
+        }
       }
     }
   }
@@ -312,8 +319,14 @@ async function build(): Promise<Table | null> {
 }
 
 function recentOf(r: RecentViolence | undefined, from: string, to: string): RecentViolence {
-  const x = r ?? { located: 0, abroad: 0, stateBased: 0, from, to };
-  return { ...x, located: Math.round(x.located), abroad: Math.round(x.abroad), stateBased: Math.round(x.stateBased) };
+  const x = r ?? { located: 0, abroad: 0, stateBased: 0, stateAbroad: 0, from, to };
+  return {
+    ...x,
+    located: Math.round(x.located),
+    abroad: Math.round(x.abroad),
+    stateBased: Math.round(x.stateBased),
+    stateAbroad: Math.round(x.stateAbroad ?? 0),
+  };
 }
 
 /** Loads the cached table at once; rebuilds in the background when older than a week. */
@@ -321,7 +334,10 @@ export async function loadConflictHistory(): Promise<void> {
   const cached = await kvGet<Table>(KEY);
   if (cached?.value) table = cached.value;
   if (cached && Date.now() - cached.updatedAt < TTL) return;
-  void rebuild(!!cached);
+  // First boot on a new table version: serve the previous one while rebuilding.
+  const prev = cached ? null : await kvGet<Table>(PREV_KEY);
+  if (prev?.value) table = prev.value;
+  void rebuild(!!cached || !!prev?.value);
 }
 
 let building = false;

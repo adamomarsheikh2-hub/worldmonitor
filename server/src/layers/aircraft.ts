@@ -9,7 +9,23 @@ let ok = false;
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+// adsb.lol's keyless limit is ~500 requests/day per IP. Poll every 4 minutes
+// (360/day) and back off exponentially on 429, honouring Retry-After.
+const POLL_MS = 4 * 60 * 1000;
+const MAX_BACKOFF_MS = 6 * 3600 * 1000;
+let backoffMs = 0;
+let backoffUntil = 0;
+
+function retryAfterMs(h: string | null): number {
+  if (!h) return 0;
+  const s = Number(h);
+  if (Number.isFinite(s)) return Math.max(0, s * 1000);
+  const t = Date.parse(h);
+  return Number.isFinite(t) ? Math.max(0, t - Date.now()) : 0;
+}
+
 async function refresh(): Promise<void> {
+  if (Date.now() < backoffUntil) return;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000);
   try {
@@ -17,7 +33,15 @@ async function refresh(): Promise<void> {
       signal: controller.signal,
       headers: { 'User-Agent': 'worldmonitor/1.0 (open-source dashboard)' },
     });
+    if (res.status === 429) {
+      await res.body?.cancel().catch(() => {});
+      backoffMs = Math.min(MAX_BACKOFF_MS, backoffMs ? backoffMs * 2 : POLL_MS * 2);
+      const wait = Math.min(MAX_BACKOFF_MS, Math.max(backoffMs, retryAfterMs(res.headers.get('retry-after'))));
+      backoffUntil = Date.now() + wait;
+      throw new Error(`http 429 — backing off ${Math.round(wait / 60000)} min`);
+    }
     if (!res.ok) throw new Error(`http ${res.status}`);
+    backoffMs = 0;
     const j = (await res.json()) as { ac?: Record<string, unknown>[] };
     const next: AircraftRow[] = [];
     for (const a of j.ac ?? []) {
@@ -51,7 +75,7 @@ async function refresh(): Promise<void> {
 
 export function startAircraft(): void {
   refresh();
-  whileActive(refresh, 90 * 1000);
+  whileActive(refresh, POLL_MS);
   onWake(refresh);
 }
 

@@ -13,7 +13,8 @@ const W_STABILITY = 0.6;
 const W_CONFLICT = 0.4;
 
 const URL = 'https://api.worldbank.org/v2/country/all/indicator/GOV_WGI_PV.EST?format=json&per_page=400&mrnev=1';
-const KEY = 'baseline:wgi-pv:v1';
+// v2: v1 tables were built before legacy rows were skipped (Syria read +1.00).
+const KEY = 'baseline:wgi-pv:v2';
 const TTL = 7 * 86400000;
 
 export interface Baseline {
@@ -65,10 +66,17 @@ async function fetchTable(): Promise<Record<string, Baseline> | null> {
   try {
     const res = await fetch(URL, { signal: ctrl.signal });
     if (!res.ok) return null;
-    const j = (await res.json()) as [unknown, { countryiso3code: string; value: number | null; date: string }[]];
+    const j = (await res.json()) as [unknown, { country?: { id?: string }; countryiso3code: string; value: number | null; date: string }[]];
     const out: Record<string, Baseline> = {};
     for (const r of j[1] ?? []) {
-      if (!r.countryiso3code || r.value == null) continue;
+      // Legacy and non-member rows ("Taiwan, China", "Netherlands Antilles")
+      // have no World Bank country id but borrow a real-looking ISO3 code
+      // (Taiwan is tagged SYR, the Antilles NLD) and would overwrite the real
+      // country. Only rows with a country id count; a later row replaces an
+      // earlier one for the same code only when it is newer.
+      if (!r.country?.id || !r.countryiso3code || r.value == null) continue;
+      const prev = out[r.countryiso3code];
+      if (prev && Number(r.date) <= Number(prev.year)) continue;
       const value = Math.max(0, Math.min(100, ((2.5 - r.value) / 5) * 100));
       out[r.countryiso3code] = { value: Math.round(value * 10) / 10, pv: r.value, year: r.date };
     }

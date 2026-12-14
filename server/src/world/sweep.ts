@@ -7,10 +7,11 @@ import { fetchNews, isJunkHeadline } from '../providers/googleNews';
 import { BY_ISO3, TRACKED, newsQueryFor, type CountryMeta } from './countryIndex';
 import { scoreThreat, toHeadlines, type Headline, type Threat } from './threat';
 import { getGovernment } from './sources';
+import { tagCountries } from './geotag';
 import { idle, onWake, whileActive } from '../activity';
 import { kvGet, kvSet } from './persist';
 import { ingestItems } from '../scoring/pipeline';
-import { bindScores, scoreFor, type CountryScore } from '../scoring/scorer';
+import { BANDS, bindScores, scoreFor, type CountryScore } from '../scoring/scorer';
 
 // Requests are paced globally by the Google News limiter (providers/googleNews.ts);
 // this only sets how many countries are in flight at once.
@@ -18,6 +19,20 @@ const SWEEP_CONCURRENCY = 4;
 const SWEEP_EVERY_MS = 45 * 60 * 1000;
 const WINDOW_DAYS = 3;
 const KEEP_HEADLINES = 40; // kept on the pulse for the feed and briefs
+const MIN_HEADLINE_WORDS = 4; // "Sudan", "Benin news" are not headlines
+
+/**
+ * True when a search hit belongs on this country's news tab. The Google News
+ * search for a name also returns other places that contain it ("Sudan" finds
+ * South Sudan, "Benin" finds Benin City in Nigeria) and bare-name stubs: a
+ * headline naming countries but not this one, or under four words, is left
+ * out. Only the displayed list is filtered; ingest still gets every item.
+ */
+export function headlineForCountry(title: string, iso3: string): boolean {
+  if (title.trim().split(/\s+/).length < MIN_HEADLINE_WORDS) return false;
+  const named = tagCountries(title);
+  return named.length === 0 || named.includes(iso3);
+}
 
 // Swept first so the first minute already shows the world's flashpoints.
 const HOTSPOTS = [
@@ -106,7 +121,9 @@ async function sweepCountry(c: CountryMeta): Promise<CountryPulse | null> {
   if (raw.length === 0) return null;
   // Betting, esports, squad lists, cruise/food filler never reach the country
   // feed (the events table below still gets every item, as before).
-  const headlines = toHeadlines(raw.filter((a) => !isJunkHeadline(a.title, a.source))).slice(0, KEEP_HEADLINES);
+  const headlines = toHeadlines(
+    raw.filter((a) => !isJunkHeadline(a.title, a.source) && headlineForCountry(a.title, c.iso3)),
+  ).slice(0, KEEP_HEADLINES);
   try {
     await ingestItems(
       raw.map((a) => ({ title: a.title, url: a.url, source: a.source, publishedMs: a.publishedMs })),
@@ -215,7 +232,9 @@ export async function restorePulses(): Promise<void> {
     // Saved headlines carry the categories of the classifier that saved them:
     // re-run today's rules (and junk filter) so old mislabels don't come back.
     const saved = new Map((p.headlines ?? []).map((h) => [h.url || h.title, h]));
-    p.headlines = toHeadlines((p.headlines ?? []).filter((h) => !isJunkHeadline(h.title, h.source))).map((h) => {
+    p.headlines = toHeadlines(
+      (p.headlines ?? []).filter((h) => !isJunkHeadline(h.title, h.source) && headlineForCountry(h.title, p.iso3)),
+    ).map((h) => {
       const old = saved.get(h.url || h.title);
       // Keep categories set by something other than the keyword rules.
       return old?.kw && old.kw.join() !== old.categories.join() ? { ...h, categories: old.categories } : h;
@@ -238,7 +257,9 @@ export function startSweep(): void {
 const avg = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0);
 
 export function worldTension(): WorldTension {
-  const all = [...pulses.values()];
+  // Only tracked countries: restored snapshots can hold pulses for others.
+  const tracked = new Set(TRACKED.map((c) => c.iso3));
+  const all = [...pulses.values()].filter((p) => tracked.has(p.iso3));
   const ranked = all
     .map((p) => ({
       iso3: p.iso3,
@@ -254,13 +275,17 @@ export function worldTension(): WorldTension {
     : 0;
   const gp = ranked.filter((d) => GREAT_POWERS.includes(d.iso3));
   const gpFriction = avg(gp.map((d) => d.score));
-  const hotspots = ranked.filter((d) => d.score >= 65).length;
+  // A hotspot is a country in the High or Severe band (threat-v2 bands).
+  const isHotspot = (d: { score: number }) => d.score >= BANDS.High;
+  const hotspots = ranked.filter(isHotspot).length;
   const breadth = Math.min(100, (hotspots / Math.max(ranked.length, 1)) * 400);
 
   const score = ranked.length
     ? Math.round(0.6 * conflictLoad + 0.25 * gpFriction + 0.15 * breadth)
     : 0;
-  const level: WorldTension['level'] = score >= 80 ? 5 : score >= 65 ? 4 : score >= 50 ? 3 : score >= 35 ? 2 : 1;
+  // Same cut points as the country bands, so "High" means the same everywhere.
+  const level: WorldTension['level'] =
+    score >= BANDS.Severe ? 5 : score >= BANDS.High ? 4 : score >= BANDS.Elevated ? 3 : score >= BANDS.Guarded ? 2 : 1;
   const label = (['Low', 'Guarded', 'Elevated', 'High', 'Critical'] as const)[level - 1];
 
   return {
@@ -287,11 +312,12 @@ export function worldTension(): WorldTension {
         label: 'Breadth of instability',
         value: Math.round(breadth),
         detail: `${hotspots} countries at High or Severe threat right now.`,
-        drivers: ranked.filter((d) => d.score >= 65).slice(0, 12),
+        drivers: ranked.filter(isHotspot).slice(0, 12),
       },
     ],
     hotspots,
-    coverage: { swept: pulses.size, total: TRACKED.length },
+    // Swept = tracked countries actually fetched (score-only pulses have updatedAt 0).
+    coverage: { swept: all.filter((p) => p.updatedAt > 0).length, total: TRACKED.length },
     updatedAt: lastFull ?? (all.length ? Math.max(...all.map((p) => p.updatedAt)) : null),
   };
 }

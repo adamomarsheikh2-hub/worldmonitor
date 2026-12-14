@@ -83,6 +83,8 @@ export interface Leader {
   office: string;
   photo: string | null;
   wikidata: string;
+  /** Holds the office in an acting / interim capacity. */
+  acting?: boolean;
 }
 export interface Party {
   name: string;
@@ -114,14 +116,14 @@ function parsePoint(wkt?: string): { lat: number; lon: number } | null {
 async function fetchGovernment(iso3: string): Promise<Government | null> {
   const iso = iso3.replace(/[^A-Z]/g, '');
   const base = await sparql(`
-    SELECT ?c ?govLabel ?hos ?hosLabel ?hosImg ?hosOfficeLabel ?hog ?hogLabel ?hogImg ?hogOfficeLabel
+    SELECT ?c ?govLabel ?hos ?hosLabel ?hosImg ?hosOffice ?hosOfficeLabel ?hosOwn ?hog ?hogLabel ?hogImg ?hogOffice ?hogOfficeLabel ?hogOwn
            ?capLabel ?capCoord ?leg ?legLabel WHERE {
       ?c wdt:P298 "${iso}" .
       OPTIONAL { ?c p:P122 ?govSt . ?govSt ps:P122 ?gov . FILTER NOT EXISTS { ?govSt pq:P582 ?govEnd } }
       OPTIONAL { ?c wdt:P35 ?hos . OPTIONAL { ?hos wdt:P18 ?hosImg } }
-      OPTIONAL { ?c wdt:P1906 ?hosOffice }
+      OPTIONAL { ?c wdt:P1906 ?hosOffice . BIND(EXISTS { ?hosOffice wdt:P1001|wdt:P17 ?c } AS ?hosOwn) }
       OPTIONAL { ?c wdt:P6 ?hog . OPTIONAL { ?hog wdt:P18 ?hogImg } }
-      OPTIONAL { ?c wdt:P1313 ?hogOffice }
+      OPTIONAL { ?c wdt:P1313 ?hogOffice . BIND(EXISTS { ?hogOffice wdt:P1001|wdt:P17 ?c } AS ?hogOwn) }
       OPTIONAL { ?c wdt:P36 ?cap . OPTIONAL { ?cap wdt:P625 ?capCoord } }
       OPTIONAL { ?c wdt:P194 ?leg }
       SERVICE wikibase:label { bd:serviceParam wikibase:language "${LABEL_LANGS}". }
@@ -130,15 +132,32 @@ async function fetchGovernment(iso3: string): Promise<Government | null> {
   const r0 = base[0];
   const system = [...new Set(base.map((r) => r.govLabel?.value).filter(Boolean) as string[])].slice(0, 3);
 
-  const leader = (k: 'hos' | 'hog'): Leader | null => {
+  // Fallback when the statement-level lookup fails: the country's best-rank value.
+  const truthy = (k: 'hos' | 'hog'): Leader | null => {
     const r = base.find((x) => x[k]);
     if (!r) return null;
+    const office = r[`${k}OfficeLabel`]?.value ?? (k === 'hos' ? 'Head of state' : 'Head of government');
     return {
       name: r[`${k}Label`]?.value ?? '',
-      office: r[`${k}OfficeLabel`]?.value ?? (k === 'hos' ? 'Head of state' : 'Head of government'),
+      office,
       photo: img(base.find((x) => x[k]?.value === r[k]?.value && x[`${k}Img`])?.[`${k}Img`]?.value),
       wikidata: qid(r[k]?.value),
+      ...(ACTING_LABEL.test(office) ? { acting: true } : {}),
     };
+  };
+  const offices = {
+    hos: base.find((x) => x.hosOffice),
+    hog: base.find((x) => x.hogOffice),
+  };
+  const current = await fetchLeaders(qid(r0.c?.value), {
+    hos: offices.hos?.hosOwn?.value === 'true' ? qid(offices.hos.hosOffice?.value) : null,
+    hog: offices.hog?.hogOwn?.value === 'true' ? qid(offices.hog.hogOffice?.value) : null,
+  });
+  const leader = (k: 'hos' | 'hog'): Leader | null => {
+    const c = current?.[k];
+    if (!c) return truthy(k);
+    const office = offices[k]?.[`${k}OfficeLabel`]?.value ?? (k === 'hos' ? 'Head of state' : 'Head of government');
+    return { name: c.name, office, photo: c.photo, wikidata: c.id, ...(c.acting || ACTING_LABEL.test(office) ? { acting: true } : {}) };
   };
 
   const capRow = base.find((r) => r.capCoord) ?? base.find((r) => r.capLabel);
@@ -170,6 +189,127 @@ async function fetchGovernment(iso3: string): Promise<Government | null> {
   };
   if (partialGov) PARTIAL.add(gov);
   return gov;
+}
+
+// Wikidata's "acting" item, used as a qualifier value (P805 statement is
+// subject of, P1552 has characteristic, P5102 nature of statement).
+const ACTING = 'Q4676846';
+const ACTING_LABEL = /\b(?:acting|interim)\b/i;
+
+interface Holder {
+  id: string;
+  name: string;
+  photo: string | null;
+  start: number; // 0 = undated
+  preferred: boolean;
+  acting: boolean;
+}
+
+/**
+ * Current head of state / government. Countries' own P35/P6 statements go
+ * stale (Sudan's still names Abdalla Hamdok, preferred, no end date, from
+ * 2019), so the office's own officeholder (P1308) statements are read too.
+ * Country statement: preferred rank first, then the latest start. Office side:
+ * the latest dated start. Whichever started later wins. Ended statements and
+ * dead people never count. Uses the entity API (two small requests), not the
+ * query service: the equivalent SPARQL times out.
+ */
+type Claim = {
+  rank: string;
+  mainsnak: { datavalue?: { value: any } };
+  qualifiers?: Record<string, { datavalue?: { value: any } }[]>;
+};
+type Entity = { claims?: Record<string, Claim[]>; labels?: Record<string, { value: string }> };
+async function entities(ids: string[], props: string): Promise<Record<string, Entity> | null> {
+  const list = [...new Set(ids.filter(Boolean))];
+  if (!list.length) return {};
+  const url =
+    `https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=${props}` +
+    `&languages=${LABEL_LANGS.replace(/,/g, '|')}&ids=${list.slice(0, 50).join('|')}`;
+  const j = await getJson<{ entities?: Record<string, Entity> }>(url, {}, 15000);
+  return j?.entities ?? null;
+}
+const qualIds = (c: Claim, p: string) => (c.qualifiers?.[p] ?? []).map((q) => q.datavalue?.value?.id).filter(Boolean);
+const qualTime = (c: Claim, p: string) => {
+  const t = c.qualifiers?.[p]?.[0]?.datavalue?.value?.time as string | undefined;
+  return t ? Date.parse(t.replace(/^\+/, '').replace(/-00/g, '-01')) || 0 : 0;
+};
+
+async function fetchLeaders(
+  country: string,
+  office: { hos: string | null; hog: string | null },
+): Promise<Record<'hos' | 'hog', Holder | null> | null> {
+  if (!country) return null;
+  const top = await entities([country, office.hos ?? '', office.hog ?? ''], 'claims');
+  if (!top) return null;
+  type Cand = { id: string; start: number; preferred: boolean; acting: boolean };
+  const cands = (claims: Claim[] | undefined): Cand[] =>
+    (claims ?? [])
+      .filter((c) => c.rank !== 'deprecated' && !c.qualifiers?.P582 && c.mainsnak.datavalue?.value?.id)
+      .map((c) => ({
+        id: c.mainsnak.datavalue!.value.id as string,
+        start: qualTime(c, 'P580'),
+        preferred: c.rank === 'preferred',
+        acting: ['P805', 'P1552', 'P5102'].some((p) => qualIds(c, p).includes(ACTING)),
+      }));
+  const own = {
+    hos: cands(top[country]?.claims?.P35),
+    hog: cands(top[country]?.claims?.P6),
+  };
+  const held = {
+    hos: office.hos ? cands(top[office.hos]?.claims?.P1308) : [],
+    hog: office.hog ? cands(top[office.hog]?.claims?.P1308) : [],
+  };
+  // People whose own "position held" (P39) is the office, still open: often
+  // the only place a new holder appears (Sudan's PM since May 2025). A plain
+  // query per office is fast; joined with the rest it times out.
+  const offices = (['hos', 'hog'] as const).filter((k) => office[k]);
+  if (offices.length) {
+    const rows = await sparql(`
+      SELECT ?office ?p ?start ?rank ?acting WHERE {
+        VALUES ?office { ${offices.map((k) => `wd:${office[k]}`).join(' ')} }
+        ?p p:P39 ?st . ?st ps:P39 ?office ; wikibase:rank ?rank .
+        FILTER NOT EXISTS { ?st pq:P582 ?end }
+        OPTIONAL { ?st pq:P580 ?start }
+        OPTIONAL { ?st pq:P805|pq:P1552|pq:P5102 ?q . FILTER(?q = wd:${ACTING}) BIND(true AS ?acting) }
+      }`);
+    for (const r of rows ?? []) {
+      const k = offices.find((x) => office[x] === qid(r.office?.value));
+      if (!k || (r.rank?.value ?? '').endsWith('DeprecatedRank')) continue;
+      held[k].push({
+        id: qid(r.p?.value),
+        start: r.start ? Date.parse(r.start.value) || 0 : 0,
+        preferred: (r.rank?.value ?? '').endsWith('PreferredRank'),
+        acting: r.acting?.value === 'true',
+      });
+    }
+  }
+  const people = await entities(
+    [...own.hos, ...own.hog, ...held.hos, ...held.hog].map((c) => c.id),
+    'labels|claims',
+  );
+  if (!people) return null;
+  const alive = (c: Cand) => !people[c.id]?.claims?.P570;
+  const holder = (c: Cand | undefined): Holder | null => {
+    if (!c) return null;
+    const e = people[c.id];
+    const name = LABEL_LANGS.split(',').map((l) => e?.labels?.[l]?.value).find(Boolean) ?? c.id;
+    const file = e?.claims?.P18?.[0]?.mainsnak.datavalue?.value as string | undefined;
+    return {
+      id: c.id,
+      name,
+      photo: file ? img(`https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(file)}`) : null,
+      start: c.start,
+      preferred: c.preferred,
+      acting: c.acting,
+    };
+  };
+  const choose = (k: 'hos' | 'hog'): Holder | null => {
+    const a = own[k].filter(alive).sort((x, y) => Number(y.preferred) - Number(x.preferred) || y.start - x.start)[0];
+    const b = held[k].filter(alive).filter((c) => c.start > 0).sort((x, y) => y.start - x.start)[0];
+    return holder(b && (!a || b.start > a.start) ? b : a);
+  };
+  return { hos: choose('hos'), hog: choose('hog') };
 }
 
 // Countries whose national legislature has no political parties (parties are

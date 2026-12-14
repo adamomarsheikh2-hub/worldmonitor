@@ -24,8 +24,17 @@ export function rateLimited(ip: string): string | null {
   if (list.filter((t) => now - t < 60000).length >= PER_MINUTE) return 'Too many questions — wait a minute.';
   if (list.length >= PER_DAY) return 'Daily question limit reached — try again tomorrow.';
   list.push(now);
+  // Re-insert so Map order is least-recently-active first.
+  hits.delete(ip);
   hits.set(ip, list);
-  if (hits.size > 5000) hits.clear();
+  // Bound memory by evicting the least recently active visitors — never wipe
+  // everyone (that would reset every limit at once).
+  if (hits.size > 5000) {
+    for (const k of hits.keys()) {
+      if (hits.size <= 4500) break;
+      hits.delete(k);
+    }
+  }
   return null;
 }
 

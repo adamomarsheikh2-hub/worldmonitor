@@ -46,7 +46,7 @@ const STRINGS = {
   'lvl.Elevated': { en: 'Elevated', de: 'Angespannt' },
   'lvl.High': { en: 'High', de: 'Hoch' },
   'lvl.Severe': { en: 'Severe', de: 'Schwer' },
-  'legend.title': { en: 'Threat level · from live news', de: 'Bedrohungslage · aus Live-News' },
+  'legend.title': { en: 'Threat level · from live news', de: 'Bedrohungslage · Live-News' },
   'legend.Severe': { en: 'Active war / mass violence', de: 'Krieg / Massengewalt' },
   'legend.High': { en: 'Serious conflict or unrest', de: 'Schwerer Konflikt / Unruhen' },
   'legend.Elevated': { en: 'Notable instability', de: 'Deutliche Instabilität' },
@@ -153,7 +153,7 @@ const STRINGS = {
   'sc.ch.hazard': { en: 'Hazards & disasters', de: 'Gefahren & Katastrophen' },
   'sc.ch.unrest': { en: 'Unrest', de: 'Unruhen' },
   'sc.ch.news': { en: 'News surge', de: 'Nachrichtenspitze' },
-  'sc.r.escalation': { en: 'rising vs usual', de: 'steigend ggü. üblich' },
+  'sc.r.escalation': { en: 'above usual', de: 'über üblich' },
   'sc.r.sustained': { en: 'sustained', de: 'anhaltend' },
   'sc.r.official alert': { en: 'official alert', de: 'offizielle Warnung' },
   'sc.r.quiet': { en: 'quiet', de: 'ruhig' },
@@ -166,6 +166,117 @@ const STRINGS = {
     en: 'Provisional keyword score: the full scoring run has not covered this country yet.',
     de: 'Vorläufiger Stichwortwert: Die vollständige Bewertung hat dieses Land noch nicht erfasst.',
   },
+  // score breakdown (redesigned)
+  'sc.s.base': { en: 'Structural', de: 'Strukturell' },
+  'sc.s.conflict': { en: 'Fighting 7 d', de: 'Kämpfe 7 T.' },
+  'sc.s.recent': { en: 'Last 24 h', de: 'Letzte 24 Std.' },
+  'sc.s.hazard': { en: 'Hazards', de: 'Gefahren' },
+  'sc.s.unrest': { en: 'Unrest', de: 'Unruhen' },
+  'sc.s.news': { en: 'News surge', de: 'Nachrichtenspitze' },
+  'sc.s.deesc': { en: 'Ceasefires', de: 'Waffenruhen' },
+  'sc.s.floor': { en: 'War floor', de: 'Kriegsuntergrenze' },
+  'sc.r.recent': { en: 'active', de: 'aktiv' },
+  'sc.r.above': { en: 'above usual', de: 'über üblich' },
+  'sc.r.ceasefire': { en: 'offsetting', de: 'mindernd' },
+  'sc.parts': { en: 'What adds up to the score', de: 'Woraus sich der Wert zusammensetzt' },
+  'sc.thisWeek': { en: 'This week', de: 'Diese Woche' },
+  'sc.stability': { en: 'Stability risk', de: 'Stabilitätsrisiko' },
+  'sc.stabilityNote': { en: 'World Bank {year}', de: 'Weltbank {year}' },
+  'sc.stabilityEst': { en: 'no World Bank figure · median used', de: 'kein Weltbank-Wert · Median verwendet' },
+  'sc.deaths': { en: 'Verified deaths / month', de: 'Belegte Tote / Monat' },
+  'sc.deathsNote': { en: 'UCDP {from} – {to}', de: 'UCDP {from} – {to}' },
+  'sc.deathsYearly': { en: 'UCDP yearly average', de: 'UCDP-Jahresmittel' },
+  'sc.unknownShort': { en: 'unknown', de: 'unbekannt' },
+  'sc.quietLine': { en: 'Nothing from {list}', de: 'Nichts aus {list}' },
+  'sc.unknownLine': { en: 'Too little data: {list}', de: 'Zu wenig Daten: {list}' },
+  'sc.and': { en: 'and', de: 'und' },
+  'sc.showN': { en: 'Show {n} reports', de: '{n} Meldungen zeigen' },
+  'sc.show1': { en: 'Show 1 report', de: '1 Meldung zeigen' },
+  'sc.hideN': { en: 'Hide reports', de: 'Meldungen ausblenden' },
+  'sc.floorTitle': { en: 'Verified war · floor {floor}', de: 'Belegter Krieg · Untergrenze {floor}' },
+  'sc.floorTitleActive': { en: 'Verified conflict · floor {floor}', de: 'Belegter Konflikt · Untergrenze {floor}' },
+  'sc.floorLifted': { en: 'lifted the score by {pts}', de: 'hebt den Wert um {pts} an' },
+  'sc.floorReached': { en: 'already reached without it', de: 'auch ohne sie erreicht' },
+  'sc.confShort': { en: '{label} confidence', de: 'Verlässlichkeit {label}' },
+  'sc.conf.High': { en: 'High', de: 'hoch' },
+  'sc.conf.Medium': { en: 'Medium', de: 'mittel' },
+  'sc.conf.Low': { en: 'Low', de: 'niedrig' },
+  'sc.confWhy': { en: 'Why?', de: 'Warum?' },
+  'sc.sev': { en: 'Severity {n} of 3', de: 'Schwere {n} von 3' },
+  'sc.stackLabel': { en: 'Score {score} made of: {parts}', de: 'Wert {score} besteht aus: {parts}' },
+  'sc.net': { en: 'Score', de: 'Wert' },
+  // contract messages (server `lines` / `noteMsgs`)
+  'sc.m.unknown': { en: 'Too little coverage to tell ({n} stories in 7 days)', de: 'Zu wenig Berichterstattung für eine Aussage ({n} Meldungen in 7 Tagen)' },
+  'sc.m.fight': { en: '{n} fighting stories in 7 days, {attacks} direct attacks', de: '{n} Meldungen über Kämpfe in 7 Tagen, {attacks} direkte Angriffe' },
+  'sc.m.fightAttacker': { en: '{n} as the attacker', de: '{n} als Angreifer' },
+  'sc.m.fightCorrob': { en: 'counted ×{x} until UCDP verifies violence here', de: '×{x} gewichtet, bis UCDP hier Gewalt belegt' },
+  'sc.m.fightCapped': { en: 'scaled to keep the total at 100', de: 'skaliert, damit die Summe bei 100 bleibt' },
+  'sc.m.fightGated': { en: 'scaled to stop at {cap}: Severe needs UCDP war-level violence', de: 'bei {cap} begrenzt: „Schwer“ setzt von UCDP belegte Kriegsgewalt voraus' },
+  'sc.m.quiet': { en: 'No fighting reported in 7 days', de: 'Keine Kämpfe in 7 Tagen gemeldet' },
+  'sc.m.recent': { en: 'Weighted fighting reports in the last 24 h: {v}', de: 'Gewichtete Kampfmeldungen in den letzten 24 Std.: {v}' },
+  'sc.m.recent.quiet': { en: 'No fighting reported in the last 24 h', de: 'Keine Kämpfe in den letzten 24 Std. gemeldet' },
+  'sc.m.hazard': { en: '{n} incidents in 7 days, {pct}% of coverage', de: '{n} Ereignisse in 7 Tagen, {pct} % der Berichterstattung' },
+  'sc.m.unrest': { en: '{n} stories in 7 days, {pct}% of coverage', de: '{n} Meldungen in 7 Tagen, {pct} % der Berichterstattung' },
+  'sc.m.vsUsual': { en: 'last 24 h {today} vs usual {usual}', de: 'letzte 24 Std. {today} ggü. üblich {usual}' },
+  'sc.m.gdacs': { en: 'GDACS {level} alert: {type} {name}', de: 'GDACS-Warnung {level}: {type} {name}' },
+  'sc.m.quietHazard': { en: 'No hazards reported in 7 days', de: 'Keine Gefahren in 7 Tagen gemeldet' },
+  'sc.m.quietUnrest': { en: 'No unrest reported in 7 days', de: 'Keine Unruhen in 7 Tagen gemeldet' },
+  'sc.m.newsNeeds': { en: 'Needs {need} days of history (has {have})', de: 'Braucht {need} Tage Verlauf (hat {have})' },
+  'sc.m.news': { en: '{today} weighted stories in 24 h vs usual {usual}', de: '{today} gewichtete Meldungen in 24 Std. ggü. üblich {usual}' },
+  'sc.m.deesc': { en: '{n} stories of ceasefires or talks in 7 days', de: '{n} Meldungen über Waffenruhen oder Gespräche in 7 Tagen' },
+  'sc.m.deescNoFight': { en: '{n} stories of ceasefires or talks, but no fighting to offset', de: '{n} Meldungen über Waffenruhen oder Gespräche, aber keine Kämpfe zum Ausgleichen' },
+  'sc.m.deescNone': { en: 'No ceasefire or truce reporting in 7 days', de: 'Keine Meldungen über Waffenruhen in 7 Tagen' },
+  'sc.m.floorWar': {
+    en: 'UCDP war: ≈ {deaths} state-based deaths/yr ({from} – {to}) and {attacks} direct-attack reports this week → at least {floor}',
+    de: 'UCDP-Krieg: ≈ {deaths} Tote/Jahr in staatlichen Konflikten ({from} – {to}) und {attacks} Meldungen direkter Angriffe diese Woche → mindestens {floor}',
+  },
+  'sc.m.floorActive': {
+    en: 'UCDP active conflict: ≈ {deaths} deaths/yr in the country and a direct attack this week → at least {floor}',
+    de: 'UCDP aktiver Konflikt: ≈ {deaths} Tote/Jahr im Land und ein direkter Angriff diese Woche → mindestens {floor}',
+  },
+  'sc.m.floorLift': { en: 'lifts the score by {pts}', de: 'hebt den Wert um {pts} an' },
+  'sc.m.floorReached': { en: 'already reached without it', de: 'auch ohne sie erreicht' },
+  'sc.m.floorNoAttack': {
+    en: 'UCDP shows war-level violence, but no direct-attack report this week: no floor',
+    de: 'UCDP zeigt Gewalt auf Kriegsniveau, aber keine Meldung direkter Angriffe diese Woche: keine Untergrenze',
+  },
+  'sc.m.floorNone': { en: 'No UCDP war floor', de: 'Keine UCDP-Kriegsuntergrenze' },
+  'sc.m.stability': { en: 'Stability {score}/100 (World Bank {year}, {pv})', de: 'Stabilität {score}/100 (Weltbank {year}, {pv})' },
+  'sc.m.stabilityUnknown': { en: 'Stability unknown (no World Bank figure; median used)', de: 'Stabilität unbekannt (kein Weltbank-Wert; Median verwendet)' },
+  'sc.m.ucdpRecent': {
+    en: '≈ {perMonth} verified deaths/month (UCDP {from} – {to}: {located} in the country, {abroad} where its government fought abroad)',
+    de: '≈ {perMonth} belegte Tote/Monat (UCDP {from} – {to}: {located} im Land, {abroad} bei Einsätzen der Regierung im Ausland)',
+  },
+  'sc.m.ucdpYearly': { en: '≈ {perMonth} verified deaths/month (UCDP yearly ≈ {perYear})', de: '≈ {perMonth} belegte Tote/Monat (UCDP jährlich ≈ {perYear})' },
+  'sc.m.ucdpUnknown': { en: 'Armed violence unknown (UCDP unavailable)', de: 'Bewaffnete Gewalt unbekannt (UCDP nicht verfügbar)' },
+  'sc.m.history': { en: '{have} of 14 days of news history', de: '{have} von 14 Tagen Nachrichtenverlauf' },
+  'sc.m.oneType': { en: 'one source type ({type})', de: 'nur eine Quellenart ({type})' },
+  'sc.m.noSources': { en: 'no sources yet', de: 'noch keine Quellen' },
+  'sc.m.notFetched': { en: 'news not fetched yet', de: 'Nachrichten noch nicht abgerufen' },
+  'sc.m.stale': { en: 'news more than 3 h old', de: 'Nachrichten älter als 3 Std.' },
+  'sc.m.partsUnknown': { en: '{n} part(s) unknown', de: '{n} Teil(e) unbekannt' },
+  'sc.m.noWgi': { en: 'no World Bank stability figure (median used)', de: 'kein Weltbank-Stabilitätswert (Median verwendet)' },
+  'sc.m.noUcdpWindow': { en: 'no recent UCDP window (annual history used)', de: 'kein aktuelles UCDP-Fenster (Jahresdaten verwendet)' },
+  // misc chrome
+  'top.sources': { en: 'Sources', de: 'Quellen' },
+  'top.searchShort': { en: 'Search', de: 'Suchen' },
+  'top.searchPh': { en: 'Country (Enter) or filter news…', de: 'Land (Enter) oder News filtern…' },
+  'top.liveAlerts': { en: 'Live alerts', de: 'Live-Warnungen' },
+  'top.liveAlertsOpen': { en: 'Open the Intelligence dashboard', de: 'Lagebild-Dashboard öffnen' },
+  'lens.title': { en: 'Signal Lens', de: 'Signal-Linse' },
+  'lens.note': { en: 'Filters the Business & Markets news list', de: 'Filtert die Liste „Wirtschaft & Märkte“' },
+  'lens.match': { en: '{m} of {n} stories match', de: '{m} von {n} Meldungen passen' },
+  'lens.clear': { en: 'Clear', de: 'Zurücksetzen' },
+  'lens.gain': { en: 'Gain', de: 'Erkenntnis' },
+  'lens.deal': { en: 'Deal', de: 'Deal' },
+  'lens.invest': { en: 'Invest', de: 'Investition' },
+  'lens.trade': { en: 'Trade', de: 'Handel' },
+  'lens.partner': { en: 'Partner', de: 'Partner' },
+  'lens.risk': { en: 'Risk', de: 'Risiko' },
+  'lens.diplo': { en: 'Diplomatic', de: 'Diplomatie' },
+  'lens.strategic': { en: 'Strategic', de: 'Strategisch' },
+  'lens.high': { en: 'High Priority', de: 'Hohe Priorität' },
+  'cp.acting': { en: 'Acting {office}', de: 'Kommissarisch: {office}' },
   'cp.share': { en: 'Share of the last 3 days’ coverage flagged per category ({f} of {t} stories flagged).', de: 'Anteil der markierten Meldungen der letzten 3 Tage ({f} von {t}).' },
   'cp.driving': { en: 'What’s driving it', de: 'Was sie treibt' },
   'cp.noFlagged': { en: 'No conflict, unrest or crisis coverage in the current window.', de: 'Keine Konflikt-, Unruhe- oder Krisenmeldungen im Zeitraum.' },
@@ -311,11 +422,21 @@ const STRINGS = {
 
 export type StringKey = keyof typeof STRINGS;
 
+/** A translatable server message (see the API contract: score `lines` / `noteMsgs`). */
+export interface Msg {
+  k: string;
+  v?: Record<string, string | number>;
+}
+
 interface LangValue {
   lang: Lang;
   setLang: (l: Lang) => void;
   t: (key: StringKey, vars?: Record<string, string | number>) => string;
   ago: (ms: number) => string;
+  /** A server score message (`sc.m.<k>`, channel-specific `sc.m.<ch>.<k>` first), numbers and dates in the locale; null when untranslated. */
+  tm: (msg: Msg, ch?: string) => string | null;
+  /** A number in the current locale (up to `digits` decimals). */
+  num: (n: number, digits?: number) => string;
   /** Country display name in the current language. */
   cname: (entry: { name: string; nameDe?: string } | undefined, fallback?: string) => string;
 }
@@ -362,9 +483,25 @@ export function LangProvider({ children }: { children: ReactNode }) {
       if (h < 24) return t('time.h', { n: h });
       return t('time.d', { n: Math.round(h / 24) });
     };
+    const locale = lang === 'de' ? 'de-DE' : 'en-GB';
+    const num = (n: number, digits = 1) => n.toLocaleString(locale, { maximumFractionDigits: digits });
+    const fmtVal = (v: string | number): string => {
+      if (typeof v === 'number') return num(v, Number.isInteger(v) ? 0 : Math.abs(v) < 10 ? 2 : 1);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(v))
+        return new Date(`${v}T12:00:00Z`).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+      return v;
+    };
+    const tm = (msg: Msg, ch?: string): string | null => {
+      const table = STRINGS as Record<string, { en: string; de: string }>;
+      const entry = (ch && table[`sc.m.${ch}.${msg.k}`]) || table[`sc.m.${msg.k}`];
+      if (!entry) return null;
+      let s: string = entry[lang] ?? entry.en;
+      for (const [k, v] of Object.entries(msg.v ?? {})) s = s.split(`{${k}}`).join(fmtVal(v));
+      return s;
+    };
     const cname = (entry: { name: string; nameDe?: string } | undefined, fallback = '') =>
       entry ? (lang === 'de' && entry.nameDe ? entry.nameDe : entry.name) : fallback;
-    return { lang, setLang, t, ago, cname };
+    return { lang, setLang, t, ago, cname, tm, num };
   }, [lang, setLang]);
 
   return <LangContext.Provider value={value}>{children}</LangContext.Provider>;

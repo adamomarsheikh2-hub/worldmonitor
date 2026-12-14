@@ -67,7 +67,7 @@ async function refreshKev(): Promise<void> {
         name: v.vulnerabilityName,
         added: v.dateAdded,
         due: v.dueDate,
-        ransomware: /known/i.test(v.knownRansomwareCampaignUse ?? ''),
+        ransomware: /^known$/i.test((v.knownRansomwareCampaignUse ?? '').trim()),
         description: (v.shortDescription ?? '').slice(0, 400),
       }))
       .sort((a, b) => b.added.localeCompare(a.added))

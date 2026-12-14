@@ -9,7 +9,8 @@ const ORDER: LayerKey[] = ['chokepoints', 'aircraft', 'ships', 'flights', 'cyber
 export function LayersPanel() {
   const { on, toggle, data } = useLayers();
   const { t, ago } = useLang();
-  const [open, setOpen] = useState(true);
+  // Open on desktop; collapsed on phones, where it would cover the globe.
+  const [open, setOpen] = useState(() => !window.matchMedia('(max-width: 560px)').matches);
   const active = ORDER.filter((k) => on[k]).length;
 
   const count = (k: LayerKey): string => {

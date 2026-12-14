@@ -1,6 +1,7 @@
 // Asteria Sentinel — API + static server (Railway entrypoint).
 // Serves the built SPA and a small JSON API for the persisted "My List".
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import compression from 'compression';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { createStore, type Mark } from './store';
@@ -40,10 +41,46 @@ try {
   /* no .env file — env comes from the platform (e.g. Railway) */
 }
 
+// A stray rejection or exception must be logged, never silently ignored. An
+// uncaught exception leaves the process in an unknown state: exit non-zero so
+// Railway restarts it cleanly (restart policy ALWAYS in railway.json).
+// A stray rejection is logged; a flood of them (20 in 10 minutes) means the
+// process is in a bad state, so exit and let Railway restart it. One-off
+// rejections from flaky upstream feeds shouldn't cause restart loops.
+const rejections: number[] = [];
+process.on('unhandledRejection', (reason) => {
+  console.error('[process] unhandled rejection', reason);
+  const now = Date.now();
+  rejections.push(now);
+  while (rejections.length && now - rejections[0] > 10 * 60 * 1000) rejections.shift();
+  if (rejections.length >= 20) {
+    console.error('[process] 20 unhandled rejections in 10 minutes — exiting');
+    process.exitCode = 1;
+    setTimeout(() => process.exit(1), 200);
+  }
+});
+process.on('uncaughtException', (err) => {
+  console.error('[process] uncaught exception — exiting', err);
+  process.exitCode = 1;
+  setTimeout(() => process.exit(1), 200);
+});
+
 let store = createStore();
 const app = express();
-// Railway terminates TLS at a proxy: trust it so req.ip is the visitor (chat rate limits).
-app.set('trust proxy', true);
+app.disable('x-powered-by');
+// Railway terminates TLS at exactly one proxy hop: trust only that hop so
+// req.ip is the visitor and a forged X-Forwarded-For can't dodge rate limits.
+app.set('trust proxy', 1);
+// gzip everything except the SSE stream (compression would buffer the events).
+app.use(
+  compression({
+    filter: (req, res) =>
+      req.path === '/api/stream' ? false : compression.filter(req, res),
+  }),
+);
+// Chat sends its conversation history, so it gets a bigger body allowance; the
+// chat handler itself keeps only the most recent turns.
+app.use('/api/chat', express.json({ limit: '256kb' }));
 app.use(express.json({ limit: '64kb' }));
 
 // ---- API ----
@@ -155,6 +192,27 @@ app.use('/api', worldRouter);
 app.use('/api', marketsRouter);
 app.use('/api', layersRouter);
 app.use('/api', api);
+
+// Unknown API routes get a JSON 404, never the SPA's index.html.
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'not found' });
+});
+
+// Body-parser and handler errors (413 too large, 400 bad JSON/encoding, …) as
+// JSON instead of Express's HTML error page.
+app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) return next(err);
+  const e = err as { status?: number; statusCode?: number; type?: string; expose?: boolean; message?: string };
+  const status = Number(e?.status ?? e?.statusCode) || 500;
+  if (status >= 500) console.error('[http] request failed', err);
+  const message =
+    status === 413
+      ? 'Request too large.'
+      : status < 500 && e?.expose !== false
+        ? e?.message || 'Bad request.'
+        : 'Internal error.';
+  res.status(status).json({ error: message });
+});
 
 // ---- Static SPA (production build) ----
 // In dev the client is served by Vite; this only kicks in once `dist/` exists.

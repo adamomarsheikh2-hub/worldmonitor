@@ -146,8 +146,15 @@ interface StockNote {
   generatedAt: number;
 }
 
+type NoteResult = { status: number; body: unknown };
+// Concurrent requests for the same note share one generation; a failure is
+// remembered for a few minutes so a broken symbol can't trigger an LLM call per hit.
+const noteInFlight = new Map<string, Promise<NoteResult>>();
+const noteFailed = new Map<string, { until: number; result: NoteResult }>();
+const NOTE_FAIL_MS = 5 * 60 * 1000;
+
 marketsRouter.get('/stock/:symbol/ai', async (req: Request, res: Response) => {
-  const symbol = String(req.params.symbol);
+  const symbol = String(req.params.symbol).toUpperCase();
   const lang = req.query.lang === 'de' ? 'de' : 'en';
   if (!SYMBOL_RE.test(symbol)) {
     res.status(400).json({ error: 'bad symbol' });
@@ -158,16 +165,40 @@ marketsRouter.get('/stock/:symbol/ai', async (req: Request, res: Response) => {
     return;
   }
   const key = `stocknote:${symbol}:${lang}`;
+  const failed = noteFailed.get(key);
+  if (failed && failed.until > Date.now()) {
+    res.status(failed.result.status).json(failed.result.body);
+    return;
+  }
+  let p = noteInFlight.get(key);
+  if (!p) {
+    p = stockNote(symbol, lang, key)
+      .catch((err): NoteResult => {
+        console.error('[stock-note] failed', symbol, err);
+        return { status: 500, body: { error: 'note failed' } };
+      })
+      .then((r) => {
+        const ok = r.status === 200 && !!(r.body as { note?: unknown }).note;
+        if (!ok) {
+          noteFailed.set(key, { until: Date.now() + NOTE_FAIL_MS, result: r });
+          if (noteFailed.size > 2000) noteFailed.delete(noteFailed.keys().next().value!);
+        } else noteFailed.delete(key);
+        return r;
+      })
+      .finally(() => noteInFlight.delete(key));
+    noteInFlight.set(key, p);
+  }
+  const r = await p;
+  res.status(r.status).json(r.body);
+});
+
+async function stockNote(symbol: string, lang: 'en' | 'de', key: string): Promise<NoteResult> {
   const have = await kvGet<StockNote>(key);
   if (have && Date.now() - have.value.generatedAt < 3 * 3600 * 1000) {
-    res.json({ note: have.value, ai: true });
-    return;
+    return { status: 200, body: { note: have.value, ai: true } };
   }
   const h = await history(symbol);
-  if (!h) {
-    res.status(404).json({ error: 'not found' });
-    return;
-  }
+  if (!h) return { status: 404, body: { error: 'not found' } };
   const news = (await companyNews(h.name).catch(() => [])) as { title: string; source: string; publishedMs: number }[];
   const closes = h.closes;
   const perf = (days: number) =>
@@ -199,12 +230,9 @@ marketsRouter.get('/stock/:symbol/ai', async (req: Request, res: Response) => {
     { json: true, maxTokens: 700, temperature: 0.3, tag: 'stock-note' },
   );
   const j = parseJsonObject<Partial<StockNote>>(text);
-  if (!j?.summary) {
-    res.json({ note: have?.value ?? null, ai: true });
-    return;
-  }
+  if (!j?.summary) return { status: 200, body: { note: have?.value ?? null, ai: true } };
   const list = (v: unknown) => (Array.isArray(v) ? v.map(String).filter(Boolean).slice(0, 4) : []);
   const note: StockNote = { summary: String(j.summary), drivers: list(j.drivers), risks: list(j.risks), generatedAt: Date.now() };
   await kvSet(key, note);
-  res.json({ note, ai: true });
-});
+  return { status: 200, body: { note, ai: true } };
+}

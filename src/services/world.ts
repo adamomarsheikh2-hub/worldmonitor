@@ -58,6 +58,12 @@ export interface Threat {
 
 export type LiveChannel = 'conflict' | 'recent' | 'hazard' | 'unrest' | 'news' | 'deesc' | 'floor';
 
+/** A server message rendered client-side with i18n key `sc.m.<k>`. */
+export interface ScoreMsg {
+  k: string;
+  v?: Record<string, string | number>;
+}
+
 export interface ScoreEvidence {
   title: string;
   url: string | null;
@@ -82,6 +88,8 @@ export interface ThreatBreakdown {
     conflict: { value: number; deathsPerYear: number; coverage: string } | null;
     /** UCDP deaths in the latest 90-day window (threat-v2). */
     recent?: { located: number; abroad: number; stateBased: number; from: string; to: string; perMonth: number } | null;
+    /** Translatable version of `source` (threat-v2.1+). */
+    lines?: ScoreMsg[];
   };
   channels: {
     key: LiveChannel;
@@ -89,9 +97,11 @@ export interface ThreatBreakdown {
     points: number;
     reading: 'escalation' | 'sustained' | 'official alert' | 'quiet' | 'unknown' | 'ucdp war' | 'ucdp active' | 'capped';
     detail: string;
+    /** Translatable version of `detail` (threat-v2.1+). */
+    lines?: ScoreMsg[];
     evidence: ScoreEvidence[];
   }[];
-  confidence: { value: number; label: 'High' | 'Medium' | 'Low'; notes: string[] };
+  confidence: { value: number; label: 'High' | 'Medium' | 'Low'; notes: string[]; noteMsgs?: ScoreMsg[] };
   historyDays: number;
   stories7d: number;
 }
@@ -101,6 +111,8 @@ export interface Leader {
   office: string;
   photo: string | null;
   wikidata: string;
+  /** Acting / interim holder of the office. */
+  acting?: boolean;
 }
 
 export interface Chamber {
@@ -294,7 +306,7 @@ export async function askChat(messages: ChatTurn[], iso3: string | null, lang: s
   const res = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages, iso3, lang }),
+    body: JSON.stringify({ messages: messages.slice(-12), iso3, lang }),
   });
   const j = (await res.json().catch(() => ({}))) as { reply?: string; error?: string };
   if (!res.ok || !j.reply) throw new Error(j.error || `chat ${res.status}`);

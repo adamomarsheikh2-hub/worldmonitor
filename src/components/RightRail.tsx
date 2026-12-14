@@ -64,6 +64,16 @@ export function RightRail({ drawerOpen = false }: { drawerOpen?: boolean } = {})
     [news, query, region, filters, isoForName, byIso3],
   );
 
+  // The top-bar search also filters Live signals (headline, source, country).
+  const shownSignals = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return signals;
+    return signals.filter((s) => {
+      const c = byIso3[s.iso3];
+      return `${s.title} ${s.source} ${c?.name ?? ''} ${c?.nameDe ?? ''} ${s.iso3}`.toLowerCase().includes(q);
+    });
+  }, [signals, query, byIso3]);
+
   return (
     <aside className="rail glass">
       <div className="railscroll">
@@ -101,9 +111,10 @@ export function RightRail({ drawerOpen = false }: { drawerOpen?: boolean } = {})
         <div className="rsec">
           <div className="rhd">
             <div className="rhl">{t('rail.signals')}</div>
-            <div className="rhc">{Math.min(SIGNALS_SHOWN, signals.length)}</div>
+            <div className="rhc">{Math.min(SIGNALS_SHOWN, shownSignals.length)}</div>
           </div>
-          {signals.slice(0, SIGNALS_SHOWN).map((s) => (
+          {query.trim() && shownSignals.length === 0 && <div className="opnote">{t('rail.noStories')}</div>}
+          {shownSignals.slice(0, SIGNALS_SHOWN).map((s) => (
             <div key={s.url || s.title} className="sigcard" onClick={() => openPanel(s.iso3)}>
               <div className="sigtop">
                 <span className="sigcc">
