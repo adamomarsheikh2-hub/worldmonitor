@@ -2,7 +2,11 @@
 // trained on licensed legislative and migration data. Without that data we ship
 // a transparent, tunable heuristic over the classified policy events:
 //
-//   6.3 Policy Passage — probability a proposed policy is enacted.
+//   6.3 Policy Passage — pending (not yet enacted) policies of note.
+//
+// No passage probability or enactment date is estimated: without legislative
+// data there is no basis for one, so both are null (the UI should hide them)
+// and the list is ordered by policy impact and recency instead.
 import type { PolicyEvent } from '../providers/policy';
 
 // ---- 6.3 Policy Passage -------------------------------------------------
@@ -10,27 +14,32 @@ export interface PolicyPassage {
   country: string;
   title: string;
   policyType: string;
-  probability: number;
-  estimatedEnactment: string;
+  /** Stage as reported: Proposed / Committee / Unclear. */
+  stage: string;
+  source: string;
+  url?: string;
+  publishedMs: number;
+  /** Always null: no passage model (kept for API shape; hide in the UI). */
+  probability: number | null;
+  /** Always null: no enactment-date model. */
+  estimatedEnactment: string | null;
 }
 
-function enactmentEstimate(e: PolicyEvent): string {
-  if (e.severity === 'Enacted') return 'In force';
-  if (e.severity === 'Committee') return e.passageProb >= 60 ? '~3-6 months' : '~6-12 months';
-  return e.passageProb >= 50 ? '~6-12 months' : '12+ months / uncertain';
-}
-
-/** Most significant pending (not-yet-enacted) policies, ranked by passage odds × impact. */
+/** Most significant pending (not-yet-enacted) policies, by impact then recency. */
 export function predictPolicyPassage(events: PolicyEvent[]): PolicyPassage[] {
   return events
     .filter((e) => e.severity !== 'Enacted' && e.policyType !== 'Other')
+    .sort((a, b) => Math.abs(b.riskDelta) - Math.abs(a.riskDelta) || b.publishedMs - a.publishedMs)
+    .slice(0, 6)
     .map((e) => ({
       country: e.country,
       title: e.title,
       policyType: e.policyType,
-      probability: e.passageProb,
-      estimatedEnactment: enactmentEstimate(e),
-    }))
-    .sort((a, b) => b.probability - a.probability)
-    .slice(0, 6);
+      stage: e.severity,
+      source: e.source,
+      url: e.url,
+      publishedMs: e.publishedMs,
+      probability: null,
+      estimatedEnactment: null,
+    }));
 }

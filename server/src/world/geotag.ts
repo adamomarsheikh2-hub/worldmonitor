@@ -8,7 +8,7 @@ import { BY_ISO3, TRACKED } from './countryIndex';
 const AMBIGUOUS = new Set(['georgia', 'jordan', 'chad', 'guinea', 'turkey', 'china', 'dominica', 'niger']);
 
 const EXTRA: Record<string, string[]> = {
-  USA: ['U.S.', 'US', 'USA', 'Washington', 'White House', 'Pentagon', 'Trump', 'Americans'],
+  USA: ['U.S.', 'US', 'USA', 'White House', 'Pentagon', 'Trump', 'Americans'],
   GBR: ['UK', 'Britain', 'British', 'London', 'Downing Street'],
   RUS: ['Kremlin', 'Moscow', 'Putin', 'Russian'],
   UKR: ['Kyiv', 'Kiev', 'Zelensky', 'Zelenskyy'],
@@ -37,7 +37,8 @@ const EXTRA: Record<string, string[]> = {
 
 interface Matcher {
   iso3: string;
-  re: RegExp;
+  /** First match in the text, or null. */
+  find: (text: string) => RegExpExecArray | null;
 }
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -70,19 +71,48 @@ function buildMatchers(): Matcher[] {
     const words = [...terms].filter((t) => !/^[A-Z.]{2,5}$/.test(t));
     const wordRe = words.length ? new RegExp(`(?<![\\p{L}])(?:${words.map(esc).join('|')})(?![\\p{L}])`, 'iu') : null;
     const upperRe = upper.length ? new RegExp(`(?<![\\p{L}.])(?:${upper.map(esc).join('|')})(?![\\p{L}])`, 'u') : null;
-    if (wordRe) out.push({ iso3, re: wordRe });
-    if (upperRe) out.push({ iso3, re: upperRe });
+    if (wordRe) out.push({ iso3, find: (t) => wordRe.exec(t) });
+    if (upperRe) out.push({ iso3, find: (t) => upperRe.exec(t) });
   }
   return out;
 }
 
+// "Washington" alone is as often the US state, a sports team (Commanders,
+// Huskies, Wizards) or a road report as the US government, so it counts for
+// the USA only in political phrasing: "Washington says / warns / and Beijing",
+// "Beijing and Washington", "WASHINGTON (Reuters) -", or "in/to Washington"
+// in a headline with diplomatic or government words.
+const CAPITALS = 'Beijing|Moscow|Kyiv|Kiev|Tehran|Seoul|Tokyo|Pyongyang|Brussels|London|Paris|Berlin|New Delhi|Delhi|Islamabad|Riyadh|Ankara|Caracas|Havana|Ottawa|Mexico City|Taipei|Jerusalem|Cairo|Doha|Kabul|Baghdad|Damascus|Beirut|Hanoi|Manila|Canberra|Brasilia|Bogota|Bogotá';
+const WASHINGTON_NOT = '(?!\\s*(?:State|state|County|county|Commanders|Wizards|Capitals|Nationals|Mystics|Spirit|Huskies|Cougars|Post|Square|Heights|Monument|Dulles|Examiner|Free Beacon|Times|University|Football|Basketball)\\b)';
+const WASHINGTON_VERB =
+  'says|said|say|warns|warned|urges|urged|accuses|accused|blames|demands|wants|rejects|rejected|condemns|condemned|imposes|imposed|sanctions|announces|announced|threatens|threatened|insists|pledges|pressures|pushes|backs|approves|weighs|signals|slams|vows|seeks|agrees|denies|confirms|responds|calls on|is pressing|has warned|and (?:' + CAPITALS + ')';
+const POLITICAL_CONTEXT =
+  /talks|summit|meeting|visit|envoy|ambassador|official|minister|president|leaders|delegation|treaty|agreement|deal|sanction|tariff|congress|senate|lawmakers|administration|diplomat|negotiat|military aid|state department|trump|biden|white house|pentagon/i;
+const WASHINGTON_DIRECT = new RegExp(
+  `(?<![\\p{L}])Washington${WASHINGTON_NOT}(?=,?\\s+(?:${WASHINGTON_VERB})(?![\\p{L}]))` +
+    `|(?<=(?:${CAPITALS})(?:\\s+and\\s+|\\s*-\\s*|\\s*–\\s*))Washington(?![\\p{L}])` +
+    `|(?<![\\p{L}])Washington(?=\\s*-\\s*(?:${CAPITALS}))` +
+    `|(?<![\\p{L}])WASHINGTON(?=\\s*(?:\\(|—|–|-\\s|,\\s*D\\.?C))`,
+  'u',
+);
+const WASHINGTON_IN = new RegExp(`(?<=(?:in|to|from|with|visits?|visited)\\s+)Washington${WASHINGTON_NOT}(?![\\p{L}])`, 'u');
+
+/** Political "Washington" (standing for the US government) in the text, or null. */
+function washington(text: string): RegExpExecArray | null {
+  const direct = WASHINGTON_DIRECT.exec(text);
+  if (direct) return direct;
+  const inCity = WASHINGTON_IN.exec(text);
+  return inCity && POLITICAL_CONTEXT.test(text) ? inCity : null;
+}
+
 const MATCHERS = buildMatchers();
+MATCHERS.push({ iso3: 'USA', find: washington });
 
 /** Every country mention with where it starts in the text (earliest per country). */
 export function tagMentions(text: string): { iso3: string; index: number; length: number }[] {
   const hits = new Map<string, { index: number; length: number }>();
   for (const m of MATCHERS) {
-    const r = m.re.exec(text);
+    const r = m.find(text);
     if (r) {
       const prev = hits.get(m.iso3);
       if (!prev || r.index < prev.index) hits.set(m.iso3, { index: r.index, length: r[0].length });
@@ -95,7 +125,7 @@ export function tagMentions(text: string): { iso3: string; index: number; length
 export function tagCountries(text: string): string[] {
   const hits = new Map<string, number>();
   for (const m of MATCHERS) {
-    const r = m.re.exec(text);
+    const r = m.find(text);
     if (r) {
       const prev = hits.get(m.iso3);
       if (prev == null || r.index < prev) hits.set(m.iso3, r.index);

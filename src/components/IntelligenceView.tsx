@@ -2,6 +2,7 @@
 // Renders the live WFVI board, the alert stack and policy-passage predictions,
 // all driven by the backend intelligence layer (spec §3, §5, §6, §7).
 import { useState } from 'react';
+import { ESC_LAYER, useEscape } from '../lib/useEscape';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
 import type { Alert, PolicyPassage, TierGroup, WfviResult } from '../services/api';
@@ -115,15 +116,27 @@ function PolicyPassageList({ items }: { items: PolicyPassage[] }) {
     <div className="ig-policies">
       {items.map((p, i) => (
         <div className="ig-policy" key={p.title + i}>
-          <div className="ig-policy-prob" style={{ color: wfviColor(p.probability) }}>
-            {p.probability}%
-          </div>
+          {p.probability != null && (
+            <div className="ig-policy-prob" style={{ color: wfviColor(p.probability) }}>
+              {p.probability}%
+            </div>
+          )}
           <div className="ig-policy-main">
-            <div className="ig-policy-title">{p.title}</div>
+            <div className="ig-policy-title">
+              {p.url ? (
+                <a href={p.url} target="_blank" rel="noopener noreferrer">
+                  {p.title}
+                </a>
+              ) : (
+                p.title
+              )}
+            </div>
             <div className="ig-policy-meta">
               <span className="ig-chip">{p.country}</span>
               <span className="ig-chip">{p.policyType}</span>
-              <span>Est. {p.estimatedEnactment}</span>
+              {p.stage && <span className="ig-chip">{p.stage}</span>}
+              {p.source && <span>{p.source}</span>}
+              {p.estimatedEnactment && <span>Est. {p.estimatedEnactment}</span>}
             </div>
           </div>
         </div>
@@ -138,6 +151,7 @@ export function IntelligenceView() {
   const { wfvi, alerts, predictions, tiers, updatedAt, live } = useData();
   const [q, setQ] = useState('');
   const [tierSel, setTierSel] = useState<'all' | 'alerts' | 0 | 1 | 2 | 3>('all');
+  useEscape(intelOpen, ESC_LAYER.intel, closeIntel);
 
   if (!intelOpen) return null;
 

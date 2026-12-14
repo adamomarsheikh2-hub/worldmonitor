@@ -6,6 +6,7 @@
 // Retention: 35 days — enough for the 28-day per-country medians (phase 2).
 import pg from 'pg';
 import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
 import type { Channel, Facts } from './rules';
 
 export type SourceType = 'publisher' | 'gnews' | 'gdacs';
@@ -55,6 +56,8 @@ interface Backend {
   /** Clusters from the last hours, for seeding de-duplication and extracted facts at boot. */
   recentClusters(fromMs: number): Promise<{ clusterId: string; title: string; ts: number; facts: Facts | null; eventKey: string | null }[]>;
   daily(fromMs: number, toMs: number): Promise<DailyRow[]>;
+  /** When the collector first stored anything (ms), or null when empty. */
+  firstSeen(): Promise<number | null>;
   prune(): Promise<number>;
   kind: 'postgres' | 'memory';
 }
@@ -162,6 +165,10 @@ class PgEvents implements Backend {
     );
     return res.rows.map((r) => ({ iso3: r.iso3, channel: r.channel, day: r.day, weight: Number(r.weight), stories: Number(r.stories) }));
   }
+  async firstSeen(): Promise<number | null> {
+    const res = await this.pool.query(`SELECT MIN(seen) AS m FROM events`);
+    return res.rows[0]?.m ? new Date(res.rows[0].m).getTime() : null;
+  }
   async prune(): Promise<number> {
     const res = await this.pool.query(`DELETE FROM events WHERE ts < now() - interval '${RETENTION_DAYS} days'`);
     return res.rowCount ?? 0;
@@ -193,7 +200,29 @@ function fromDb(r: Record<string, any>): EventRow {
 class MemEvents implements Backend {
   kind = 'memory' as const;
   private rows = new Map<string, EventRow>();
-  async init(): Promise<void> {}
+  // Local development only: EVENTS_FILE keeps the memory store across restarts.
+  private file = process.env.DATABASE_URL ? null : process.env.EVENTS_FILE || null;
+  private saveTimer: NodeJS.Timeout | null = null;
+  async init(): Promise<void> {
+    if (!this.file) return;
+    try {
+      for (const r of JSON.parse(readFileSync(this.file, 'utf8')) as EventRow[]) this.rows.set(r.id, r);
+      console.log(`[events] loaded ${this.rows.size} events from ${this.file}`);
+    } catch {
+      /* no file yet */
+    }
+  }
+  private persist(): void {
+    if (!this.file || this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      try {
+        writeFileSync(this.file!, JSON.stringify([...this.rows.values()]));
+      } catch (err) {
+        console.error('[events] save failed', (err as Error).message);
+      }
+    }, 5000);
+  }
   async insert(rows: EventRow[]): Promise<number> {
     let added = 0;
     for (const r of rows) {
@@ -202,9 +231,11 @@ class MemEvents implements Backend {
       added++;
     }
     if (this.rows.size > 80000) await this.prune();
+    if (added) this.persist();
     return added;
   }
   async updateFacts(clusterId: string, u: { channel: Channel; severity: number; rule: string; facts: Facts; eventKey: string | null }): Promise<void> {
+    this.persist();
     for (const r of this.rows.values()) {
       if (r.clusterId !== clusterId) continue;
       r.channel = u.channel;
@@ -221,6 +252,7 @@ class MemEvents implements Backend {
     return [...this.rows.values()].filter((r) => r.clusterId === clusterId);
   }
   async setClass(ids: string[], channel: Channel, severity: number, rule: string): Promise<void> {
+    this.persist();
     for (const id of ids) {
       const r = this.rows.get(id);
       if (!r) continue;
@@ -256,6 +288,11 @@ class MemEvents implements Backend {
       sums.set(k, s);
     }
     return [...sums.values()];
+  }
+  async firstSeen(): Promise<number | null> {
+    let m: number | null = null;
+    for (const r of this.rows.values()) if (m == null || r.seen < m) m = r.seen;
+    return m;
   }
   async prune(): Promise<number> {
     const cut = Date.now() - RETENTION_DAYS * 86400000;

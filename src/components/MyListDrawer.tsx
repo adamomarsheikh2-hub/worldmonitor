@@ -1,4 +1,5 @@
 import { useApp } from '../state/AppContext';
+import { ESC_LAYER, useEscape } from '../lib/useEscape';
 import { useData } from '../state/DataContext';
 import { actClass, tierFromScore, tintHex } from '../lib/scoring';
 import { BookmarkIcon, StarIcon } from './icons';
@@ -7,6 +8,7 @@ import type { NewsItem } from '../types';
 export function MyListDrawer() {
   const { listOpen, closeList, saved, prio, openFromList } = useApp();
   const { news } = useData();
+  useEscape(listOpen, ESC_LAYER.list, closeList);
 
   if (!listOpen) return null;
 
@@ -38,7 +40,7 @@ export function MyListDrawer() {
             <div className="drawertitle">My List</div>
             <div className="drawersub">Saved bookmarks &amp; high-priority intelligence</div>
           </div>
-          <button className="mclose" onClick={closeList}>
+          <button className="mclose" aria-label="Close" onClick={closeList}>
             ✕
           </button>
         </div>

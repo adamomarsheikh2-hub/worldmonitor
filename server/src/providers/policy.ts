@@ -5,7 +5,11 @@
 //      control / tax relief)
 //   2. Severity assessment (proposed vs. committee vs. enacted)
 //   3. Affected wealth segment (non-doms, capital gains, inheritance, corporate)
-//   4. Passage probability (feeds the Policy-Passage predictor)
+//   4. Stage weight (internal input to the Policy Risk sub-score only)
+//
+// No passage probability is published: there is no model or data behind one,
+// so `passageProb` is null. Anything the keywords can't place is reported as
+// such ('Other' type, 'Unclear' stage, empty segment) rather than guessed.
 //
 // Official source: the UK Parliament Bills API (keyless JSON) for the #1
 // outflow country. Everywhere else, targeted Google-News policy queries.
@@ -21,7 +25,7 @@ export type PolicyType =
   | 'Tax Relief'
   | 'Other';
 
-export type PolicySeverity = 'Proposed' | 'Committee' | 'Enacted';
+export type PolicySeverity = 'Proposed' | 'Committee' | 'Enacted' | 'Unclear';
 
 export interface PolicyEvent {
   country: string;
@@ -32,9 +36,10 @@ export interface PolicyEvent {
   url?: string;
   policyType: PolicyType;
   severity: PolicySeverity;
+  /** Affected wealth segment, or '' when the headline names none. */
   segment: string;
-  /** Heuristic probability this becomes / stays law (0-100). */
-  passageProb: number;
+  /** Always null: no passage-probability model exists (the UI should hide it). */
+  passageProb: number | null;
   /** Signed contribution to Policy Risk: adverse policy > 0, relief < 0. */
   riskDelta: number;
 }
@@ -95,8 +100,7 @@ function classifyType(h: string): PolicyType {
     ])
   )
     return 'Tax Relief';
-  if (has(h, ['tax', 'regulation', 'reform', 'policy', 'levy', 'budget', 'fiscal', 'law', 'bill']))
-    return 'Regulatory Tightening';
+  // A generic policy word ("tax", "reform", "law") says nothing about direction.
   return 'Other';
 }
 
@@ -104,9 +108,11 @@ function classifySeverity(h: string, stageHint?: string): PolicySeverity {
   const s = `${h} ${(stageHint || '').toLowerCase()}`;
   if (has(s, ['enacted', 'passed', 'comes into force', 'takes effect', 'effective', 'signed into law', 'royal assent', 'approved', 'in force']))
     return 'Enacted';
-  if (has(s, ['committee', 'reading', 'debate', 'consultation', 'draft', 'bill', 'proposal', 'plan', 'considering', 'review']))
+  if (has(s, ['committee', 'reading', 'debate', 'consultation', 'draft bill', 'tabled', 'parliament', 'vote on', 'bill ']))
     return 'Committee';
-  return 'Proposed';
+  if (has(s, ['propos', 'plan', 'considering', 'mull', 'weigh', 'review', 'draft']))
+    return 'Proposed';
+  return 'Unclear';
 }
 
 function classifySegment(h: string): string {
@@ -115,10 +121,15 @@ function classifySegment(h: string): string {
   if (has(h, ['inheritance', 'estate tax', 'death tax'])) return 'Inheritance / estates';
   if (has(h, ['wealth tax', 'net worth', 'billionaire'])) return 'UHNWI wealth';
   if (has(h, ['corporate', 'company', 'business', 'spv', 'holding'])) return 'Corporate structures';
-  return 'General wealth';
+  if (has(h, ['family office', 'trust ', 'foundation'])) return 'Family offices / trusts';
+  return '';
 }
 
-function passageProbability(type: PolicyType, severity: PolicySeverity, h: string): number {
+/**
+ * Internal weight (0-100) for the Policy Risk sub-score only — how far along
+ * and how firm a policy reads. Not a probability and never published.
+ */
+function stageWeight(type: PolicyType, severity: PolicySeverity, h: string): number {
   let p = severity === 'Enacted' ? 100 : severity === 'Committee' ? 55 : 30;
   if (has(h, ['majority', 'backed', 'supported', 'agreed', 'set to', 'will introduce', 'confirmed'])) p += 15;
   if (has(h, ['opposition', 'blocked', 'delayed', 'scrapped', 'u-turn', 'abandon', 'unlikely', 'rejected', 'watered down'])) p -= 25;
@@ -127,7 +138,7 @@ function passageProbability(type: PolicyType, severity: PolicySeverity, h: strin
 }
 
 /** Signed Policy-Risk contribution: adverse policy pushes flight risk up. */
-function riskDelta(type: PolicyType, severity: PolicySeverity, passageProb: number): number {
+function riskDelta(type: PolicyType, severity: PolicySeverity, weight: number): number {
   const base =
     type === 'Capital Control'
       ? 26
@@ -139,7 +150,7 @@ function riskDelta(type: PolicyType, severity: PolicySeverity, passageProb: numb
             ? -16
             : 4;
   const sevMul = severity === 'Enacted' ? 1 : severity === 'Committee' ? 0.7 : 0.45;
-  return Math.round(base * sevMul * (0.5 + passageProb / 200));
+  return Math.round(base * sevMul * (0.5 + weight / 200));
 }
 
 function toEvent(
@@ -154,7 +165,7 @@ function toEvent(
   const policyType = classifyType(h);
   const severity = classifySeverity(h, stageHint);
   const segment = classifySegment(h);
-  const passageProb = passageProbability(policyType, severity, h);
+  const weight = stageWeight(policyType, severity, h);
   const d = new Date(publishedMs);
   return {
     country,
@@ -166,8 +177,8 @@ function toEvent(
     policyType,
     severity,
     segment,
-    passageProb,
-    riskDelta: riskDelta(policyType, severity, passageProb),
+    passageProb: null,
+    riskDelta: riskDelta(policyType, severity, weight),
   };
 }
 

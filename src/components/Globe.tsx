@@ -565,22 +565,44 @@ export function Globe() {
 
   // --- highlight + ease to the selected country ---
   // Rotates to the country and zooms so it fills a good part of the view; on
-  // close, eases back to the zoom the user had before focusing.
-  const preFocusK = useRef<number | null>(null);
+  // close, eases back to the view (zoom and rotation) the user had before.
+  const preFocus = useRef<{ k: number; rotation: [number, number] } | null>(null);
+  const flyTo = (g: GlobeInstance, to: [number, number], k: number, ms: number) => {
+    g.fly?.stop();
+    g.svg.interrupt();
+    g.svg.transition().duration(ms).ease(d3.easeCubicInOut).call(g.zoom.scaleTo as any, k);
+    const from: [number, number] = [g.rotation[0], g.rotation[1]];
+    const dest: [number, number] = [to[0], to[1]];
+    // Take the short way round.
+    while (dest[0] - from[0] > 180) dest[0] -= 360;
+    while (dest[0] - from[0] < -180) dest[0] += 360;
+    const interp = d3.interpolate(from, dest);
+    const fly = d3.timer((elapsed) => {
+      const gi = inst.current;
+      if (!gi) return fly.stop();
+      const t = d3.easeCubicInOut(Math.min(1, elapsed / ms));
+      gi.rotation = interp(t) as [number, number];
+      gi.render();
+      if (t >= 1) {
+        fly.stop();
+        gi.fly = null;
+      }
+    });
+    g.fly = fly;
+  };
   useEffect(() => {
     const g = inst.current;
     if (!g) return;
     applySelection(g);
     if (!panelIso3) {
-      if (preFocusK.current != null) {
-        g.svg.transition().duration(650).ease(d3.easeCubicInOut).call(g.zoom.scaleTo as any, preFocusK.current);
-        preFocusK.current = null;
-      }
+      const back = preFocus.current;
+      preFocus.current = null;
+      if (back) flyTo(g, back.rotation, back.k, 650);
       return;
     }
     const feat = (g.cg.selectAll('path').data() as any[]).find((d) => isoOf(d) === panelIso3);
     if (!feat) return;
-    if (preFocusK.current == null) preFocusK.current = g.k;
+    if (preFocus.current == null) preFocus.current = { k: g.k, rotation: [g.rotation[0], g.rotation[1]] };
     // Angular radius of the country: furthest bounding-box corner from its centre.
     const [[x0, y0], [x1, y1]] = d3.geoBounds(feat);
     const c = feat.__centroid as [number, number];
@@ -593,27 +615,8 @@ export function Globe() {
       ].map((p) => d3.geoDistance(c, p as [number, number])),
     );
     const targetK = Math.max(1, Math.min(FOCUS_MAX_K, 0.42 / Math.sin(Math.min(Math.PI / 2, Math.max(0.02, span)))));
-    g.svg.transition().duration(750).ease(d3.easeCubicInOut).call(g.zoom.scaleTo as any, targetK);
-    const [lon, lat] = feat.__centroid as [number, number];
-    const from: [number, number] = [g.rotation[0], g.rotation[1]];
-    const to: [number, number] = [-lon, Math.max(-60, Math.min(60, -lat))];
-    // Take the short way round.
-    while (to[0] - from[0] > 180) to[0] -= 360;
-    while (to[0] - from[0] < -180) to[0] += 360;
-    const interp = d3.interpolate(from, to);
-    g.fly?.stop();
-    const fly = d3.timer((elapsed) => {
-      const gi = inst.current;
-      if (!gi) return;
-      const t = d3.easeCubicInOut(Math.min(1, elapsed / 750));
-      gi.rotation = interp(t) as [number, number];
-      gi.render();
-      if (t >= 1) {
-        fly.stop();
-        gi.fly = null;
-      }
-    });
-    g.fly = fly;
+    const [lon, lat] = c;
+    flyTo(g, [-lon, Math.max(-60, Math.min(60, -lat))], targetK, 750);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panelIso3]);
 

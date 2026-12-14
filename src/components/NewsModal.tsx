@@ -1,7 +1,14 @@
-import { useApp } from '../state/AppContext';
-import { useData } from '../state/DataContext';
-import { COUNTRIES, SCORE_TIERS } from '../data/countries';
-import { actClass, displayAction, levelScore, tierFromScore, tintHex } from '../lib/scoring';
+import { useApp } from "../state/AppContext";
+import { useData } from "../state/DataContext";
+import { COUNTRIES, SCORE_TIERS } from "../data/countries";
+import { ESC_LAYER, useEscape } from "../lib/useEscape";
+import {
+  actClass,
+  displayAction,
+  levelScore,
+  tierFromScore,
+  tintHex,
+} from "../lib/scoring";
 
 export function NewsModal() {
   const {
@@ -14,6 +21,7 @@ export function NewsModal() {
     openCountryFromNews,
   } = useApp();
   const { newsById } = useData();
+  useEscape(!!newsId, ESC_LAYER.news, closeNews);
 
   if (!newsId) return null;
   const n = newsById(newsId);
@@ -25,7 +33,7 @@ export function NewsModal() {
 
   const related = n.related.map((name) => ({
     name,
-    sub: COUNTRIES[name] ? SCORE_TIERS[COUNTRIES[name].score].label : 'Tracked',
+    sub: COUNTRIES[name] ? SCORE_TIERS[COUNTRIES[name].score].label : "Tracked",
     profiled: !!COUNTRIES[name],
   }));
 
@@ -33,7 +41,7 @@ export function NewsModal() {
     <div className="scrim" onClick={closeNews}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className={`mhead t-${tier}`}>
-          <button className="mclose" onClick={closeNews}>
+          <button className="mclose" aria-label="Close" onClick={closeNews}>
             ✕
           </button>
           <div className="mtop">
@@ -45,7 +53,10 @@ export function NewsModal() {
           </div>
           <div className="mhline">{n.headline}</div>
           <div className="mcountry">
-            <span className="hidot" style={{ background: tintHex(n.country) }} />
+            <span
+              className="hidot"
+              style={{ background: tintHex(n.country) }}
+            />
             {n.country}
           </div>
           <div className="mscores">
@@ -76,104 +87,141 @@ export function NewsModal() {
           <div className="msummary">{n.summary}</div>
 
           {n.url && (
-            <a className="msrclink" href={n.url} target="_blank" rel="noopener noreferrer">
+            <a
+              className="msrclink"
+              href={n.url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               Read at source ↗
             </a>
           )}
 
           <div className="mprov">
             {n.source}
-            {n.publishedMs ? ` · published ${new Date(n.publishedMs).toLocaleString()}` : ''}
-            {n.retrievedMs ? ` · retrieved ${new Date(n.retrievedMs).toLocaleString()}` : ''}
-            {n.provider ? ` · via ${n.provider}` : ''}
+            {n.publishedMs
+              ? ` · published ${new Date(n.publishedMs).toLocaleString()}`
+              : ""}
+            {n.retrievedMs
+              ? ` · retrieved ${new Date(n.retrievedMs).toLocaleString()}`
+              : ""}
+            {n.provider ? ` · via ${n.provider}` : ""}
           </div>
           {n.ai && (
             <div className="mprov mprov-ai">
-              AI-generated summary and analysis, from{' '}
-              {n.ai.basis === 'article' ? 'the article text' : 'the publisher’s summary'}
-              {n.ai.model ? ` · ${n.ai.model}` : ''}. It can be wrong — check the source.
+              AI-generated summary and analysis, from{" "}
+              {n.ai.basis === "article"
+                ? "the article text"
+                : "the publisher’s summary"}
+              {n.ai.model ? ` · ${n.ai.model}` : ""}. It can be wrong — check
+              the source.
             </div>
           )}
 
-          <div className="mblock">
-            <div className="mblabel">
-              <span className="mbi" />
-              Full Detail
+          {n.detail?.trim() && (
+            <div className="mblock">
+              <div className="mblabel">
+                <span className="mbi" />
+                Full Detail
+              </div>
+              <div className="mbtext">{n.detail}</div>
             </div>
-            <div className="mbtext">{n.detail}</div>
-          </div>
+          )}
 
-          <div className="mblock">
-            <div className="mblabel">
-              <span className="mbi" />
-              Why This Matters
+          {n.why?.trim() && (
+            <div className="mblock">
+              <div className="mblabel">
+                <span className="mbi" />
+                Why This Matters
+              </div>
+              <div className="mbtext">{n.why}</div>
             </div>
-            <div className="mbtext">{n.why}</div>
-          </div>
+          )}
 
-          <div className="mtwo">
-            <div className="mcard2 opp">
-              <div className="mc2k">Possible Opportunity</div>
-              <div className="mc2t">{n.opportunity}</div>
+          {(n.opportunity?.trim() || n.risk?.trim()) && (
+            <div className="mtwo">
+              {n.opportunity?.trim() && (
+                <div className="mcard2 opp">
+                  <div className="mc2k">Possible Opportunity</div>
+                  <div className="mc2t">{n.opportunity}</div>
+                </div>
+              )}
+              {n.risk?.trim() && (
+                <div className="mcard2 rsk">
+                  <div className="mc2k">Possible Risk</div>
+                  <div className="mc2t">{n.risk}</div>
+                </div>
+              )}
             </div>
-            <div className="mcard2 rsk">
-              <div className="mc2k">Possible Risk</div>
-              <div className="mc2t">{n.risk}</div>
-            </div>
-          </div>
+          )}
 
           <div className="mactband">
             <span className={`act ${actClass(displayAction(n))}`}>
               <span className="actd" />
               {displayAction(n)}
             </span>
-            <div>
-              <div className="mabk">Recommended Action</div>
-              <div className="mabv">{n.actionLine}</div>
-            </div>
+            {n.actionLine?.trim() && (
+              <div>
+                <div className="mabk">Recommended Action</div>
+                <div className="mabv">{n.actionLine}</div>
+              </div>
+            )}
           </div>
 
-          <div className="mblock">
-            <div className="mblabel">
-              <span className="mbi" />
-              Related Sectors
+          {n.sectors.length > 0 && (
+            <div className="mblock">
+              <div className="mblabel">
+                <span className="mbi" />
+                Related Sectors
+              </div>
+              <div className="mtags">
+                {n.sectors.map((s) => (
+                  <span className="mtag nav" key={s}>
+                    {s}
+                  </span>
+                ))}
+              </div>
             </div>
-            <div className="mtags">
-              {n.sectors.map((s) => (
-                <span className="mtag nav" key={s}>
-                  {s}
-                </span>
-              ))}
-            </div>
-          </div>
+          )}
 
-          <div className="mblock">
-            <div className="mblabel">
-              <span className="mbi" />
-              Related Countries &amp; Intelligence
+          {related.length > 0 && (
+            <div className="mblock">
+              <div className="mblabel">
+                <span className="mbi" />
+                Related Countries &amp; Intelligence
+              </div>
+              <div className="related">
+                {related.map((r) => (
+                  <div
+                    className="relrow"
+                    key={r.name}
+                    onClick={() => r.profiled && openCountryFromNews(r.name)}
+                  >
+                    <span
+                      className="hidot"
+                      style={{ background: tintHex(r.name) }}
+                    />
+                    <span className="rrn">{r.name}</span>
+                    <span className="rrs">{r.sub}</span>
+                    <span className="rrgo">→</span>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div className="related">
-              {related.map((r) => (
-                <div
-                  className="relrow"
-                  key={r.name}
-                  onClick={() => r.profiled && openCountryFromNews(r.name)}
-                >
-                  <span className="hidot" style={{ background: tintHex(r.name) }} />
-                  <span className="rrn">{r.name}</span>
-                  <span className="rrs">{r.sub}</span>
-                  <span className="rrgo">→</span>
-                </div>
-              ))}
-            </div>
-          </div>
+          )}
 
           <div className="mfoot">
-            <button className={`mbtn ${isSaved ? 'on' : ''}`} onClick={toggleSave}>
-              {isSaved ? '★ Saved' : '☆ Save / Bookmark'}
+            <button
+              className={`mbtn ${isSaved ? "on" : ""}`}
+              onClick={toggleSave}
+            >
+              {isSaved ? "★ Saved" : "☆ Save / Bookmark"}
             </button>
-            <button className={`mbtn prio ${isPrio ? 'on' : ''}`} onClick={togglePrio}>
-              {isPrio ? '● Flagged High Priority' : '○ Mark High Priority'}
+            <button
+              className={`mbtn prio ${isPrio ? "on" : ""}`}
+              onClick={togglePrio}
+            >
+              {isPrio ? "● Flagged High Priority" : "○ Mark High Priority"}
             </button>
           </div>
         </div>

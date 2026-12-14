@@ -86,5 +86,5 @@ export async function answer(turns: ChatTurn[], opts: { iso3?: string; lang: Lan
   ].join('\n');
 
   const history = turns.slice(-8).map((t) => ({ role: t.role, content: t.content.slice(0, 2000) }));
-  return chat([{ role: 'system', content: system }, ...history], { maxTokens: 700, temperature: 0.4, timeoutMs: 60000 });
+  return chat([{ role: 'system', content: system }, ...history], { maxTokens: 700, temperature: 0.4, timeoutMs: 60000, tag: 'chat' });
 }

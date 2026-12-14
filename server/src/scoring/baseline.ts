@@ -1,9 +1,16 @@
-// Structural baseline (threat score design): the World Bank Worldwide
-// Governance Indicators "Political Stability and Absence of Violence"
-// estimate (GOV_WGI_PV.EST, roughly −2.5 … +2.5), rescaled to 0–100 as
-// (2.5 − PV) / 5 × 100 — higher means less stable. Published yearly; cached
-// for a week. World Bank open data, CC BY 4.0.
+// Structural baseline (threat score design), 0–100, higher = less stable:
+//   0.6 × long-term stability — World Bank Worldwide Governance Indicators
+//         "Political Stability and Absence of Violence" (GOV_WGI_PV.EST,
+//         about −2.5 … +2.5) rescaled as (2.5 − PV) / 5 × 100. Yearly, CC BY 4.0.
+//   0.4 × past conflict — UCDP organized-violence deaths, recent years weighted
+//         (ucdp.ts). CC BY 4.0.
+// Either part alone is used if the other is missing (neither: the global
+// median, marked estimated). Cached for a week.
 import { kvGet, kvSet } from '../world/persist';
+import { historyFor, ucdpCoverage } from './ucdp';
+
+const W_STABILITY = 0.6;
+const W_CONFLICT = 0.4;
 
 const URL = 'https://api.worldbank.org/v2/country/all/indicator/GOV_WGI_PV.EST?format=json&per_page=400&mrnev=1';
 const KEY = 'baseline:wgi-pv:v1';
@@ -26,10 +33,26 @@ function setTable(t: Record<string, Baseline>): void {
   if (vals.length) median = vals[Math.floor(vals.length / 2)];
 }
 
-/** Baseline for a country; `estimated` when the World Bank has no figure (global median used). */
-export function baselineFor(iso3: string): Baseline & { estimated: boolean } {
+export interface BaselineParts {
+  value: number; // combined 0–100
+  stability: { value: number; pv: number; year: string } | null;
+  conflict: { value: number; deathsPerYear: number; coverage: string } | null;
+  /** True when the World Bank has no figure (global median stands in). */
+  estimated: boolean;
+}
+
+/** Combined baseline for a country, with its two parts. */
+export function baselineFor(iso3: string): BaselineParts {
   const b = table[iso3];
-  return b ? { ...b, estimated: false } : { value: median, pv: NaN, year: '', estimated: true };
+  const stability = b ? { value: b.value, pv: b.pv, year: b.year } : null;
+  const h = historyFor(iso3);
+  const conflict = h ? { value: h.value, deathsPerYear: h.deathsPerYear, coverage: ucdpCoverage() ?? '' } : null;
+  // Either part alone when the other is missing; neither → the global median.
+  const value =
+    stability && conflict
+      ? W_STABILITY * stability.value + W_CONFLICT * conflict.value
+      : stability?.value ?? conflict?.value ?? median;
+  return { value: Math.round(value * 10) / 10, stability, conflict, estimated: !stability };
 }
 
 export function baselineStatus() {

@@ -193,7 +193,7 @@ function buildJustification(
       ? `${country.name} is stable`
       : `${country.name} flight risk is ${level.toLowerCase()}`;
   const because = topPolicy
-    ? `${topPolicy.policyType.toLowerCase()} (${topPolicy.severity.toLowerCase()}) targeting ${topPolicy.segment.toLowerCase()}`
+    ? `${topPolicy.policyType.toLowerCase()} (${topPolicy.severity.toLowerCase()})${topPolicy.segment ? ` targeting ${topPolicy.segment.toLowerCase()}` : ''}`
     : `${ranked[0][0]} leading at ${ranked[0][1]}`;
   return { justification: `${lead} — driven by ${because}.`, drivers };
 }

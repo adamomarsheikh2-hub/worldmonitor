@@ -41,8 +41,15 @@ export function HealthStatus() {
     const onDoc = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
     document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [open]);
 
   const rows: { name: string; tone: Tone; label: string; ts: number | null }[] = status
@@ -84,16 +91,41 @@ export function HealthStatus() {
           label: !status.llm.enabled ? 'Disabled' : status.llm.ok ? 'Operational' : 'Limited',
           ts: status.llm.lastOk,
         },
+        ...(status.scoring
+          ? ([
+              {
+                name: 'Hazards · GDACS alerts',
+                tone: status.scoring.gdacs?.ok ? 'ok' : 'warn',
+                label: status.scoring.gdacs?.ok ? 'Operational' : 'Limited',
+                ts: status.scoring.gdacs?.lastOk ?? null,
+              },
+              {
+                name: 'Conflict history · UCDP',
+                tone: status.scoring.ucdp ? 'ok' : 'warn',
+                label: status.scoring.ucdp ? 'Loaded' : 'Unavailable',
+                ts: status.scoring.ucdp?.builtAt ?? null,
+              },
+              {
+                name: `Threat score · ${status.scoring.methodVersion}`,
+                tone: status.scoring.lastRun ? 'ok' : 'warn',
+                label: status.scoring.lastRun ? 'Operational' : 'Starting',
+                ts: status.scoring.lastRun,
+              },
+            ] as { name: string; tone: Tone; label: string; ts: number | null }[])
+          : []),
       ]
     : [];
 
+  // The headline reflects every row: "all live" only when none is degraded.
+  // Switched-off sources (no key) are listed but don't count as degraded.
   let overall: Tone = 'warn';
+  const degraded = rows.filter((r) => r.tone === 'warn' || r.tone === 'down').length;
+  const live = rows.filter((r) => r.tone !== 'off').length;
   if (status) {
     const coreDown = !status.news.ok && !status.economics.ok;
-    const someDown = !status.news.ok || !status.economics.ok;
     if (!status.updatedAt) overall = 'warn';
     else if (coreDown) overall = 'down';
-    else if (someDown || (status.llm.enabled && !status.llm.ok)) overall = 'warn';
+    else if (degraded) overall = 'warn';
     else overall = 'ok';
   }
   const overallLabel =
@@ -102,7 +134,7 @@ export function HealthStatus() {
       : overall === 'down'
         ? 'Sources down'
         : status?.updatedAt
-          ? 'Partly degraded'
+          ? `${degraded} of ${live} sources degraded`
           : 'Checking…';
 
   return (

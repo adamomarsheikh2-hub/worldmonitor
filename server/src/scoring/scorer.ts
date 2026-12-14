@@ -36,9 +36,12 @@ import { baselineFor } from './baseline';
 import { events, type DailyRow, type EventRow } from './events';
 import { activeAlert } from './gdacs';
 import { onEventsChanged } from './pipeline';
-import type { Channel } from './rules';
+import { classifyText, type Channel } from './rules';
+import { attribute } from './attribution';
+import { tokens } from './cluster';
+import { tagMentions } from '../world/geotag';
 
-export const METHOD_VERSION = 'threat-v1.0';
+export const METHOD_VERSION = 'threat-v1.1';
 const EVERY_MS = 15 * 60 * 1000;
 const B_WEIGHT = 0.35;
 const L_WEIGHT = 0.65;
@@ -46,7 +49,18 @@ export type LiveChannel = 'conflict' | 'hazard' | 'unrest' | 'news';
 export const LIVE_WEIGHTS: Record<LiveChannel, number> = { conflict: 0.4, hazard: 0.2, unrest: 0.2, news: 0.2 };
 const K = 1; // escalation smoothing constant (weighted story units)
 const SUSTAINED_SCALE = 0.08; // reading = 100 × (1 − e^(−share / 0.08))
-const DOMINANT = 0.85; // live evidence is at least 85% of the strongest channel
+// A strong channel lifts live evidence to this share of its own value, so a war
+// or an official disaster alert isn't averaged away. News-derived hazards and
+// unrest lift less; a news surge alone never does.
+const FLOOR: Record<LiveChannel, number> = { conflict: 0.85, hazard: 0.5, unrest: 0.6, news: 0 };
+const FLOOR_OFFICIAL = 0.85; // GDACS alert on the hazard channel
+// An unknown channel's expected reading, as a share of the baseline: a fragile
+// country is more likely to have unseen trouble, but no evidence isn't evidence.
+const PRIOR = 0.5;
+const MIN_COVERAGE = 6; // stories in 7 days before "no stories" can mean quiet
+// Absolute volume, for countries whose conflict is a small share of a large
+// news flow: weighted stories (severity × reliability × recency) in 7 days.
+const VOLUME_SCALE = 10;
 const SUSTAINED_FLOOR = 15; // about a quiet country's weekly volume: one story can't fill its coverage
 const MIN_HISTORY_DAYS = 5;
 const HALF_LIFE_SUSTAINED = 72; // hours
@@ -74,7 +88,16 @@ export interface ChannelResult {
 export interface Breakdown {
   methodVersion: string;
   asOf: number;
-  baseline: { value: number; points: number; source: string; estimated: boolean };
+  baseline: {
+    value: number;
+    points: number;
+    source: string;
+    estimated: boolean;
+    /** Long-term stability, World Bank WGI (0–100, higher = less stable). */
+    stability: { value: number; pv: number; year: string } | null;
+    /** Past conflict, UCDP organized-violence deaths (0–100). */
+    conflict: { value: number; deathsPerYear: number; coverage: string } | null;
+  };
   channels: ChannelResult[];
   confidence: { value: number; label: 'High' | 'Medium' | 'Low'; notes: string[] };
   historyDays: number;
@@ -124,6 +147,8 @@ const decay = (ageH: number, half: number) => Math.pow(0.5, Math.max(0, ageH) / 
 
 interface Story {
   key: string;
+  /** Duplicate damping: 1 for the strongest copy of a near-duplicate group, then ½, ¼ … */
+  mult: number;
   channel: Channel;
   severity: number;
   reliability: number;
@@ -132,18 +157,63 @@ interface Story {
   top: EventRow;
 }
 
-/** One entry per real-world story for a country: highest severity, earliest time. */
+// Hazard incidents: news-covered disasters of one kind in one country, with no
+// more than 72 h between reports, are one incident (a blast reported 40 ways is
+// one blast; two floods a week apart stay two).
+const INCIDENT_GAP_MS = 72 * 3600000;
+const INCIDENT_SPAN_MS = 96 * 3600000; // an incident never spans more than 4 days from its first report
+const HAZARD_KINDS: [string, RegExp][] = [
+  ['quake', /earthquake|quake|tremor|aftershock|tsunami/i],
+  ['flood', /flood|landslide|mudslide|dam burst/i],
+  ['storm', /cyclone|hurricane|typhoon|storm|tornado|blizzard|avalanche/i],
+  ['fire', /wildfire|bushfire|forest fire|fire/i],
+  ['volcano', /volcan|eruption|erupts/i],
+  ['blast', /explosi|blast|gas leak|chemical leak/i],
+  ['disease', /epidemic|outbreak|cholera|ebola|mpox|dengue|pandemic|measles|virus|flu\b/i],
+  ['transport', /derail|train crash|plane crash|air crash|capsize|sank|shipwreck|bus crash/i],
+  ['collapse', /collapse|stampede|mine accident/i],
+  ['heat', /drought|heatwave|heat wave|famine/i],
+];
+const hazardKind = (title: string) => HAZARD_KINDS.find(([, re]) => re.test(title))?.[0] ?? 'other';
+
+function hazardIncidents(rows: EventRow[]): Map<string, string> {
+  const byKind = new Map<string, EventRow[]>();
+  for (const r of rows) {
+    if (r.channel !== 'hazard' || r.sourceType === 'gdacs' || r.eventKey) continue;
+    const k = hazardKind(r.title);
+    (byKind.get(k) ?? byKind.set(k, []).get(k)!).push(r);
+  }
+  const out = new Map<string, string>(); // row id → incident key
+  for (const [kind, list] of byKind) {
+    list.sort((a, b) => a.ts - b.ts);
+    let n = 0;
+    let last = -Infinity;
+    let first = -Infinity;
+    for (const r of list) {
+      if (r.ts - last > INCIDENT_GAP_MS || r.ts - first > INCIDENT_SPAN_MS) {
+        n++;
+        first = r.ts;
+      }
+      last = r.ts;
+      out.set(r.id, `hazard:${kind}:${n}`);
+    }
+  }
+  return out;
+}
+
+/** One entry per real-world story for a country: highest severity, latest report. */
 function storiesOf(rows: EventRow[]): Story[] {
   const by = new Map<string, Story>();
+  const incident = hazardIncidents(rows);
   for (const r of rows) {
-    const key = r.eventKey ?? r.clusterId;
+    const key = incident.get(r.id) ?? r.eventKey ?? r.clusterId;
     const s = by.get(key);
     if (!s) {
-      by.set(key, { key, channel: r.channel, severity: r.severity, reliability: r.reliability, ts: r.ts, sourceTypes: new Set([r.sourceType]), top: r });
+      by.set(key, { key, mult: 1, channel: r.channel, severity: r.severity, reliability: r.reliability, ts: r.ts, sourceTypes: new Set([r.sourceType]), top: r });
       continue;
     }
     s.sourceTypes.add(r.sourceType);
-    s.ts = Math.min(s.ts, r.ts);
+    s.ts = Math.max(s.ts, r.ts); // ages from the newest report: ongoing events stay current
     s.reliability = Math.max(s.reliability, r.reliability);
     if (r.severity > s.severity || (r.severity === s.severity && r.reliability > s.top.reliability)) {
       s.severity = r.severity;
@@ -152,6 +222,47 @@ function storiesOf(rows: EventRow[]): Story[] {
     }
   }
   return [...by.values()];
+}
+
+// Near-duplicate damping. Without DeepSeek event labels, title clustering
+// misses rewordings of one event ("Iran claims strike on US base in Kuwait",
+// "Iran claims missile and drone strike on US air base in Kuwait"). Flagged
+// stories in one channel within 48 h whose distinctive words overlap are one
+// group; its copies count ½, ¼ … of the strongest, so 34 copies weigh < 2.
+const DUP_WINDOW_MS = 48 * 3600000;
+const DUP_THRESHOLD = 0.3;
+const GENERIC = new Set(
+  ('attack strike kill death dead toll injur wound drone missile rocket bomb blast explosion fire forc troop army ' +
+    'military soldier civilian claim official govern minist president leader police protest clash war conflict ' +
+    'report say says new latest update').split(' '),
+);
+function sigOf(title: string): Set<string> {
+  let t = title;
+  for (const m of tagMentions(title).reverse()) t = t.slice(0, m.index) + ' ' + t.slice(m.index + m.length);
+  const out = new Set<string>();
+  for (const w of tokens(t)) if (![...GENERIC].some((g) => w.startsWith(g))) out.add(w);
+  return out;
+}
+function dampDuplicates(stories: Story[]): void {
+  const groups: { ch: Channel; ts: number; sig: Set<string>; members: Story[] }[] = [];
+  const flagged = stories.filter((s) => s.severity > 0 && !s.key.startsWith('hazard:') && !s.top.eventKey).sort((a, b) => a.ts - b.ts);
+  for (const s of flagged) {
+    const sig = sigOf(s.top.title);
+    const g = groups.find((g) => {
+      if (g.ch !== s.channel || s.ts - g.ts > DUP_WINDOW_MS || !sig.size) return false;
+      let shared = 0;
+      for (const w of sig) if (g.sig.has(w)) shared++;
+      return shared / (sig.size + g.sig.size - shared) >= DUP_THRESHOLD;
+    });
+    if (g) {
+      g.members.push(s);
+      for (const w of sig) g.sig.add(w);
+    } else groups.push({ ch: s.channel, ts: s.ts, sig, members: [s] });
+  }
+  for (const g of groups) {
+    g.members.sort((a, b) => b.severity * b.reliability - a.severity * a.reliability);
+    g.members.forEach((s, i) => (s.mult = Math.pow(0.5, i)));
+  }
 }
 
 function median(xs: number[]): number {
@@ -187,25 +298,28 @@ function scoreCountry(
   rows: EventRow[],
   history: Map<string, Map<string, { weight: number; stories: number }>>, // day → channel → totals
   now: number,
+  collectStart: number | null, // when the collector first stored anything
 ): CountryScore {
   const stories = storiesOf(rows);
+  dampDuplicates(stories);
   const ageH = (s: Story) => (now - s.ts) / 3600000;
-  const w = (s: Story) => (s.severity / 3) * s.reliability;
+  const w = (s: Story) => (s.severity / 3) * s.reliability * s.mult;
 
   // Denominator for shares: every story, any channel, by reliability and recency.
   const denom = Math.max(
     SUSTAINED_FLOOR,
-    stories.reduce((a, s) => a + s.reliability * decay(ageH(s), HALF_LIFE_SUSTAINED), 0),
+    stories.reduce((a, s) => a + s.reliability * s.mult * decay(ageH(s), HALF_LIFE_SUSTAINED), 0),
   );
-  const days = [...history.keys()].sort();
-  const historyDays = days.length;
+  // History counts only whole days the collector was running. Days before
+  // that hold back-dated articles found later, which would make the "usual"
+  // volume look near zero and any busy day look like a surge.
+  const todayStart = Date.parse(new Date(now).toISOString().slice(0, 10));
+  const firstFull = collectStart == null ? todayStart : Date.parse(new Date(collectStart).toISOString().slice(0, 10)) + 86400000;
+  const historyDays = Math.max(0, Math.min(28, Math.round((todayStart - firstFull) / 86400000)));
   const dailyOf = (pick: (d: Map<string, { weight: number; stories: number }>) => number) => {
     if (historyDays < MIN_HISTORY_DAYS) return null;
-    // Every day from the first one with data counts, quiet days as 0.
-    const first = Date.parse(days[0]);
     const vals: number[] = [];
-    const todayStart = Date.parse(new Date(now).toISOString().slice(0, 10));
-    for (let t = first; t < todayStart; t += 86400000) {
+    for (let t = todayStart - historyDays * 86400000; t < todayStart; t += 86400000) {
       const d = history.get(new Date(t).toISOString().slice(0, 10));
       vals.push(d ? pick(d) : 0);
     }
@@ -220,7 +334,8 @@ function scoreCountry(
       .map((s) => ({ title: s.top.title, url: s.top.url, source: s.top.source, ts: s.ts, severity: s.severity, rule: s.top.rule }));
 
   const channels: ChannelResult[] = [];
-  const noCoverage = stories.length === 0;
+  // Too little coverage to tell quiet from unseen: those channels are unknown.
+  const thinCoverage = stories.length < MIN_COVERAGE;
 
   for (const ch of ['conflict', 'hazard', 'unrest'] as const) {
     const inCh = stories.filter((s) => s.channel === ch);
@@ -229,12 +344,19 @@ function scoreCountry(
     const today = inCh.filter((s) => ageH(s) < 24).reduce((a, s) => a + w(s) * decay(ageH(s), HALF_LIFE_RECENT), 0);
     const med = dailyOf((d) => d.get(ch)?.weight ?? 0);
     const escalation = med == null ? null : escalationReading(today, med);
+    // Volume reading (conflict and unrest): a war stays high even when it is a
+    // small share of a big news flow. Hazards use share only — one disaster
+    // draws many stories.
+    const vol = inCh.reduce((a, s) => a + w(s) * decay(ageH(s), HALF_LIFE_SUSTAINED), 0);
+    const volume = ch === 'hazard' ? 0 : 100 * (1 - Math.exp(-vol / VOLUME_SCALE));
+    const steady = Math.max(sustained, volume);
 
-    let value = Math.max(sustained, escalation ?? 0);
+    let value = Math.max(steady, escalation ?? 0);
     let reading: ChannelResult['reading'] =
-      value === 0 ? 'quiet' : escalation != null && escalation >= sustained ? 'escalation' : 'sustained';
+      value === 0 ? 'quiet' : escalation != null && escalation >= steady ? 'escalation' : 'sustained';
     let detail =
-      `${inCh.length} stor${inCh.length === 1 ? 'y' : 'ies'} in 7 days, ${Math.round(sustainedShare * 100)}% of weighted coverage` +
+      `${inCh.length} ${ch === 'hazard' ? 'incident' : 'stor'}${inCh.length === 1 ? (ch === 'hazard' ? '' : 'y') : ch === 'hazard' ? 's' : 'ies'} in 7 days, ${Math.round(sustainedShare * 100)}% of weighted coverage` +
+      (ch === 'hazard' ? '' : `, volume ${vol.toFixed(1)}`) +
       (med == null ? '; no history yet for an escalation reading' : `; last 24 h ${today.toFixed(1)} vs usual ${med.toFixed(1)}`);
 
     if (ch === 'hazard') {
@@ -248,13 +370,13 @@ function scoreCountry(
         }
       }
     }
-    const unknown = noCoverage && !(ch === 'hazard' && activeAlert(iso3));
+    const unknown = thinCoverage && inCh.length === 0 && !(ch === 'hazard' && activeAlert(iso3));
     channels.push({
       key: ch,
       value: unknown ? null : Math.round(value * 10) / 10,
       points: 0,
       reading: unknown ? 'unknown' : reading,
-      detail: unknown ? 'No coverage collected for this country yet' : detail,
+      detail: unknown ? `Too little coverage to tell (${stories.length} ${stories.length === 1 ? 'story' : 'stories'} in 7 days)` : detail,
       evidence: unknown ? [] : evidenceFor(ch),
     });
   }
@@ -263,7 +385,7 @@ function scoreCountry(
   {
     const today = stories.filter((s) => ageH(s) < 24).reduce((a, s) => a + s.reliability, 0);
     const med = dailyOf((d) => [...d.values()].reduce((a, v) => a + v.stories, 0));
-    const value = med == null || noCoverage ? null : escalationReading(today, med);
+    const value = med == null || thinCoverage ? null : escalationReading(today, med);
     channels.push({
       key: 'news',
       value: value == null ? null : Math.round(value * 10) / 10,
@@ -277,27 +399,33 @@ function scoreCountry(
     });
   }
 
-  // Combine: unknown channels drop out and the live weights are re-spread.
-  const known = channels.filter((c) => c.value != null);
-  const knownWeight = known.reduce((a, c) => a + LIVE_WEIGHTS[c.key], 0);
+  // Combine. An unknown channel is not dropped (that let one known channel
+  // carry the whole live score): it counts at its expected value — the
+  // country's baseline for conflict, hazard and unrest, no surge for news —
+  // and confidence says it is unknown.
   const base = baselineFor(iso3);
-  const weighted = known.map((c) => (LIVE_WEIGHTS[c.key] * c.value!) / (knownWeight || 1));
-  const mean = weighted.reduce((a, b) => a + b, 0);
-  const strongest = Math.max(0, ...known.map((c) => c.value!));
-  const live = Math.max(mean, DOMINANT * strongest);
-  // Live points shared in proportion to each channel's weighted value.
+  const known = channels.filter((c) => c.value != null);
+  const valueOf = (c: ChannelResult) => c.value ?? (c.key === 'news' ? 0 : PRIOR * base.value);
+  const parts = channels.map((c) => LIVE_WEIGHTS[c.key] * valueOf(c));
+  const mean = parts.reduce((a, b) => a + b, 0);
+  const floors = channels.map((c) =>
+    c.value == null ? 0 : (c.key === 'hazard' && c.reading === 'official alert' ? FLOOR_OFFICIAL : FLOOR[c.key]) * c.value,
+  );
+  const lifted = Math.max(0, ...floors);
+  const live = Math.max(mean, lifted);
+  // Each channel gets its weighted share; when a channel's floor wins, the lift
+  // above the mean is credited to that channel, so its points show why.
+  // Ties for the winning floor share the lift equally.
+  const lifters = live > mean ? floors.map((f, i) => (f === lifted ? i : -1)).filter((i) => i >= 0) : [];
   const raw = [
     B_WEIGHT * base.value,
-    ...channels.map((c) => {
-      if (c.value == null || knownWeight === 0 || mean === 0) return 0;
-      return (L_WEIGHT * live * ((LIVE_WEIGHTS[c.key] * c.value) / (knownWeight || 1))) / mean;
-    }),
+    ...parts.map((p, i) => L_WEIGHT * (p + (lifters.includes(i) ? (live - mean) / lifters.length : 0))),
   ];
-  // With no live data at all, the live half is unknown rather than calm: the
-  // score is the baseline share alone, channels show as unknown and
-  // confidence says so.
-  const [bPoints, ...chPoints] = apportion(knownWeight === 0 ? [B_WEIGHT * base.value] : raw);
-  channels.forEach((c, i) => (c.points = knownWeight === 0 ? 0 : chPoints[i]));
+  const [bPoints, ...chPoints] = apportion(raw);
+  channels.forEach((c, i) => {
+    c.points = chPoints[i];
+    if (c.value == null) c.detail += c.key === 'news' ? ' — counted as no surge' : ` — counted at ${Math.round(PRIOR * base.value)} (half the country's baseline)`;
+  });
   const score = Math.max(0, Math.min(100, bPoints + channels.reduce((a, c) => a + c.points, 0)));
 
   // Confidence: history, independent source types, freshness, known channels.
@@ -332,8 +460,17 @@ function scoreCountry(
       baseline: {
         value: Math.round(base.value),
         points: bPoints,
-        source: base.estimated ? 'World Bank PV.EST unavailable — global median' : `World Bank political stability ${base.year} (${base.pv.toFixed(2)})`,
+        source: [
+          base.stability
+            ? `Stability ${Math.round(base.stability.value)} (World Bank ${base.stability.year}, ${base.stability.pv.toFixed(2)})`
+            : 'Stability unknown (no World Bank figure; global median)',
+          base.conflict
+            ? `past conflict ${Math.round(base.conflict.value)} (UCDP ≈ ${base.conflict.deathsPerYear.toLocaleString('en')} deaths/yr)`
+            : 'past conflict unknown (UCDP unavailable)',
+        ].join(' · '),
         estimated: base.estimated,
+        stability: base.stability,
+        conflict: base.conflict,
       },
       channels,
       confidence: { value: conf, label: conf >= 70 ? 'High' : conf >= 45 ? 'Medium' : 'Low', notes },
@@ -350,7 +487,22 @@ export async function runScoring(reason: string): Promise<void> {
   const started = Date.now();
   try {
     const now = Date.now();
-    const recent = await events().since(now - 7 * 86400000);
+    const collectStart = await events().firstSeen();
+    // Stored labels date from when each story arrived. Headline-only stories are
+    // re-read with the current rules (on copies: the store is not changed), and
+    // dropped from a country the current attribution rules no longer give them
+    // to. Stories with extracted facts and GDACS alerts keep theirs. The daily
+    // history keeps the stored labels; it renews as days pass.
+    const recent: EventRow[] = [];
+    for (const r of await events().since(now - 7 * 86400000)) {
+      if (r.facts || r.sourceType === 'gdacs' || r.rule.startsWith('facts-')) {
+        recent.push(r);
+        continue;
+      }
+      if (!attribute(r.title, r.iso3).includes(r.iso3)) continue;
+      const c = classifyText(r.title);
+      recent.push({ ...r, channel: c.channel, severity: c.severity, rule: c.rule });
+    }
     const todayStart = Date.parse(new Date(now).toISOString().slice(0, 10));
     const daily: DailyRow[] = await events().daily(todayStart - 29 * 86400000, todayStart);
     const rowsBy = new Map<string, EventRow[]>();
@@ -363,7 +515,7 @@ export async function runScoring(reason: string): Promise<void> {
     }
     const out: CountryScore[] = [];
     for (const c of TRACKED) {
-      const s = scoreCountry(c.iso3, rowsBy.get(c.iso3) ?? [], histBy.get(c.iso3) ?? new Map(), now);
+      const s = scoreCountry(c.iso3, rowsBy.get(c.iso3) ?? [], histBy.get(c.iso3) ?? new Map(), now, collectStart);
       latest.set(c.iso3, s);
       out.push(s);
       applyHook?.(s);
@@ -451,8 +603,8 @@ export async function restoreScores(): Promise<void> {
 export async function scoreHistory(iso3: string, hours = 48): Promise<{ ts: number; score: number }[]> {
   if (!snapshotPool) return [];
   const res = await snapshotPool.query(
-    `SELECT ts, score FROM score_snapshots WHERE iso3 = $1 AND ts >= now() - ($2 || ' hours')::interval ORDER BY ts`,
-    [iso3, String(hours)],
+    `SELECT ts, score FROM score_snapshots WHERE iso3 = $1 AND method_version = $3 AND ts >= now() - ($2 || ' hours')::interval ORDER BY ts`,
+    [iso3, String(hours), METHOD_VERSION],
   );
   return res.rows.map((r) => ({ ts: new Date(r.ts).getTime(), score: Number(r.score) }));
 }

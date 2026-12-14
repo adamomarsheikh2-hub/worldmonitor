@@ -65,7 +65,7 @@ it re-fetches). It **publishes real headlines immediately**, then upgrades them 
 the background. The frontend loads it via `DataProvider` (polling every 90s) and **falls back to the
 static fixtures** if the feed is empty or unreachable, so the UI is never blank.
 
-## Country threat score (method `threat-v1.0`)
+## Country threat score (method `threat-v1.1`)
 
 Built from the threat score design (Dec 2026), phases 1–3, in `server/src/scoring/`.
 
@@ -81,27 +81,41 @@ Built from the threat score design (Dec 2026), phases 1–3, in `server/src/scor
   event so 40 outlets on one story count once). Rules turn those facts into channel and severity;
   the model never sets a number.
 - **History** — each country's daily totals per channel come from the stored events, so its "usual
-  day" is learned from the app's own data (escalation readings need 5 days; confidence counts up
-  to 14).
+  day" is learned from the app's own data. Only whole days the collector was running count:
+  back-dated articles found later would otherwise make the usual day look empty (escalation
+  readings need 5 such days; confidence counts up to 14).
 - **Score** (`scorer.ts`, every 15 min and after the first hotspot sweep) —
   `0.35 × baseline + 0.65 × live`, where live is the larger of the weighted mean
-  (conflict 0.40, hazards 0.20, unrest 0.20, news surge 0.20) and 85% of the strongest channel. Each
-  channel takes the larger of an escalation reading (last 24 h vs the country's own median day) and
-  a sustained reading (7-day severity-weighted share of its stories). Channels without data are
-  unknown, not calm: weights are re-spread and confidence drops. Bands: Severe 80, High 65,
+  (conflict 0.40, hazards 0.20, unrest 0.20, news surge 0.20) and a floor from the strongest channel
+  (85% of conflict or of a GDACS-alert hazard, 60% of unrest, 50% of a news-reported hazard; a news
+  surge sets no floor). Each channel takes the largest of an escalation reading (last 24 h vs the
+  country's own median day), a sustained reading (7-day severity-weighted share of its stories) and,
+  for conflict and unrest, a volume reading (so a war stays high inside a large news flow). Merged
+  reports age from the newest one; news-reported hazards of one kind in one country count as one
+  incident. A country with fewer than 6 stories in 7 days has its empty channels marked unknown, not
+  calm: they count at 60% of the baseline (news at no surge) and confidence drops. Headline-only
+  stories are re-read with the current rules at every run. Bands: Severe 80, High 65,
   Elevated 50, Guarded 30, else Stable. The country panel's Situation tab shows the breakdown (the
   points add up to the score), the stories behind each channel, confidence and the time. Every run
   is saved to `score_snapshots` (14 days).
+- **Baseline** (`baseline.ts`) — 0.6 × long-term stability (World Bank WGI) + 0.4 × past conflict
+  (UCDP, below). Live news and hazard feeds stay the current signal; the baseline is the slow part.
 - **Departures from the design doc**: the strongest-channel floor (a war or a Red-alert disaster can
-  reach High on its own); a hazards channel; history from the app's own events instead of a GDELT
-  backfill; the baseline is the World Bank figure only (no 365-day GDELT mix yet).
+  reach High on its own; v1.1 limits it by channel after one news-reported blast lifted Serbia to High); a hazards channel; history from the app's own events instead of a GDELT
+  backfill; past conflict from UCDP verified deaths instead of GDELT news volume.
 - **Sources added**
   - *GDACS* (European Commission JRC / UN OCHA, `gdacs.ts`) — earthquake, cyclone, flood, volcano,
     drought and wildfire alerts per country, every 30 min, no key. Its terms page is a disclaimer only:
     no licence, attribution or rate limit is stated; credited as GDACS. Green earthquakes/wildfires are
     not counted; droughts count as minor stories (they are months-long and continent-wide).
-  - *World Bank WGI Political Stability* (`GOV_WGI_PV.EST`, `baseline.ts`) — the baseline, yearly,
-    CC BY 4.0.
+  - *World Bank WGI Political Stability* (`GOV_WGI_PV.EST`, `baseline.ts`) — long-term stability,
+    yearly, CC BY 4.0.
+  - *UCDP* (Uppsala Conflict Data Program, `ucdp.ts`) — verified organized-violence deaths per country:
+    the Organized Violence country-year dataset for the two previous years (final) plus the Candidate
+    GED monthly event files for this year (preliminary), weighted 0.1 / 0.3 / 0.6 and scored on a log
+    scale. Bulk downloads, no key (UCDP's API needs a token); CC BY 4.0, cite UCDP. UCDP codes Gaza
+    and the West Bank under Israel: this year's events are split by location, earlier years by this
+    year's share (approximation). Rebuilt weekly.
 - **Not yet (phase 4+)**: military aircraft and ships, cyber, Telegram corroboration, de-escalation
   term, score smoothing, the global index.
 

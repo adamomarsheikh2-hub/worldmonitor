@@ -140,8 +140,8 @@ export function WfviPanel({ country }: { country: string }) {
                     <div className="wf-policy-tags">
                       <span className="wf-ptag">{e.policyType}</span>
                       <span className="wf-psev">{e.severity}</span>
-                      <span className="wf-pseg">{e.segment}</span>
-                      <span className="wf-pprob">{e.passageProb}% pass</span>
+                      {e.segment && <span className="wf-pseg">{e.segment}</span>}
+                      {e.passageProb != null && <span className="wf-pprob">{e.passageProb}% pass</span>}
                     </div>
                     <div className="wf-policy-title">{e.title}</div>
                     <div className="wf-policy-src">{e.source}</div>

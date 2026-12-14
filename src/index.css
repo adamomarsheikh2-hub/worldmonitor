@@ -2497,6 +2497,20 @@ body {
   .rail {
     display: none;
   }
+  /* The rail opens as a drawer from a button under the top bar. */
+  .railtoggle {
+    display: inline-flex;
+  }
+  .app.rail-open .rail {
+    display: flex;
+    top: calc(var(--chrome-top) + 46px);
+    width: min(354px, calc(100vw - 2 * var(--edge)));
+    z-index: 30;
+  }
+  .app.has-country .railtoggle,
+  .app.has-country.rail-open .rail {
+    display: none;
+  }
   .rsel,
   .clockmeta {
     display: none;
@@ -5693,12 +5707,25 @@ a.sigcard {
   flex-direction: column;
   align-items: flex-start;
   gap: var(--gap);
+  overflow: hidden;
+}
+.lstack-scroll {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--gap);
+  width: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
 }
-.lstack::-webkit-scrollbar {
+.lstack-scroll::-webkit-scrollbar {
   width: 0;
+}
+#zoom-slot {
+  flex: none;
 }
 
 /* Narrow windows: the top bar wraps to two rows (search on the second) and
@@ -5935,4 +5962,51 @@ a.sigcard {
   margin-top: 4px;
   font-size: 10.5px;
   color: var(--faint);
+}
+
+/* Rail drawer button (narrow windows only). */
+.railtoggle {
+  position: absolute;
+  right: var(--edge);
+  top: var(--chrome-top);
+  z-index: 31;
+  align-items: center;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+@media (min-width: 1181px) {
+  .railtoggle {
+    display: none;
+  }
+}
+@media (max-width: 1180px) {
+  .app.has-country .railtoggle {
+    display: none;
+  }
+}
+
+.lens-note {
+  flex: 1 1 100%;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  margin: 0 0 4px;
+}
+/* Keep the category/source line clear of the close button. */
+.mhead .mtop {
+  padding-right: 44px;
+}
+
+.ig-policy-title a {
+  color: inherit;
+  text-decoration: none;
+}
+.ig-policy-title a:hover {
+  text-decoration: underline;
 }

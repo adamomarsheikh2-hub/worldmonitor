@@ -71,7 +71,16 @@ export interface ScoreEvidence {
 export interface ThreatBreakdown {
   methodVersion: string;
   asOf: number;
-  baseline: { value: number; points: number; source: string; estimated: boolean };
+  baseline: {
+    value: number;
+    points: number;
+    source: string;
+    estimated: boolean;
+    /** Long-term stability, World Bank WGI (0–100, higher = less stable). */
+    stability: { value: number; pv: number; year: string } | null;
+    /** Past conflict, UCDP organized-violence deaths (0–100). */
+    conflict: { value: number; deathsPerYear: number; coverage: string } | null;
+  };
   channels: {
     key: LiveChannel;
     value: number | null;

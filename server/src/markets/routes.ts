@@ -196,7 +196,7 @@ marketsRouter.get('/stock/:symbol/ai', async (req: Request, res: Response) => {
           data,
       },
     ],
-    { json: true, maxTokens: 700, temperature: 0.3 },
+    { json: true, maxTokens: 700, temperature: 0.3, tag: 'stock-note' },
   );
   const j = parseJsonObject<Partial<StockNote>>(text);
   if (!j?.summary) {

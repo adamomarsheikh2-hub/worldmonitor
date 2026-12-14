@@ -33,7 +33,12 @@ export function LayersPanel() {
         <div className="lyr-list">
           {ORDER.map((k) => (
             <label key={k} className={`lyr-row ${on[k] ? 'on' : ''}`} title={t(`layer.${k}.src` as StringKey)}>
-              <input type="checkbox" checked={on[k]} onChange={() => toggle(k)} />
+              <input
+                type="checkbox"
+                checked={on[k]}
+                onChange={() => toggle(k)}
+                aria-label={t(`layer.${k}` as StringKey)}
+              />
               <span className="lyr-dot" style={{ background: LAYER_COLORS[k] }} />
               <span className="lyr-name">{t(`layer.${k}` as StringKey)}</span>
               <span className="lyr-count">{count(k)}</span>
@@ -44,6 +49,12 @@ export function LayersPanel() {
           {on.flights && data.flights && !data.flights.items.length && (
             <div className="lyr-note">{t('layers.flightsBlocked')}</div>
           )}
+          {/* Any other layer switched on with nothing to show says so. */}
+          {ORDER.filter((k) => k !== 'flights' && on[k] && String(count(k)) === '0').map((k) => (
+            <div className="lyr-note" key={`empty-${k}`}>
+              {t(`layer.${k}` as StringKey)}: {t('layers.empty')}
+            </div>
+          ))}
         </div>
       )}
     </div>

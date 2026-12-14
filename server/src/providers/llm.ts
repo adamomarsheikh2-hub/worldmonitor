@@ -71,6 +71,8 @@ const stats = {
   tokensOut: 0,
   failures: {} as Record<string, number>,
   routedTo: {} as Record<string, number>,
+  /** Per feature (ChatOptions.tag): calls, cost and tokens, to see what the budget goes on. */
+  byFeature: {} as Record<string, { calls: number; costUsd: number; tokensIn: number; tokensOut: number }>,
 };
 function fail(model: string, reason: string, detail = '') {
   stats.failures[reason] = (stats.failures[reason] ?? 0) + 1;
@@ -98,6 +100,8 @@ export interface ChatOptions {
   temperature?: number;
   json?: boolean;
   timeoutMs?: number;
+  /** Which feature is calling, for the cost breakdown in /api/status. */
+  tag?: string;
 }
 
 /** One chat completion through the fallback chain. Returns the text, or null. */
@@ -168,6 +172,11 @@ export async function complete(
       stats.tokensIn += json.usage?.prompt_tokens ?? 0;
       stats.tokensOut += json.usage?.completion_tokens ?? 0;
       stats.costUsd += json.usage?.cost ?? 0;
+      const f = (stats.byFeature[opts.tag ?? 'other'] ??= { calls: 0, costUsd: 0, tokensIn: 0, tokensOut: 0 });
+      f.calls += 1;
+      f.costUsd += json.usage?.cost ?? 0;
+      f.tokensIn += json.usage?.prompt_tokens ?? 0;
+      f.tokensOut += json.usage?.completion_tokens ?? 0;
       const choice = json.choices?.[0];
       const text = choice?.message?.content?.trim();
       if (!text) {

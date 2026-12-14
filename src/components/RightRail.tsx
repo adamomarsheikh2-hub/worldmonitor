@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
 import { useWorld } from '../state/WorldContext';
@@ -10,12 +10,25 @@ import { useLang, type StringKey } from '../i18n';
 import { BriefCard } from './BriefCard';
 import { CyberRail } from './CyberRail';
 
-export function RightRail() {
+const SIGNALS_SHOWN = 18;
+
+export function RightRail({ drawerOpen = false }: { drawerOpen?: boolean } = {}) {
   const { query, region, filters, openNews, openPanel } = useApp();
   const { news } = useData();
   const { threat, byIso3, isoForName } = useWorld();
   const { t, ago, cname } = useLang();
   const [signals, setSignals] = useState<(Headline & { iso3: string })[]>([]);
+  // Signal Lens filters this list: bring it into view when a filter changes.
+  const businessRef = useRef<HTMLDivElement>(null);
+  const lensOn = Object.values(filters).some(Boolean);
+  const firstRun = useRef(true);
+  useEffect(() => {
+    if (firstRun.current) {
+      firstRun.current = false;
+      return;
+    }
+    if (lensOn) businessRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [filters, lensOn, drawerOpen]);
 
   useEffect(() => {
     let alive = true;
@@ -88,9 +101,9 @@ export function RightRail() {
         <div className="rsec">
           <div className="rhd">
             <div className="rhl">{t('rail.signals')}</div>
-            <div className="rhc">{signals.length}</div>
+            <div className="rhc">{Math.min(SIGNALS_SHOWN, signals.length)}</div>
           </div>
-          {signals.slice(0, 18).map((s) => (
+          {signals.slice(0, SIGNALS_SHOWN).map((s) => (
             <div key={s.url || s.title} className="sigcard" onClick={() => openPanel(s.iso3)}>
               <div className="sigtop">
                 <span className="sigcc">
@@ -114,7 +127,7 @@ export function RightRail() {
 
         <CyberRail />
 
-        <div className="rsec">
+        <div className="rsec" ref={businessRef}>
           <div className="rhd">
             <div className="rhl">{t('rail.business')}</div>
             <div className="rhc">{stories.length}</div>

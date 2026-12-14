@@ -1,6 +1,7 @@
 // Card for the live-layer item the user clicked on the globe, plus the short
 // hover label used by the globe.
 import { useApp } from '../state/AppContext';
+import { ESC_LAYER, useEscape } from '../lib/useEscape';
 import { useLayers, type Picked } from '../state/LayersContext';
 import { useWorld } from '../state/WorldContext';
 import { useLang, type StringKey } from '../i18n';
@@ -51,6 +52,7 @@ export function LayerDetail() {
   const { openPanel } = useApp();
   const { byIso3 } = useWorld();
   const { t, lang, cname, ago } = useLang();
+  useEscape(!!picked, ESC_LAYER.layer, () => pick(null));
   if (!picked) return null;
 
   let body: React.ReactNode = null;

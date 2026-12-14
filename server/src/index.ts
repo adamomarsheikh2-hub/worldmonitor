@@ -9,6 +9,7 @@ import { onHotspotPass, restorePulses, startSweep } from './world/sweep';
 import { initEvents } from './scoring/events';
 import { seedPipeline } from './scoring/pipeline';
 import { loadBaselines } from './scoring/baseline';
+import { loadConflictHistory } from './scoring/ucdp';
 import { restoreScores, runScoring, startScoring } from './scoring/scorer';
 import { startGdacs } from './scoring/gdacs';
 import { startTelegram } from './world/telegram';
@@ -192,6 +193,7 @@ async function boot() {
     restoreIngest().catch((err) => console.error('[boot] ingest snapshot restore failed', err)),
     restorePulses().catch((err) => console.error('[boot] sweep snapshot restore failed', err)),
     loadBaselines().catch((err) => console.error('[boot] baseline load failed', err)),
+    loadConflictHistory().catch((err) => console.error('[boot] UCDP load failed', err)),
   ]);
   await restoreScores().catch((err) => console.error('[boot] score restore failed', err));
   app.listen(port, () => {
@@ -202,6 +204,11 @@ async function boot() {
     void startScoring();
     // Score as soon as the flashpoints have fresh coverage, not 15 minutes later.
     onHotspotPass(() => void runScoring('hotspot pass'));
+    // Baseline sources refresh themselves when their weekly cache expires.
+    setInterval(() => {
+      void loadBaselines().catch(() => {});
+      void loadConflictHistory().catch(() => {});
+    }, 24 * 3600000);
     startTelegram();
     startBriefs();
     startMarkets();

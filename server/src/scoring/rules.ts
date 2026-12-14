@@ -44,7 +44,8 @@ const NOT_VIOLENT = words([
   'talent war', 'console war', 'star wars', 'war chest', 'heart attack', 'panic attack', 'attack on inflation',
   'shark attack', 'cyberattack', 'cyber attack', 'cyber-attack', 'ransomware attack', 'hunger strike',
   'lightning strike', 'strike a deal', 'strikes a deal', 'struck a deal', 'strike deal', 'kill switch',
-  'killer app', 'box office', 'shot at the title', 'fired up', 'bombshell', 'photo bomb',
+  'killer app', 'box office', 'shot at the title', 'fired up', 'bombshell', 'photo bomb', 'think tank', 'think tanks',
+  'market forces', 'salvation army',
 ]);
 
 // Negation / hypothetical / threat-only framing → information, not an event.
@@ -60,6 +61,20 @@ const NOT_EVENT = stems([
   'netflix', 'novel', 'book', 'anime', 'video game', 'museum', 'exhibition', 'documentary', 'podcast', 'opinion:',
   'review:', 'quiz', 'crossword',
 ]);
+// Sport and entertainment fixtures: "raid", "bombed", "shot" are figurative here.
+const SPORT = stems([
+  'premier league', 'champions league', 'europa league', 'la liga', 'serie a', 'bundesliga', 'ligue 1', 'nfl', 'nba',
+  'nhl', 'mlb', 'ufc', 'formula 1', 'formula one', 'grand prix', 'world cup', 'super bowl', 'playoff', 'report card',
+  'transfer window', 'striker', 'midfielder', 'quarterback', 'touchdown', 'innings', 'wicket', 'fixture',
+  'man united', 'man utd', 'manchester united', 'manchester city', 'tottenham hotspur', 'arsenal fc', 'chelsea fc',
+  'liverpool fc', 'real madrid', 'barcelona fc', 'fc barcelona', 'bayern munich', 'juventus', 'psg', 'betting odds', 'sportsbook',
+  'betting', 'esports', 'who starred',
+]);
+// Money and preparedness news about a hazard, not the hazard happening.
+const HAZARD_POLICY = stems([
+  'funding', 'funds for', 'fund ', 'grant ', 'grants ', 'insurance', 'investment', 'investor', 'appeal for', 'donat', 'pledge', 'vaccine',
+  'vaccination', 'preparedness', 'financing', 'bond', 'research', 'study finds', 'report finds', 'awareness',
+]);
 const DENIED = stems(['denies', 'denied', 'deny ', 'rejects claim', 'rejected claim', 'no evidence', 'false claim', 'fake ', 'hoax', 'debunk']);
 
 const ACTION = stems([
@@ -69,7 +84,7 @@ const ACTION = stems([
 ]);
 const ARMED = stems([
   'missile', 'rocket', 'drone', 'artillery', 'airstrike', 'air strike', 'air raid', 'warplane', 'fighter jet',
-  'jets', 'tank', 'mortar', 'troops', 'army', 'soldier', 'forces', 'military', 'militia', 'militant',
+  'jets', 'tank ', 'tanks', 'mortar', 'troops', 'army', 'soldier', 'forces', 'military', 'militia', 'militant',
   'rebel', 'insurgent', 'gunmen', 'gunman', 'jihadist', 'paramilitar', 'hamas', 'hezbollah', 'houthi',
   'idf', 'rsf', 'taliban', 'isis', 'islamic state', 'al-shabaab', 'al shabaab', 'boko haram', 'wagner',
   'navy', 'warship', 'sniper', 'grenade', 'explosive', 'ied', 'car bomb', 'shelling', 'bombard', 'cartel',
@@ -94,11 +109,17 @@ const CONFLICT_STRONG = stems([
 ]);
 
 const UNREST = stems([
-  'protest', 'demonstrators', 'anti-government demonstration', 'mass demonstration', 'riot', 'unrest', 'tear gas', 'teargas', 'curfew', 'coup', 'crackdown',
+  'protest', 'demonstrators', 'anti-government demonstration', 'mass demonstration', 'riot', 'unrest', 'tear gas', 'teargas', 'curfew',
+  'crackdown on protest', 'crackdown on demonstrat', 'crackdown on dissent', 'crackdown on opposition', 'violent crackdown', 'deadly crackdown',
   'general strike', 'strike action', 'workers strike', 'uprising', 'martial law', 'state of emergency',
   'clashes with police', 'police clash', 'water cannon', 'mass arrest', 'storm parliament', 'stormed parliament',
 ]);
-const COUP = stems(['coup', 'junta seize', 'ousted president', 'martial law']);
+// Whole words: "coup" must not match "couple" or "coupon".
+const COUP = words(['coup', 'coups', 'coup attempt', "coup d'état", 'coup d’état', 'junta seizes', 'junta seized', 'ousted president', 'martial law']);
+// An accident at an explosives/munitions works reads like an attack ("explosive",
+// "killed") but has no armed actor.
+const INDUSTRIAL = /(?:explosives?|munitions?|ammunition|fireworks?|chemical|gas)\s+(?:factory|plant|depot|warehouse|works)|(?:factory|plant|depot|warehouse|refinery|mine|pipeline)\s+(?:blast|explosion|fire)/i;
+const ATTACK_WORDS = /attack|strike|drone|missile|sabotage|bomb(?:ed|ing)|shell(?:ed|ing)/i;
 
 const HAZARD = stems([
   'earthquake', 'quake', 'tremor', 'aftershock', 'tsunami', 'flood', 'landslide', 'mudslide', 'cyclone',
@@ -162,19 +183,22 @@ const sevFromDeaths = (d: number | null, base: 0 | 1 | 2 | 3): 0 | 1 | 2 | 3 => 
 export function classifyText(text: string): Classification {
   const t = text.replace(/\s+/g, ' ');
   if (NOT_EVENT.test(t)) return { channel: 'info', severity: 0, rule: 'not-current-event' };
+  if (SPORT.test(t)) return { channel: 'info', severity: 0, rule: 'sport' };
   const scrubbed = t.replace(NOT_VIOLENT, ' ');
   const deaths = deathsIn(scrubbed);
 
   const deesc = DEESCALATION.test(scrubbed) && !CEASEFIRE_BROKEN.test(scrubbed);
   const countryActor =
     MILITARY_VERB.test(scrubbed) && !POLITICAL.test(scrubbed) && !NATURAL.test(scrubbed) && tagCountries(scrubbed).length > 0;
+  // A natural disaster "strikes" and is filmed by drones; it is not an attack.
+  const natural = NATURAL.test(scrubbed) && !CONFLICT_STRONG.test(scrubbed);
   const conflictMatch =
     CONFLICT_STRONG.test(scrubbed) ||
-    (ACTION.test(scrubbed) && ARMED.test(scrubbed)) ||
+    (!natural && ACTION.test(scrubbed) && ARMED.test(scrubbed)) ||
     countryActor ||
     CEASEFIRE_BROKEN.test(scrubbed);
   const hazardMatch = HAZARD.test(scrubbed) || (BLAST.test(scrubbed) && BLAST_CONTEXT.test(scrubbed));
-  const unrestMatch = UNREST.test(scrubbed);
+  const unrestMatch = UNREST.test(scrubbed) || COUP.test(scrubbed);
 
   // A coup is unrest at the top severity even though it reads like an attack.
   if (COUP.test(scrubbed) && !DENIED.test(scrubbed) && !HYPOTHETICAL.test(scrubbed)) {
@@ -184,7 +208,8 @@ export function classifyText(text: string): Classification {
     if (DENIED.test(scrubbed)) return { channel: 'info', severity: 0, rule: 'conflict-denied' };
     if (HYPOTHETICAL.test(scrubbed) && deaths == null) return { channel: 'info', severity: 0, rule: 'conflict-hypothetical' };
     // An explosion with no armed actor is an accident (hazard), not an attack.
-    if (hazardMatch && !ARMED.test(scrubbed) && !CONFLICT_STRONG.test(scrubbed) && !countryActor) {
+    const industrial = INDUSTRIAL.test(scrubbed) && !ATTACK_WORDS.test(scrubbed);
+    if (hazardMatch && (industrial || !ARMED.test(scrubbed)) && !CONFLICT_STRONG.test(scrubbed) && !countryActor) {
       return { channel: 'hazard', severity: sevFromDeaths(deaths, 1), rule: 'hazard-accident' };
     }
     let sev: 0 | 1 | 2 | 3 = HEAVY_WEAPON.test(scrubbed) || deaths != null ? 2 : 1;
@@ -199,6 +224,7 @@ export function classifyText(text: string): Classification {
   }
   if (hazardMatch) {
     if (HYPOTHETICAL.test(scrubbed) && deaths == null) return { channel: 'info', severity: 0, rule: 'hazard-forecast' };
+    if (HAZARD_POLICY.test(scrubbed) && deaths == null) return { channel: 'info', severity: 0, rule: 'hazard-policy' };
     const sev: 0 | 1 | 2 | 3 = MAJOR_HAZARD.test(scrubbed) ? 2 : 1;
     return { channel: 'hazard', severity: sevFromDeaths(deaths, sev), rule: 'hazard' };
   }

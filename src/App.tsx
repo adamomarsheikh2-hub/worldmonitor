@@ -19,16 +19,23 @@ import { LayersPanel } from './components/LayersPanel';
 import { LayerDetail } from './components/LayerDetail';
 import { useWorld } from './state/WorldContext';
 import { useLang } from './i18n';
+import { useEffect, useState } from 'react';
 
 export function App() {
   const { theme, view, panelIso3, mode } = useApp();
   const { byIso3 } = useWorld();
-  const { cname } = useLang();
+  const { cname, t } = useLang();
   const { alerts } = useData();
+  // Below 1180 px the rail doesn't fit beside the globe; it opens as a drawer.
+  const [railOpen, setRailOpen] = useState(false);
+  // A country panel replaces the drawer; it doesn't come back on close.
+  useEffect(() => {
+    if (panelIso3) setRailOpen(false);
+  }, [panelIso3]);
 
   return (
     <div
-      className={`app ${theme === 'navy' ? 'navy' : ''} ${alerts.length ? 'has-alerts' : ''} ${panelIso3 ? 'has-country' : ''}`}
+      className={`app ${theme === 'navy' ? 'navy' : ''} ${alerts.length ? 'has-alerts' : ''} ${panelIso3 ? 'has-country' : ''} ${railOpen ? 'rail-open' : ''}`}
     >
       <div className="bgwash" />
 
@@ -36,12 +43,23 @@ export function App() {
       <AlertTicker />
       {/* Left column: filters, live layers and (via a portal from Globe) the zoom controls. */}
       <div className="lstack">
-        <FilterBar />
-        <LayersPanel />
+        {/* Panels scroll; the zoom controls below them always stay in view. */}
+        <div className="lstack-scroll">
+          <FilterBar />
+          <LayersPanel />
+        </div>
         <div id="zoom-slot" />
       </div>
       <Globe />
-      {mode === 'markets' ? <MarketsRail /> : <RightRail />}
+      <button
+        type="button"
+        className="railtoggle glass"
+        aria-expanded={railOpen}
+        onClick={() => setRailOpen((o) => !o)}
+      >
+        {railOpen ? t('rail.hide') : mode === 'markets' ? t('rail.showMarkets') : t('rail.show')}
+      </button>
+      {mode === 'markets' ? <MarketsRail /> : <RightRail drawerOpen={railOpen} />}
       {mode === 'markets' && <TickerStrip />}
       <CountryPanel />
       <ChatWidget iso3={panelIso3} focusName={panelIso3 ? cname(byIso3[panelIso3], panelIso3) : undefined} />

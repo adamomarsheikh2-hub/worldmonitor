@@ -32,7 +32,7 @@ export function ScoreBreakdown({ t }: { t: Threat & { breakdown: ThreatBreakdown
             <span className="sb-bar">
               <span className={`sb-fill ch-${c.key}`} style={{ width: `${c.value ?? 0}%` }} />
             </span>
-            <span className="sb-v">{c.value == null ? '—' : tr('sc.pts', { n: c.points })}</span>
+            <span className="sb-v">{c.value == null && c.points === 0 ? '—' : tr('sc.pts', { n: c.points })}</span>
           </div>
           <div className="sb-detail">{c.detail}</div>
           {c.evidence.length > 0 && (

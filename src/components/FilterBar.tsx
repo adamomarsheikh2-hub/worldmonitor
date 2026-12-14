@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useApp } from '../state/AppContext';
 import { SIGNAL_FILTERS } from '../data/uaeData';
-import { anyConstraint } from '../lib/filters';
+import { anyConstraint, matchNews } from '../lib/filters';
+import { useData } from '../state/DataContext';
+import { useWorld } from '../state/WorldContext';
 
 const LS_OPEN = 'wmLensOpen';
 
@@ -17,6 +19,15 @@ export function FilterBar() {
     }
   });
   const active = SIGNAL_FILTERS.filter((f) => filters[f.key]).length;
+  const { news } = useData();
+  const { isoForName, byIso3 } = useWorld();
+  // Same matching as the Business & Markets list (search, region and tags).
+  const matching = news.filter((n) =>
+    matchNews(n, { query, region, filters }, (name) => {
+      const iso = isoForName(name);
+      return iso ? byIso3[iso]?.region : undefined;
+    }),
+  ).length;
   const showClear = anyConstraint({ filters, query, region });
 
   const toggleOpen = () =>
@@ -38,6 +49,10 @@ export function FilterBar() {
       </button>
       {open && (
         <div className="lens-list" id="lens-list">
+          <div className="lens-note">
+            Filters the Business &amp; Markets news list
+            {showClear ? ` · ${matching} of ${news.length} stories match` : ''}
+          </div>
           {SIGNAL_FILTERS.map((f) => (
             <button
               key={f.key}

@@ -88,7 +88,7 @@ async function generateWorld(lang: Lang): Promise<WorldBrief | null> {
       { role: 'system', content: SYSTEM(lang) },
       { role: 'user', content: prompt },
     ],
-    { json: true, maxTokens: 1600, temperature: 0.3 },
+    { json: true, maxTokens: 1600, temperature: 0.3, tag: 'world-brief' },
   );
   const j = parseJsonObject<Partial<WorldBrief>>(text);
   if (!j?.headline || !j.summary || !Array.isArray(j.sections)) return null;
@@ -236,7 +236,7 @@ async function generateCountry(iso3: string, lang: Lang, depth: BriefDepth): Pro
       { role: 'system', content: SYSTEM(lang) },
       { role: 'user', content: prompt },
     ],
-    { json: true, maxTokens: depth === 'full' ? 1100 : 300, temperature: 0.3 },
+    { json: true, maxTokens: depth === 'full' ? 1100 : 300, temperature: 0.3, tag: `country-brief-${depth}` },
   );
   const j = parseJsonObject<Partial<CountryBrief>>(text);
   if (!j?.situation || !j.headline) return null;

@@ -1,6 +1,7 @@
 // Google News RSS provider (keyless). Returns headline + source + link + date.
 import { XMLParser } from 'fast-xml-parser';
 import type { RawArticle } from '../types';
+import { classify } from '../world/threat';
 
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_' });
 
@@ -16,14 +17,64 @@ function textOf(v: string | { '#text'?: string } | undefined): string {
   return typeof v === 'string' ? v : (v['#text'] ?? '');
 }
 
+/**
+ * Tidy a publisher name as Google News gives it: "https://www.lvivherald.com/"
+ * → "lvivherald.com", "Crude Oil Prices Today | OilPrice.com" → "OilPrice.com",
+ * "ABC News - Breaking News, Latest News and Videos" → "ABC News",
+ * "Channel 4 News | Substack" → "Channel 4 News", "Fana News -" → "Fana News".
+ */
+export function cleanSource(name: string): string {
+  let s = name.replace(/\s+/g, ' ').trim();
+  if (!s) return s;
+  // A bare URL or host name: keep the host.
+  if (/^(?:https?:\/\/|www\.)/i.test(s) || /^[\w.-]+\.[a-z]{2,}\/?$/i.test(s)) {
+    s = s.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/[/?#].*$/, '');
+    return s;
+  }
+  s = s.replace(/\s*[|–—-]\s*$/, '').trim(); // trailing separator ("Fana News -")
+  const parts = s.split(/\s+[|–—-]\s+|\s*\|\s*/).map((p) => p.trim()).filter(Boolean);
+  if (parts.length > 1) {
+    // Prefer the part that is the outlet's domain-style brand, else the first part.
+    const domain = parts.filter((p) => /^[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}$/i.test(p));
+    s = domain.length === 1 ? domain[0] : parts[0];
+  }
+  return s.replace(/^www\./i, '');
+}
+
 /** Google News appends " - Publisher" to titles; split it off for a clean headline. */
 function splitTitle(rawTitle: string, sourceEl: string): { headline: string; source: string } {
   const idx = rawTitle.lastIndexOf(' - ');
   if (idx > 0) {
     const tail = rawTitle.slice(idx + 3).trim();
-    return { headline: rawTitle.slice(0, idx).trim(), source: sourceEl || tail };
+    return { headline: rawTitle.slice(0, idx).trim(), source: cleanSource(sourceEl || tail) };
   }
-  return { headline: rawTitle.trim(), source: sourceEl || 'Google News' };
+  return { headline: rawTitle.trim(), source: cleanSource(sourceEl) || 'Google News' };
+}
+
+// Search results that are not news for a country monitor: betting/odds,
+// esports, sport squads and kit leaks, cruise/travel ads, food and lifestyle.
+const JUNK_TITLE = new RegExp(
+  [
+    'fanduel', 'draftkings', 'betmgm', 'caesars sportsbook', 'sportsbook', 'betting odds', 'odds,? (?:picks|predictions?)',
+    'picks (?:and|&) predictions?', 'prediction,? odds', 'promo code', 'bonus code', 'parlay', 'point spread', 'over/under',
+    'e-?sports', 'valorant', 'league of legends', 'counter-strike', 'dota ?2', 'fortnite',
+    'kit leak', 'kits? leaked', '(?:home|away|third) kit', 'new kit', '(?:jersey|shirt|jacket|kit)s? leak', '(?:jersey|shirt|jacket) leaked',
+    '(?:19|20)\\d{2}(?:[/-]\\d{2,4})? squad\\b', 'stats (?:&|and) snaps',
+    'squad list', 'squad (?:announced|named|revealed)', 'names? (?:\\d+-man |final |provisional )?squad', 'starting (?:xi|lineup)',
+    'predicted line-?up', 'confirmed line-?up', 'call-?ups? for', 'match preview', 'live score', 'how to watch', 'live stream',
+    'cruises?\\b.*\\b(?:deal|deals|itinerar|book|from \\$|best|guide|sale|holiday|vacation|getaway)', 'shore excursion',
+    'horoscope', 'lottery results', 'lotto results', 'powerball',
+  ].join('|'),
+  'i',
+);
+// Food / travel filler: junk unless the headline is hard news ("restaurant owner shot").
+const LIFESTYLE = /restaurant|wagyu|lobster|brunch|cocktail|recipe|michelin|where to eat|things to do|best places to|travel guide|food festival/i;
+const JUNK_SOURCE = /karlobag|sportsbook|oddschecker|covers\.com|action network|bleacher report|sportskeeda|dotesports|esports/i;
+
+/** True for Google News results that are ads, betting, esports or lifestyle filler. */
+export function isJunkHeadline(title: string, source = ''): boolean {
+  if (JUNK_TITLE.test(title) || JUNK_SOURCE.test(source)) return true;
+  return LIFESTYLE.test(title) && classify(title).length === 0;
 }
 
 // Shared politeness limit for every Google News caller (WFVI ingest, threat

@@ -1,6 +1,7 @@
 // Stock detail: TradingView chart, key stats, an AI note on what's moving it
 // (not advice), and company news.
 import { useEffect, useState } from 'react';
+import { ESC_LAYER, useEscape } from '../lib/useEscape';
 import { useApp } from '../state/AppContext';
 import { useLang } from '../i18n';
 import {
@@ -39,11 +40,7 @@ export function StockDetail() {
     };
   }, [stock, lang]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeStock();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [closeStock]);
+  useEscape(!!stock, ESC_LAYER.stock, closeStock);
 
   if (!stock) return null;
   const fmt = (v: number | null | undefined) => fmtPrice(v, d?.currency);

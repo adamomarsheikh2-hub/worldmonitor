@@ -8,7 +8,7 @@ export function buildSignals(articles: RawArticle[], max = 6): Signal[] {
     date: monthYear(a.publishedMs),
     type: articleType(a.title),
     title: a.title,
-    detail: `${topSector(a.title)} · via ${a.source}`,
+    detail: [topSector(a.title), `via ${a.source}`].filter(Boolean).join(' · '),
   }));
 }
 
@@ -17,7 +17,7 @@ export function buildIntelligence(articles: RawArticle[], max = 5): IntelItem[] 
     date: monthYear(a.publishedMs),
     category: articleType(a.title),
     title: a.title,
-    detail: `Regulatory / policy development · via ${a.source}`,
+    detail: `via ${a.source}`,
   }));
 }
 

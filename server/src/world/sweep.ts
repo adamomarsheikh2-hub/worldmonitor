@@ -3,7 +3,7 @@
 // country's pulse. Scores come from the scorer (scoring/scorer.ts, every 15
 // minutes); a keyword score stands in for a country until its first run.
 // Rolls the scores up into a single World Tension reading. Hotspots first.
-import { fetchNews } from '../providers/googleNews';
+import { fetchNews, isJunkHeadline } from '../providers/googleNews';
 import { BY_ISO3, TRACKED, newsQueryFor, type CountryMeta } from './countryIndex';
 import { scoreThreat, toHeadlines, type Headline, type Threat } from './threat';
 import { getGovernment } from './sources';
@@ -104,7 +104,9 @@ bindScores(
 async function sweepCountry(c: CountryMeta): Promise<CountryPulse | null> {
   const raw = await fetchNews(newsQueryFor(c), WINDOW_DAYS);
   if (raw.length === 0) return null;
-  const headlines = toHeadlines(raw).slice(0, KEEP_HEADLINES);
+  // Betting, esports, squad lists, cruise/food filler never reach the country
+  // feed (the events table below still gets every item, as before).
+  const headlines = toHeadlines(raw.filter((a) => !isJunkHeadline(a.title, a.source))).slice(0, KEEP_HEADLINES);
   try {
     await ingestItems(
       raw.map((a) => ({ title: a.title, url: a.url, source: a.source, publishedMs: a.publishedMs })),
@@ -210,6 +212,14 @@ export async function restorePulses(): Promise<void> {
   for (const p of snap.value.pulses) {
     if (!BY_ISO3[p.iso3] || pulses.has(p.iso3)) continue;
     // Scores are restored separately (restoreScores); until then, provisional.
+    // Saved headlines carry the categories of the classifier that saved them:
+    // re-run today's rules (and junk filter) so old mislabels don't come back.
+    const saved = new Map((p.headlines ?? []).map((h) => [h.url || h.title, h]));
+    p.headlines = toHeadlines((p.headlines ?? []).filter((h) => !isJunkHeadline(h.title, h.source))).map((h) => {
+      const old = saved.get(h.url || h.title);
+      // Keep categories set by something other than the keyword rules.
+      return old?.kw && old.kw.join() !== old.categories.join() ? { ...h, categories: old.categories } : h;
+    });
     if (p.threat?.method !== 'v1') p.threat = scoreThreat(p.headlines, p.updatedAt);
     pulses.set(p.iso3, p);
   }

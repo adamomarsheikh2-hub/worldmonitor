@@ -66,6 +66,12 @@ export interface StatusResponse {
   gdelt?: SourceState;
   policy?: SourceState;
   llm: SourceState & { enabled: boolean; remaining?: number; limit?: number; model?: string | null };
+  scoring?: {
+    methodVersion: string;
+    lastRun: number | null;
+    gdacs?: { ok: boolean; lastOk: number | null };
+    ucdp?: { countries: number; coverage: string; builtAt: number } | null;
+  };
   updatedAt: number | null;
   refreshing: boolean;
 }
@@ -122,8 +128,14 @@ export interface PolicyPassage {
   country: string;
   title: string;
   policyType: string;
-  probability: number;
-  estimatedEnactment: string;
+  /** Stage as reported: Proposed / Committee / Unclear. */
+  stage?: string;
+  source?: string;
+  url?: string;
+  publishedMs?: number;
+  /** Always null now: no passage model exists. */
+  probability: number | null;
+  estimatedEnactment: string | null;
 }
 export interface PredictionsResponse {
   policyPassage: PolicyPassage[];
@@ -140,7 +152,8 @@ export interface PolicyEvent {
   policyType: string;
   severity: string;
   segment: string;
-  passageProb: number;
+  /** Always null now: no passage model exists. */
+  passageProb: number | null;
   riskDelta: number;
 }
 export interface WealthProfile {

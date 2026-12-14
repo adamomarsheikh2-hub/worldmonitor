@@ -1,54 +1,83 @@
 // Rule-based neutral news scorer: turns a raw headline into a scored NewsItem
 // (tags, sectors, levels, action, score, tier). Keyword/heuristic driven —
-// no LLM. The long-form prose fields are templated from detected signals.
+// no LLM. The long-form prose fields (detail / why / opportunity / risk /
+// actionLine) are left empty: only the LLM pass (providers/analysis.ts) fills
+// them, from retrieved text. Hard news (conflict, terror, disasters, accidents,
+// unrest — world/threat.ts classify) is never classed as a business signal.
 import type { Level, NewsItem, RawArticle } from '../types';
+import { classify, type ThreatCategory } from '../world/threat';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// Signal-lens filter tags -> trigger keywords.
-const TAG_KEYWORDS: Record<string, string[]> = {
-  deal: ['acquisition', 'acquires', 'acquire', 'merger', 'm&a', 'buyout', 'takeover', 'stake', 'deal', 'divest'],
-  invest: ['invest', 'investment', 'funding', 'raises', 'raise', 'capital', 'ipo', 'listing', 'fund', 'commit', 'backs', 'valuation', 'round', 'billion'],
-  trade: ['trade', 'export', 'import', 'tariff', 'corridor', 'supply chain', 'logistics', 'port', 'shipping', 'cepa'],
-  partner: ['partnership', 'partner', 'joint venture', 'jv', 'mou', 'agreement', 'cooperation', 'collaborat', 'alliance', 'pact'],
-  risk: ['risk', 'sanction', 'conflict', 'war', 'default', 'crisis', 'tension', 'dispute', 'volatil', 'warning', 'probe', 'lawsuit', 'fraud', 'ban', 'slump', 'plunge'],
-  diplo: ['diplomat', 'summit', 'minister', 'president', 'bilateral', 'accord', 'talks', 'visit', 'delegation', 'envoy'],
-  strategic: ['strategic', 'sovereign', 'artificial intelligence', ' ai ', 'semiconductor', 'chip', 'infrastructure', 'energy', 'defense', 'defence', 'data center', 'data centre'],
+// Keyword lists match at a word start ("port" must not match "report" or
+// "support"); a trailing "|" marks a whole word ("ai|" must not match "aid").
+type Kw = RegExp;
+const kw = (list: string[]): Kw =>
+  new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${list
+      .map((w) => (w.endsWith('|') ? `${esc(w.slice(0, -1))}(?![\\p{L}])` : esc(w)))
+      .join('|')})`,
+    'iu',
+  );
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Signal-lens filter tags -> trigger keywords. 'gain' and 'high' are not
+// keyword tags: see scoreArticle.
+const TAG_KEYWORDS: Record<string, Kw> = {
+  deal: kw(['acquisition', 'acquires', 'acquire|', 'acquired', 'merger', 'm&a|', 'buyout', 'takeover', 'stake|', 'stakes|', 'divest', 'deal|', 'deals|']),
+  invest: kw([
+    'invest|', 'invests|', 'invested|', 'investing|', 'investment', 'investor', 'funding round', 'raises $', 'raised $', 'capital raise', 'venture capital', 'private equity', 'ipo|', 'ipos|',
+    'listing', 'sovereign wealth', 'venture fund', 'investment fund', 'wealth fund', 'fund launch', 'launches fund', 'valuation', 'series a|', 'series b|', 'series c|',
+  ]),
+  trade: kw(['trade deal', 'trade agreement', 'trade pact', 'trade talks', 'trade war', 'export', 'import', 'tariff', 'trade corridor',
+    'supply chain', 'logistics', 'port|', 'ports|', 'shipping', 'cepa|', 'free trade', 'trade surplus', 'trade deficit', 'bilateral trade']),
+  partner: kw(['partnership', 'partners with', 'partner with', 'joint venture', 'mou|', 'memorandum of understanding', 'cooperation agreement',
+    'collaborat', 'alliance', 'teams up']),
+  risk: kw(['risk', 'sanction', 'default', 'crisis', 'tension', 'dispute', 'volatil', 'warning', 'warns', 'probe', 'lawsuit', 'fraud',
+    'ban|', 'bans|', 'banned', 'slump', 'plunge', 'downgrade', 'recession', 'inflation', 'shortage']),
+  diplo: kw(['diplomat', 'summit', 'foreign minister', 'bilateral', 'accord', 'talks|', 'state visit', 'official visit', 'delegation',
+    'envoy', 'ambassador', 'embassy']),
+  strategic: kw(['strategic', 'artificial intelligence', 'ai|', 'semiconductor', 'chip|', 'chips|', 'chipmaker', 'critical minerals',
+    'rare earth', 'infrastructure', 'data center', 'data centre', 'energy security', 'food security']),
 };
 
-// Sectors (ordered by display priority) -> keywords.
-const SECTOR_KEYWORDS: [string, string[]][] = [
-  ['AI', ['artificial intelligence', ' ai ', 'compute', 'chip', 'semiconductor', 'data center', 'data centre', 'openai', 'nvidia', 'g42', 'humain', 'model']],
-  ['Energy', ['energy', 'oil', 'gas', 'lng', 'renewable', 'solar', 'hydrogen', 'nuclear', 'adnoc', 'aramco', 'acwa', 'grid', 'power']],
-  ['Finance', ['bank', 'fund', 'investment', 'capital', 'ipo', 'fintech', 'wealth', 'private equity', 'sovereign', 'family office', 'stock', 'exchange', 'bond', 'credit', 'asset management', 'difc', 'adgm']],
-  ['Logistics', ['logistics', 'port', 'shipping', 'supply chain', 'rail', 'freight', 'dp world', 'cargo', 'corridor']],
-  ['Real Estate', ['real estate', 'property', 'realty', 'housing', 'developer', 'reit']],
-  ['Defense', ['defense', 'defence', 'military', 'arms', 'weapon', 'missile', 'edge group']],
-  ['Tourism', ['tourism', 'travel', 'hotel', 'hospitality', 'airline', 'aviation', 'tourist']],
-  ['Trade', ['trade', 'export', 'import', 'tariff', 'cepa']],
-  ['Food Security', ['food', 'agri', 'agriculture', 'farmland', 'wheat', 'grain']],
+// Sectors (ordered by display priority) -> keywords. No default: an item that
+// matches nothing has no sector.
+const SECTOR_KEYWORDS: [string, Kw][] = [
+  ['AI', kw(['artificial intelligence', 'ai|', 'compute|', 'chip|', 'chips|', 'chipmaker', 'semiconductor', 'data center', 'data centre', 'openai', 'nvidia', 'g42|', 'humain'])],
+  ['Energy', kw(['energy', 'oil|', 'crude', 'gas|', 'lng|', 'renewable', 'solar', 'hydrogen', 'nuclear power', 'nuclear plant', 'adnoc', 'aramco', 'acwa', 'power grid', 'electricity', 'opec'])],
+  ['Finance', kw(['bank|', 'banks|', 'banking', 'central bank', 'investment fund', 'hedge fund', 'wealth fund', 'investment', 'investor', 'capital markets', 'venture capital', 'ipo|', 'fintech', 'wealth', 'private equity', 'family office', 'stock', 'shares|', 'bond|', 'bonds|', 'credit', 'asset management', 'asset manager', 'difc', 'adgm', 'insurer', 'lender'])],
+  ['Logistics', kw(['logistics', 'port|', 'ports|', 'shipping', 'supply chain', 'freight', 'dp world', 'cargo', 'trade corridor', 'container'])],
+  ['Real Estate', kw(['real estate', 'property', 'properties', 'realty', 'housing', 'property developer', 'reit|', 'reits|'])],
+  ['Defense', kw(['defense contract', 'defence contract', 'defense industry', 'defence industry', 'arms deal', 'arms sale', 'weapons order', 'edge group', 'procure', 'missile system', 'air defense system', 'air defence system', 'fighter jets'])],
+  ['Tourism', kw(['tourism', 'tourist', 'hotel', 'hospitality', 'airline', 'aviation'])],
+  ['Trade', kw(['trade deal', 'trade agreement', 'export', 'import', 'tariff', 'cepa|', 'free trade'])],
+  ['Food Security', kw(['food security', 'agri', 'agriculture', 'farmland', 'wheat', 'grain'])],
 ];
 
 // Aliases used to detect other profiled countries mentioned in a headline.
-const COUNTRY_ALIASES: [string, string[]][] = [
-  ['United Arab Emirates', ['uae', 'united arab emirates', 'abu dhabi', 'dubai', 'emirates']],
-  ['Saudi Arabia', ['saudi', 'riyadh', 'pif', 'neom', 'aramco']],
-  ['Singapore', ['singapore', 'temasek']],
-  ['United States of America', ['united states', ' u.s', ' us ', 'america', 'washington']],
-  ['Switzerland', ['switzerland', 'swiss', 'geneva', 'zurich']],
-  ['United Kingdom', ['united kingdom', 'britain', 'british', 'london', ' uk ']],
-  ['India', ['india', 'mumbai', 'delhi', 'bengaluru']],
+// (No bare "Washington": it is as often the US state or a sports team.)
+const COUNTRY_ALIASES: [string, Kw][] = [
+  ['United Arab Emirates', kw(['uae|', 'united arab emirates', 'abu dhabi', 'dubai', 'emirati'])],
+  ['Saudi Arabia', kw(['saudi', 'riyadh', 'pif|', 'neom|', 'aramco'])],
+  ['Singapore', kw(['singapore', 'temasek'])],
+  ['United States of America', /(?<![\p{L}])(?:united states|white house|pentagon)|(?<![\p{L}.])(?:U\.S\.|US|USA)(?![\p{L}])/u],
+  ['Switzerland', kw(['switzerland', 'swiss', 'geneva', 'zurich'])],
+  ['United Kingdom', /(?<![\p{L}])(?:united kingdom|britain|british|london|downing street)|(?<![\p{L}.])UK(?![\p{L}])/iu],
+  ['India', kw(['india|', 'indian', 'mumbai', 'delhi', 'bengaluru'])],
 ];
 
 function pad(text: string): string {
-  return ` ${text.toLowerCase()} `;
+  return ` ${text} `;
 }
-function matchAny(hay: string, keywords: string[]): boolean {
-  return keywords.some((k) => hay.includes(k));
+function matchAny(hay: string, re: Kw): boolean {
+  return re.test(hay);
 }
-function countMatches(hay: string, keywords: string[]): number {
-  return keywords.reduce((n, k) => (hay.includes(k) ? n + 1 : n), 0);
-}
+
+// Concrete magnitude words / figures in a headline.
+const MAGNITUDE = kw(['billion', 'trillion', 'record|', 'largest', 'biggest', 'landmark', 'major|']);
+const COUNT = /(?<![\p{L}\p{N}])\d[\d,]*\s+(?:people|dead|killed|injured|wounded|soldiers|civilians|workers|migrants|jobs)|(?:kills?|killed|death toll[^\d]{0,12})\s+(?:at least\s+)?\d/iu;
+const FIGURE = /(?:[$€£¥]\s?\d|\d+(?:[.,]\d+)?\s?(?:%|percent|bn|billion|million|mn|trillion|tonnes|barrels))/i;
 
 function hashId(seed: string): string {
   let h = 5381;
@@ -66,6 +95,20 @@ export function relTime(ms: number): string {
   return `${Math.round(hrs / 24)}d ago`;
 }
 
+// Hard news: conflict, terror, disasters/accidents, unrest. Escalation
+// (sanctions, threats) is left to the business rules.
+const HARD: ThreatCategory[] = ['conflict', 'terror', 'crisis', 'unrest'];
+function hardNews(title: string): ThreatCategory[] | null {
+  const cats = classify(title).filter((c) => HARD.includes(c));
+  return cats.length ? cats : null;
+}
+function hardNewsType(cats: ThreatCategory[]): string {
+  if (cats.includes('terror')) return 'Terrorism';
+  if (cats.includes('conflict')) return 'Conflict';
+  if (cats.includes('unrest')) return 'Unrest';
+  return 'Crisis';
+}
+
 function tierScoreFor(article: RawArticle, hay: string, activeTags: string[]): number {
   let s = 54;
   if (activeTags.includes('deal')) s += 6;
@@ -74,7 +117,7 @@ function tierScoreFor(article: RawArticle, hay: string, activeTags: string[]): n
   if (activeTags.includes('partner')) s += 5;
   if (activeTags.includes('trade')) s += 5;
   if (activeTags.includes('diplo')) s += 3;
-  if (matchAny(hay, ['billion', 'record', 'largest', 'major', 'biggest', 'landmark'])) s += 8;
+  if (matchAny(hay, MAGNITUDE)) s += 8;
   const ageH = (Date.now() - article.publishedMs) / 3600000;
   if (ageH < 24) s += 6;
   else if (ageH < 48) s += 3;
@@ -82,15 +125,15 @@ function tierScoreFor(article: RawArticle, hay: string, activeTags: string[]): n
 }
 
 function pickType(hay: string): string {
-  if (matchAny(hay, ['acquisition', 'acquires', 'merger', 'buyout', 'takeover'])) return 'M&A';
-  if (matchAny(hay, ['ipo', 'listing', 'flotation'])) return 'IPO';
-  if (matchAny(hay, ['raises', 'funding', 'round', 'valuation'])) return 'Funding';
-  if (matchAny(hay, ['mou', 'partnership', 'joint venture', 'agreement'])) return 'Partnership';
-  if (matchAny(hay, ['headquarters', 'regional hq', 'rhq'])) return 'Regional HQ';
-  if (matchAny(hay, ['family office'])) return 'Family Office';
-  if (matchAny(hay, ['regulation', 'framework', 'law', 'tax', 'policy', 'licence', 'license'])) return 'Policy';
-  if (matchAny(hay, ['trade', 'export', 'corridor', 'tariff'])) return 'Trade';
-  if (matchAny(hay, ['invest', 'fund', 'capital', 'stake'])) return 'Investment';
+  if (matchAny(hay, kw(['acquisition', 'acquires', 'merger', 'buyout', 'takeover']))) return 'M&A';
+  if (matchAny(hay, kw(['ipo|', 'listing', 'flotation']))) return 'IPO';
+  if (matchAny(hay, kw(['raises $', 'raised $', 'funding round', 'valuation']))) return 'Funding';
+  if (matchAny(hay, kw(['mou|', 'partnership', 'joint venture', 'cooperation agreement']))) return 'Partnership';
+  if (matchAny(hay, kw(['headquarters', 'regional hq', 'rhq|']))) return 'Regional HQ';
+  if (matchAny(hay, kw(['family office']))) return 'Family Office';
+  if (matchAny(hay, kw(['regulation', 'regulator', 'framework', 'law|', 'laws|', 'tax|', 'taxes|', 'policy', 'licence', 'license']))) return 'Policy';
+  if (matchAny(hay, kw(['trade deal', 'trade agreement', 'export', 'trade corridor', 'tariff']))) return 'Trade';
+  if (matchAny(hay, TAG_KEYWORDS.invest) || matchAny(hay, TAG_KEYWORDS.deal)) return 'Investment';
   return 'Update';
 }
 
@@ -109,68 +152,57 @@ function levelFrom(n: number, hi: number, mid: number): Level {
 /** Score a raw article into a full NewsItem with the rule-based scorer. */
 export function scoreArticle(article: RawArticle, countryName: string): NewsItem {
   const hay = pad(article.title);
+  const hard = hardNews(article.title);
 
-  const activeTags = Object.keys(TAG_KEYWORDS).filter((t) => matchAny(hay, TAG_KEYWORDS[t]));
-  const sectors = SECTOR_KEYWORDS.filter(([, kw]) => matchAny(hay, kw)).map(([s]) => s);
-  if (sectors.length === 0) sectors.push('Finance');
+  let activeTags = Object.keys(TAG_KEYWORDS).filter((t) => matchAny(hay, TAG_KEYWORDS[t]));
+  let sectors = SECTOR_KEYWORDS.filter(([, re]) => matchAny(hay, re)).map(([s]) => s);
+  if (hard) {
+    // A drone strike on a capital city is not an investment signal.
+    activeTags = activeTags.filter((t) => t === 'risk' || t === 'diplo');
+    if (!activeTags.includes('risk')) activeTags.push('risk');
+    sectors = [];
+  }
 
   const score = tierScoreFor(article, hay, activeTags);
-  const type = pickType(hay);
+  const type = hard ? hardNewsType(hard) : pickType(hay);
 
-  const riskLevel = levelFrom(countMatches(hay, TAG_KEYWORDS.risk), 2, 1);
+  const riskLevel: Level = hard
+    ? hard.includes('conflict') || hard.includes('terror')
+      ? 'High'
+      : 'Medium'
+    : activeTags.includes('risk')
+      ? 'Medium'
+      : 'Low';
   const dealLevel = levelFrom(
     (activeTags.includes('deal') ? 1 : 0) + (activeTags.includes('invest') ? 1 : 0),
     2,
     1,
   );
   const relevance = levelFrom(activeTags.length, 4, 2);
-  const marketImpact = matchAny(hay, ['billion', 'record', 'largest', 'major'])
-    ? 'High'
-    : score >= 80
-      ? 'Medium'
-      : 'Low';
+  // Market impact needs a market-facing signal, not just a big word.
+  const marketFacing = !hard && ['deal', 'invest', 'trade', 'strategic'].some((t) => activeTags.includes(t));
+  const marketImpact: Level = marketFacing
+    ? matchAny(hay, MAGNITUDE) || FIGURE.test(article.title)
+      ? 'High'
+      : score >= 80
+        ? 'Medium'
+        : 'Low'
+    : 'Low';
 
   const action = pickAction(activeTags, riskLevel);
 
   // Other profiled countries mentioned in the headline.
-  const related = COUNTRY_ALIASES.filter(
-    ([name, aliases]) => name !== countryName && matchAny(hay, aliases),
-  ).map(([name]) => name);
+  const related = COUNTRY_ALIASES.filter(([name, re]) => name !== countryName && re.test(hay)).map(([name]) => name);
 
   const tags = [...activeTags];
-  if (!tags.includes('gain')) tags.push('gain');
+  // "Information Gain": the item states a concrete, checkable figure (an
+  // amount, a percentage, a volume, a casualty count) in its headline or its
+  // retrieved summary — not just a headline about something happening.
+  if (FIGURE.test(article.title) || COUNT.test(article.title) || FIGURE.test(article.summary ?? '')) tags.push('gain');
   if (score >= 85) tags.push('high');
 
   const topSector = sectors[0];
-  const category = `${topSector} / ${type}`;
-  const sectorPhrase = sectors.slice(0, 2).join(' & ').toLowerCase();
-
-  const opportunity =
-    action === 'Invest'
-      ? 'Potential co-investment or allocation angle for institutional capital.'
-      : action === 'Partner'
-        ? 'Partnership or MoU opening for strategic entities to pursue.'
-        : action === 'Contact'
-          ? 'Relationship or engagement opening at principal level.'
-          : `Watch for ${sectorPhrase} openings relevant to the sector.`;
-
-  const risk =
-    riskLevel === 'High'
-      ? 'Elevated risk — monitor for adverse impact on exposure and competitive position.'
-      : riskLevel === 'Medium'
-        ? 'Some execution or competitive risk to weigh before acting.'
-        : 'Limited near-term risk.';
-
-  const actionLine =
-    action === 'Invest'
-      ? 'Assess allocation or co-investment participation.'
-      : action === 'Partner'
-        ? 'Explore partnership or MoU with strategic entities.'
-        : action === 'Contact'
-          ? 'Initiate engagement through appropriate channels.'
-          : action === 'Urgent Review'
-            ? 'Review competitive/risk exposure promptly.'
-            : 'Monitor for partnership or competitive impact.';
+  const category = !topSector ? (type === 'Update' ? 'General' : type) : topSector === type ? type : `${topSector} / ${type}`;
 
   const published = new Date(article.publishedMs);
 
@@ -186,16 +218,18 @@ export function scoreArticle(article: RawArticle, countryName: string): NewsItem
     url: article.url || undefined,
     headline: article.title,
     summary: article.title,
-    detail: `${article.source} reports: ${article.title}. Flagged for its ${sectorPhrase} significance in ${countryName}.`,
+    // Long-form fields stay empty unless the LLM pass writes them from
+    // retrieved text; no templated prose.
+    detail: '',
     relevance,
     deal: dealLevel,
     riskLevel,
     marketImpact,
-    why: `Signals ${sectorPhrase} activity in ${countryName} with material implications for capital flows and strategic positioning in the sector.`,
-    opportunity,
-    risk,
+    why: '',
+    opportunity: '',
+    risk: '',
     action,
-    actionLine,
+    actionLine: '',
     sectors,
     related,
     tags,
@@ -209,13 +243,15 @@ export function scoreArticle(article: RawArticle, countryName: string): NewsItem
 // --- Small helpers reused when building the per-country dossier feeds ---
 
 export function articleType(title: string): string {
-  return pickType(pad(title));
+  return hardNews(title) ? hardNewsType(classify(title)) : pickType(pad(title));
 }
 
+/** First matching sector, or '' when nothing matches (no default sector). */
 export function topSector(title: string): string {
+  if (hardNews(title)) return '';
   const hay = pad(title);
   const found = SECTOR_KEYWORDS.find(([, kw]) => matchAny(hay, kw));
-  return found ? found[0] : 'Finance';
+  return found ? found[0] : '';
 }
 
 export function monthYear(ms: number): string {

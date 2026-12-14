@@ -1,0 +1,35 @@
+// Countries too small for the 1:110m world atlas (/countries-110m.json has no
+// shape for them). The globe draws each as a small disc at these coordinates
+// (from the world-countries package) so it can be coloured, hovered, selected
+// and focused like any other country. [ISO numeric, name, lon, lat]
+export const MICROSTATES: [string, string, number, number][] = [
+  ['020', 'Andorra', 1.5, 42.5],
+  ['028', 'Antigua and Barbuda', -61.8, 17.05],
+  ['048', 'Bahrain', 50.55, 26],
+  ['052', 'Barbados', -59.53, 13.17],
+  ['132', 'Cape Verde', -24, 16],
+  ['174', 'Comoros', 44.25, -12.17],
+  ['212', 'Dominica', -61.33, 15.42],
+  ['308', 'Grenada', -61.67, 12.12],
+  ['296', 'Kiribati', 173, 1.42],
+  ['438', 'Liechtenstein', 9.53, 47.27],
+  ['462', 'Maldives', 73, 3.25],
+  ['470', 'Malta', 14.58, 35.83],
+  ['584', 'Marshall Islands', 168, 9],
+  ['480', 'Mauritius', 57.55, -20.28],
+  ['583', 'Micronesia', 158.25, 6.92],
+  ['492', 'Monaco', 7.4, 43.73],
+  ['520', 'Nauru', 166.92, -0.53],
+  ['585', 'Palau', 134.5, 7.5],
+  ['659', 'Saint Kitts and Nevis', -62.75, 17.33],
+  ['662', 'Saint Lucia', -60.97, 13.88],
+  ['670', 'Saint Vincent and the Grenadines', -61.2, 13.25],
+  ['882', 'Samoa', -172.33, -13.58],
+  ['674', 'San Marino', 12.42, 43.77],
+  ['678', 'São Tomé and Príncipe', 7, 1],
+  ['690', 'Seychelles', 55.67, -4.58],
+  ['702', 'Singapore', 103.8, 1.37],
+  ['776', 'Tonga', -175, -20],
+  ['798', 'Tuvalu', 178, -8],
+  ['336', 'Vatican City', 12.45, 41.9],
+];

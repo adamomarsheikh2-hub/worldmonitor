@@ -89,7 +89,7 @@ const QUERY_OVERRIDES: Record<string, string> = {
   COG: '"Republic of the Congo" OR Brazzaville',
   COD: '"DR Congo" OR "Democratic Republic of Congo" OR Kinshasa',
   DMA: '"Dominica" Roseau',
-  USA: '"United States" OR Washington',
+  USA: '"United States" OR "White House" OR Pentagon', // not bare Washington: the state and its sports teams flood it
   GBR: '"United Kingdom" OR Britain OR UK',
   PSE: 'Palestine OR Gaza OR "West Bank"',
   UNK: 'Kosovo',

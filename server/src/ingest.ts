@@ -17,7 +17,7 @@ import {
   HOME_COUNTRY,
   type WealthProfile,
 } from './data/countries';
-import { fetchNews } from './providers/googleNews';
+import { cleanSource, fetchNews, isJunkHeadline } from './providers/googleNews';
 import { fetchPublisherFeeds, publisherFeedStatus, type PublisherItem } from './providers/rss';
 import { fetchEconomics } from './providers/worldbank';
 import { fetchInstability, type GdeltSignal } from './providers/gdelt';
@@ -26,6 +26,7 @@ import { enrichNews, analysisEnabled, canEnrich } from './providers/analysis';
 import { llmInfo, llmRemaining } from './providers/llm';
 import { fetchArticleText } from './providers/article';
 import { relTime, scoreArticle } from './lib/score';
+import { canonicalUrl, isAggregated, sameStory, titleTokens } from './lib/dedupe';
 import { buildAgreements, buildIntelligence, buildSignals } from './lib/feeds';
 import { computeWfvi, deriveAlerts, type Alert, type WfviResult } from './lib/wfvi';
 import { predictPolicyPassage, type PolicyPassage } from './lib/predict';
@@ -39,6 +40,7 @@ import { extractStatus } from './scoring/extract';
 import { scorerStatus } from './scoring/scorer';
 import { gdacsStatus } from './scoring/gdacs';
 import { baselineStatus } from './scoring/baseline';
+import { ucdpStatus } from './scoring/ucdp';
 
 const PER_COUNTRY = 6;
 const TOTAL_CAP = 80;
@@ -48,6 +50,12 @@ const PUBLISHER_REFRESH_MS = 10 * 60 * 1000;
 const PUBLISHER_KEEP = 120;
 const PUBLISHER_SLOTS = 30; // of TOTAL_CAP, kept for publisher items so ingest scores can't crowd them out
 const REFRESH_MS = 30 * 60 * 1000; // 30 min
+// Headline feed age policy: items older than 72 h are dropped, unless fewer
+// than MIN_FRESH stories are left, in which case the newest older items (never
+// past 7 days, the Google News window) top the feed back up to MIN_FRESH.
+const MAX_AGE_MS = 72 * 3600 * 1000;
+const BACKFILL_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+const MIN_FRESH = 30;
 // Every item in the feed gets an AI pass (paid model, no per-refresh cap). The
 // only limit is the daily spending guard (OPENROUTER_DAILY_LIMIT in llm.ts), of
 // which 30% is kept back for briefs, chat and stock notes.
@@ -148,7 +156,7 @@ function emit(): void {
 function sectorBreakdown(items: NewsItem[]): SectorSlice[] {
   const tally = new Map<string, number>();
   for (const n of items) {
-    const s = n.sectors[0] ?? 'Finance';
+    const s = n.sectors[0] ?? 'General';
     tally.set(s, (tally.get(s) ?? 0) + 1);
   }
   const total = [...tally.values()].reduce((a, b) => a + b, 0) || 1;
@@ -197,9 +205,13 @@ let publisherNews: NewsItem[] = [];
 let ingestNews: NewsItem[] = [];
 let publishersRunning = false;
 
+// The WFVI jurisdictions use their configured names ("United States of
+// America"); publisher items must use the same name for the same country.
+const CONFIG_NAME = new Map(COUNTRIES.map((c) => [c.iso3, c.name]));
+
 function publisherToNews(p: PublisherItem): NewsItem {
   const iso = tagCountries(`${p.title} ${p.summary}`)[0];
-  const country = (iso && BY_ISO3[iso]?.name) || 'World';
+  const country = (iso && (CONFIG_NAME.get(iso) ?? BY_ISO3[iso]?.name)) || 'World';
   const item = scoreArticle(
     {
       title: p.title,
@@ -217,24 +229,52 @@ function publisherToNews(p: PublisherItem): NewsItem {
   return item;
 }
 
+// ---- Story de-duplication (lib/dedupe.ts) --------------------------------------
+// The same story arrives from several outlets and syndicators ("… - Reuters",
+// "… By Reuters - Investing.com"); the copy from the best source is kept.
+const MAJOR = /^(?:reuters|associated press|ap news|afp|bloomberg|bbc|financial times|the guardian|al jazeera|dw|un news|the new york times|the wall street journal|the washington post|cnbc|the economist|nikkei|politico)/i;
+function sourceRank(n: NewsItem): number {
+  if (n.provider?.startsWith('rss:')) return 3; // official publisher feed, direct link
+  if (isAggregated(n.source, n.headline)) return 0;
+  if (MAJOR.test(n.source)) return 2;
+  return 1;
+}
+function dedupeStories(items: NewsItem[]): NewsItem[] {
+  const better = (a: NewsItem, b: NewsItem) =>
+    sourceRank(a) - sourceRank(b) || a.score - b.score || (b.publishedMs ?? 0) - (a.publishedMs ?? 0);
+  const kept: { item: NewsItem; tokens: Set<string>; url: string }[] = [];
+  for (const item of items) {
+    const tokens = titleTokens(item.headline);
+    const url = canonicalUrl(item.url);
+    const dup = kept.find((k) => k.item.id === item.id || (url && k.url === url) || sameStory(k.tokens, tokens));
+    if (!dup) kept.push({ item, tokens, url });
+    else if (better(item, dup.item) > 0) Object.assign(dup, { item, tokens, url });
+  }
+  return kept.map((k) => k.item).sort((a, b) => b.score - a.score);
+}
+
 /**
- * Merge ingest + publisher items, dedupe, rank, cap, and re-apply cached AI
- * enrichment. Publisher items get a reserved share of the feed (filled by any
- * unused ingest slots and vice versa) so the higher-scoring per-country items
- * don't push the official publisher feeds out entirely.
+ * Merge ingest + publisher items, dedupe stories across both, apply the age
+ * policy, rank, cap, and re-apply cached AI enrichment. Publisher items get a
+ * reserved share of the feed (filled by any unused ingest slots and vice
+ * versa) so the higher-scoring per-country items don't push the official
+ * publisher feeds out entirely.
  */
 function rankNews(): NewsItem[] {
-  const dedupe = (items: NewsItem[]) => {
-    const byId = new Map<string, NewsItem>();
-    for (const item of items) {
-      const existing = byId.get(item.id);
-      if (!existing || item.score > existing.score) byId.set(item.id, item);
-    }
-    return [...byId.values()].sort((a, b) => b.score - a.score);
-  };
-  const pub = dedupe(publisherNews);
-  const pubIds = new Set(pub.map((n) => n.id));
-  const ing = dedupe(ingestNews).filter((n) => !pubIds.has(n.id));
+  const now = Date.now();
+  const stories = dedupeStories([...publisherNews, ...ingestNews]);
+  const age = (n: NewsItem) => now - (n.publishedMs ?? now);
+  let pool = stories.filter((n) => age(n) <= MAX_AGE_MS);
+  if (pool.length < MIN_FRESH) {
+    const older = stories
+      .filter((n) => age(n) > MAX_AGE_MS && age(n) <= BACKFILL_MAX_AGE_MS)
+      .sort((a, b) => age(a) - age(b))
+      .slice(0, MIN_FRESH - pool.length);
+    pool = [...pool, ...older].sort((a, b) => b.score - a.score);
+  }
+  const isPub = (n: NewsItem) => !!n.provider?.startsWith('rss:');
+  const pub = pool.filter(isPub);
+  const ing = pool.filter((n) => !isPub(n));
   const pubTake = Math.min(pub.length, Math.max(PUBLISHER_SLOTS, TOTAL_CAP - ing.length));
   const ingTake = Math.min(ing.length, TOTAL_CAP - pubTake);
   const news = [...pub.slice(0, pubTake), ...ing.slice(0, ingTake)].sort((a, b) => b.score - a.score);
@@ -376,8 +416,10 @@ async function ingestCountry(c: (typeof COUNTRIES)[number], now: number): Promis
   // --- News (scored) ---
   let scoredAll: NewsItem[] = [];
   try {
-    const raw = await fetchNews(c.query);
-    scoredAll = raw.map((a) => scoreArticle(a, c.name)).sort((a, b) => b.score - a.score);
+    const raw = (await fetchNews(c.query)).filter((a) => !isJunkHeadline(a.title, a.source));
+    // Fresh items first (see MAX_AGE_MS), then by score, so stale items don't take the country's slots.
+    const fresh = (n: NewsItem) => (Date.now() - (n.publishedMs ?? 0) <= MAX_AGE_MS ? 1 : 0);
+    scoredAll = raw.map((a) => scoreArticle(a, c.name)).sort((a, b) => fresh(b) - fresh(a) || b.score - a.score);
   } catch (err) {
     console.error(`[ingest] news failed for ${c.name}`, err);
   }
@@ -398,8 +440,8 @@ async function ingestCountry(c: (typeof COUNTRIES)[number], now: number): Promis
   try {
     const [sig, intel] = await Promise.all([fetchNews(`${c.term} ${SIGNAL_TERMS}`), fetchNews(`${c.term} ${INTEL_TERMS}`)]);
     dossier = {
-      signals: buildSignals(sig),
-      intelligence: buildIntelligence(intel),
+      signals: buildSignals(sig.filter((a) => !isJunkHeadline(a.title, a.source))),
+      intelligence: buildIntelligence(intel.filter((a) => !isJunkHeadline(a.title, a.source))),
       agreements: buildAgreements(scoredAll),
     };
   } catch (err) {
@@ -535,9 +577,30 @@ export async function restoreIngest(): Promise<void> {
   if (!snap?.value?.cache) return;
   const v = snap.value;
   Object.assign(cache, v.cache);
-  ingestNews = v.ingestNews ?? [];
-  publisherNews = v.publisherNews ?? [];
+  // Re-run today's tagger over saved items (older snapshots carry templated
+  // prose, default sectors and messy source names), then re-rank.
+  const rescore = (n: NewsItem): NewsItem => {
+    const item = scoreArticle(
+      { title: n.headline, source: cleanSource(n.source), url: n.url ?? '', publishedMs: n.publishedMs ?? Date.now(), retrievedMs: n.retrievedMs, provider: n.provider, summary: n.feedSummary },
+      n.country,
+    );
+    if (n.feedSummary) item.summary = n.feedSummary;
+    return item;
+  };
+  ingestNews = (v.ingestNews ?? []).filter((n) => !isJunkHeadline(n.headline, n.source)).map(rescore);
+  publisherNews = (v.publisherNews ?? []).filter((n) => n.url).map((n) =>
+    publisherToNews({
+      title: n.headline,
+      summary: n.feedSummary ?? '',
+      url: n.url!,
+      publisher: n.source,
+      provider: n.provider ?? 'rss',
+      publishedMs: n.publishedMs ?? Date.now(),
+      retrievedMs: n.retrievedMs ?? Date.now(),
+    }),
+  );
   for (const [id, patch] of v.enrich ?? []) enrichCache.set(id, patch);
+  if (ingestNews.length || publisherNews.length) cache.news = rankNews();
   restoredAt = v.savedAt;
   console.log(`[ingest] restored snapshot from ${new Date(v.savedAt).toISOString()} (${cache.news.length} news, ${cache.wfvi.length} WFVI)`);
 }
@@ -597,7 +660,7 @@ export function getStatus() {
     gdelt: status.gdelt,
     policy: status.policy,
     llm: { ...status.llm, ...llmInfo(), factExtraction: extractStatus() },
-    scoring: { ...scorerStatus(), pipeline: pipelineStatus(), gdacs: gdacsStatus(), baseline: baselineStatus() },
+    scoring: { ...scorerStatus(), pipeline: pipelineStatus(), gdacs: gdacsStatus(), baseline: baselineStatus(), ucdp: ucdpStatus() },
     updatedAt: cache.updatedAt,
     restoredAt,
     refreshing,

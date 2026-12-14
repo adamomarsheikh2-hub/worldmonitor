@@ -89,7 +89,7 @@ async function extractBatch(batch: ExtractJob[]): Promise<void> {
       { role: 'system', content: SYSTEM },
       { role: 'user', content: [...INSTRUCTIONS, '', 'HEADLINES:', ...lines].join('\n') },
     ],
-    { json: true, maxTokens: 2200, temperature: 0 },
+    { json: true, maxTokens: 2200, temperature: 0, tag: 'fact-extraction' },
   );
   stats.batches += 1;
   const j = parseJsonObject<{ items?: Record<string, unknown>[] }>(res?.text ?? null);

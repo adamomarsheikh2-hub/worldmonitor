@@ -94,7 +94,7 @@ export async function enrichNews(
       { role: 'system', content: SYSTEM },
       { role: 'user', content: buildPrompt(item, sourceText, basis) },
     ],
-    { maxTokens: 900, json: true },
+    { maxTokens: 900, json: true, tag: 'news-summary' },
   );
   const text = res?.text ?? null;
   const e = parseJsonObject<Partial<Enrichment>>(text);
