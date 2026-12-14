@@ -222,12 +222,12 @@ export function classify(title: string): ThreatCategory[] {
   return [...out].sort((a, b) => CATS.indexOf(a) - CATS.indexOf(b));
 }
 
-/** Bands from the threat score design: 80 / 65 / 50 / 30 (Severe ≈ the doc's Critical, Stable ≈ Low). */
+/** threat-v2 bands, same as scoring/scorer.ts bandFor: 75 / 55 / 40 / 25. */
 export function levelFor(score: number): ThreatLevel {
-  if (score >= 80) return 'Severe';
-  if (score >= 65) return 'High';
-  if (score >= 50) return 'Elevated';
-  if (score >= 30) return 'Guarded';
+  if (score >= 75) return 'Severe';
+  if (score >= 55) return 'High';
+  if (score >= 40) return 'Elevated';
+  if (score >= 25) return 'Guarded';
   return 'Stable';
 }
 

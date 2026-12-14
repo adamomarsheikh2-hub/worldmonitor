@@ -117,7 +117,7 @@ async function fetchGovernment(iso3: string): Promise<Government | null> {
     SELECT ?c ?govLabel ?hos ?hosLabel ?hosImg ?hosOfficeLabel ?hog ?hogLabel ?hogImg ?hogOfficeLabel
            ?capLabel ?capCoord ?leg ?legLabel WHERE {
       ?c wdt:P298 "${iso}" .
-      OPTIONAL { ?c wdt:P122 ?gov }
+      OPTIONAL { ?c p:P122 ?govSt . ?govSt ps:P122 ?gov . FILTER NOT EXISTS { ?govSt pq:P582 ?govEnd } }
       OPTIONAL { ?c wdt:P35 ?hos . OPTIONAL { ?hos wdt:P18 ?hosImg } }
       OPTIONAL { ?c wdt:P1906 ?hosOffice }
       OPTIONAL { ?c wdt:P6 ?hog . OPTIONAL { ?hog wdt:P18 ?hogImg } }

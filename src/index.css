@@ -5724,6 +5724,11 @@ a.sigcard {
 .lstack-scroll::-webkit-scrollbar {
   width: 0;
 }
+/* Panels keep their natural height and the column scrolls; letting them
+   shrink clipped their last rows under the zoom buttons. */
+.lstack-scroll > * {
+  flex: none;
+}
 #zoom-slot {
   flex: none;
 }
@@ -5904,6 +5909,15 @@ a.sigcard {
 .sb-fill.ch-news {
   background: #6f9bd1;
 }
+.sb-fill.ch-recent {
+  background: #d9776c;
+}
+.sb-fill.ch-deesc {
+  background: #6fa58a;
+}
+.sb-fill.ch-floor {
+  background: #8c3b34;
+}
 .sb-v {
   text-align: right;
   font-weight: 700;
@@ -6009,4 +6023,9 @@ a.sigcard {
 }
 .ig-policy-title a:hover {
   text-decoration: underline;
+}
+.brief-asof {
+  display: block;
+  margin-top: 2px;
+  color: var(--faint);
 }

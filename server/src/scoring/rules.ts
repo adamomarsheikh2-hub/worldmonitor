@@ -52,7 +52,7 @@ const NOT_VIOLENT = words([
 const HYPOTHETICAL = stems([
   'could ', 'may ', 'might ', 'would ', 'will ', "'ll ", 'warns', 'warned', 'threatens', 'threatened to', 'threaten to', 'warns of', 'warned of',
   'warning of', 'plans to', 'planning to', 'vows to', 'vowed to', 'considering', 'fears of', 'fear of',
-  'risk of', 'prepares to', 'preparing to', 'ready to', 'if ', 'unless ',
+  'risk of', 'prepares to', 'preparing to', 'ready to', 'if ', 'unless ', 'weighs ', 'weighing ', 'mulls ', 'considers ',
 ]);
 // Not a current event: history, anniversaries, fiction, culture.
 const NOT_EVENT = stems([
@@ -78,10 +78,12 @@ const HAZARD_POLICY = stems([
 const DENIED = stems(['denies', 'denied', 'deny ', 'rejects claim', 'rejected claim', 'no evidence', 'false claim', 'fake ', 'hoax', 'debunk']);
 
 const ACTION = stems([
-  'attack', 'strike', 'struck', 'shell', 'bomb', 'clash', 'fight', 'kill', 'raid', 'invade', 'invasion',
+  'attack', 'strike', 'struck', 'shell', 'bomb', 'clash', 'fights', 'fighting', 'fought', 'kill', 'intercept', 'raid', 'invade', 'invasion',
   'offensive', 'ambush', 'shot ', 'shoot', 'fired on', 'fire on', 'opened fire', 'hit ', 'hits ', 'target',
   'destroy', 'captur', 'seize', 'advance', 'assault', 'massacre', 'executed', 'behead',
 ]);
+// "fight" as a whole word ("Army and rebels fight."), never "fighter jets".
+const ACTION_RE = new RegExp(`${ACTION.source}|(?<![\\p{L}])fight(?![\\p{L}])`, 'iu');
 const ARMED = stems([
   'missile', 'rocket', 'drone', 'artillery', 'airstrike', 'air strike', 'air raid', 'warplane', 'fighter jet',
   'jets', 'tank ', 'tanks', 'mortar', 'troops', 'army', 'soldier', 'forces', 'military', 'militia', 'militant',
@@ -94,12 +96,13 @@ const ARMED = stems([
 const MILITARY_VERB = words([
   'strike', 'strikes', 'struck', 'shelled', 'shelling', 'bombed', 'bombing', 'bombs', 'invade', 'invades',
   'invaded', 'invasion', 'raid', 'raids', 'offensive', 'attacks', 'attacked', 'airstrikes', 'shot down',
-  'intercepted', 'sinks warship', 'hits back',
+  'sinks warship', 'hits back',
 ]);
 const POLITICAL = stems([
   'criticis', 'criticiz', 'slam', 'lash', 'verbal', 'rhetoric', 'tariff', 'trade', 'deal', 'record', 'election',
   'vote', 'poll', 'market', 'stock', 'oil price', 'economy', 'budget', 'press', 'media', 'opposition', 'critics',
-  'rival', 'campaign', 'court', 'ruling', 'lawsuit', 'workers', 'union',
+  'rival', 'campaign', 'court', 'ruling', 'lawsuit', 'workers', 'union', 'cyber', 'hacker', 'ransomware',
+  'memo',
 ]);
 // Unambiguous on their own.
 const CONFLICT_STRONG = stems([
@@ -194,7 +197,7 @@ export function classifyText(text: string): Classification {
   const natural = NATURAL.test(scrubbed) && !CONFLICT_STRONG.test(scrubbed);
   const conflictMatch =
     CONFLICT_STRONG.test(scrubbed) ||
-    (!natural && ACTION.test(scrubbed) && ARMED.test(scrubbed)) ||
+    (!natural && ACTION_RE.test(scrubbed) && ARMED.test(scrubbed)) ||
     countryActor ||
     CEASEFIRE_BROKEN.test(scrubbed);
   const hazardMatch = HAZARD.test(scrubbed) || (BLAST.test(scrubbed) && BLAST_CONTEXT.test(scrubbed));

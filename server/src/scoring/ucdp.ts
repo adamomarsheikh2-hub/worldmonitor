@@ -14,6 +14,11 @@
 // coordinates, so 2026 deaths there go to Palestine; for 2024–2025 Israel's
 // country-year total is split by the 2026 Gaza/West Bank share (approximation).
 //
+// Recent armed violence (threat-v2 structural part): deaths in the latest 90
+// days of candidate events, both where they happened and — for a government
+// that is side A or B of an event in another country — abroad (belligerent
+// credit). State-based (type 1) deaths are kept apart for the war floor.
+//
 // Refreshed weekly; the computed table is cached in the KV store.
 import { inflateRawSync } from 'node:zlib';
 import countries from 'world-countries';
@@ -21,15 +26,30 @@ import { BY_ISO3 } from '../world/countryIndex';
 import { kvGet, kvSet } from '../world/persist';
 
 const PAGE = 'https://ucdp.uu.se/downloads/';
-const KEY = 'baseline:ucdp:v1';
+const KEY = 'baseline:ucdp:v3';
+const RECENT_DAYS = 90;
 const TTL = 7 * 86400000;
 const FULL_DEATHS = 10000;
 const SOFT = 5; // keeps a single small incident from reading as conflict history
+
+export interface RecentViolence {
+  /** Deaths located in the country, latest 90 days of candidate events. */
+  located: number;
+  /** Deaths in other countries' events where this government was side A or B. */
+  abroad: number;
+  /** State-based (type 1) deaths, located + abroad. */
+  stateBased: number;
+  /** Window covered, inclusive (YYYY-MM-DD). */
+  from: string;
+  to: string;
+}
 
 export interface ConflictHistory {
   value: number; // 0–100
   deathsPerYear: number; // weighted D
   byYear: Record<string, number>;
+  /** Latest 90 days, or null when this year's candidate data doesn't span them yet. */
+  recent?: RecentViolence | null;
 }
 
 interface Table {
@@ -195,14 +215,17 @@ async function build(): Promise<Table | null> {
   // Candidate events this year, de-duplicated by event id across files.
   const seen = new Set<string>();
   let lastDate = '';
+  let firstDate = '';
   let gazaShare = { pse: 0, isr: 0 };
+  // Every event's date, place, deaths, type and the governments involved, for the recent window.
+  const evs: { date: string; iso: string; deaths: number; state: boolean; govs: string[] }[] = [];
   for (const url of candUrls) {
     const buf = await get(url);
     if (!buf) continue;
     const rows = parseCsv(buf.toString('utf8'));
     const hh = rows[0];
     const c = (n: string) => hh.indexOf(n);
-    const [jId, jC, jBest, jAdm, jDate] = ['id', 'country', 'best', 'adm_1', 'date_start'].map(c);
+    const [jId, jC, jBest, jAdm, jDate, jType, jSa, jSb] = ['id', 'country', 'best', 'adm_1', 'date_start', 'type_of_violence', 'side_a', 'side_b'].map(c);
     for (const r of rows.slice(1)) {
       const id = r[jId];
       if (!id || seen.has(id)) continue;
@@ -210,6 +233,7 @@ async function build(): Promise<Table | null> {
       const date = (r[jDate] ?? '').slice(0, 10);
       if (!date.startsWith(String(year))) continue;
       if (date > lastDate) lastDate = date;
+      if (!firstDate || date < firstDate) firstDate = date;
       let iso = isoOf(r[jC] ?? '');
       const deaths = Number(r[jBest]) || 0;
       if (iso === 'ISR' && /gaza|west bank/i.test(r[jAdm] ?? '')) {
@@ -221,6 +245,10 @@ async function build(): Promise<Table | null> {
         continue;
       }
       add(iso, String(year), deaths);
+      const govs = [`${r[jSa] ?? ''}`, `${r[jSb] ?? ''}`]
+        .flatMap((s) => [...s.matchAll(/Government of (.+?)(?=,\s*Government of|\s+and\s+Government of|,|$)/g)].map((m) => isoOf(m[1].trim())))
+        .filter((g): g is string => !!g && g !== iso);
+      evs.push({ date, iso, deaths, state: r[jType] === '1', govs: [...new Set(govs)] });
     }
   }
   if (!lastDate) return null;
@@ -236,6 +264,26 @@ async function build(): Promise<Table | null> {
     }
   }
 
+  // Recent window: the latest 90 days of candidate events (needs data that far back).
+  const winFrom = new Date(Date.parse(`${lastDate}T00:00:00Z`) - (RECENT_DAYS - 1) * 86400000).toISOString().slice(0, 10);
+  const recentBy = new Map<string, RecentViolence>();
+  if (firstDate && firstDate <= winFrom) {
+    const rv = (iso: string) =>
+      recentBy.get(iso) ?? recentBy.set(iso, { located: 0, abroad: 0, stateBased: 0, from: winFrom, to: lastDate }).get(iso)!;
+    for (const e of evs) {
+      if (e.date < winFrom) continue;
+      const here = rv(e.iso);
+      here.located += e.deaths;
+      if (e.state) here.stateBased += e.deaths;
+      // A side with several governments shares the credit between them.
+      for (const g of e.govs) {
+        const there = rv(g);
+        there.abroad += e.deaths / e.govs.length;
+        if (e.state) there.stateBased += e.deaths / e.govs.length;
+      }
+    }
+  }
+
   const monthsCovered = Math.max(1, new Date(`${lastDate}T00:00:00Z`).getUTCMonth() + 1);
   const out: Record<string, ConflictHistory> = {};
   for (const [iso, by] of yearly) {
@@ -246,7 +294,13 @@ async function build(): Promise<Table | null> {
       value: Math.round(value * 10) / 10,
       deathsPerYear: Math.round(d),
       byYear: Object.fromEntries(Object.entries(by).map(([y, v]) => [y, Math.round(v)])),
+      recent: recentBy.size ? recentOf(recentBy.get(iso), winFrom, lastDate) : null,
     };
+  }
+  // Countries whose only recent role is fighting abroad.
+  for (const [iso, r] of recentBy) {
+    if (out[iso]) continue;
+    out[iso] = { value: 0, deathsPerYear: 0, byYear: {}, recent: recentOf(r, winFrom, lastDate) };
   }
   if (unmatched.size) console.warn(`[ucdp] unmatched country names: ${[...unmatched].slice(0, 12).join(', ')}`);
   const month = new Date(`${lastDate}T00:00:00Z`).toLocaleString('en', { month: 'short', timeZone: 'UTC' });
@@ -255,6 +309,11 @@ async function build(): Promise<Table | null> {
     coverage: `${year - 2}–${year - 1} final, ${year} Jan–${month} preliminary`,
     countries: out,
   };
+}
+
+function recentOf(r: RecentViolence | undefined, from: string, to: string): RecentViolence {
+  const x = r ?? { located: 0, abroad: 0, stateBased: 0, from, to };
+  return { ...x, located: Math.round(x.located), abroad: Math.round(x.abroad), stateBased: Math.round(x.stateBased) };
 }
 
 /** Loads the cached table at once; rebuilds in the background when older than a week. */

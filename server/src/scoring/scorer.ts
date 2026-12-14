@@ -1,71 +1,97 @@
-// Country threat score v1 (threat score design, phase 3), every 15 minutes.
+// Country threat score v2 (method threat-v2), every 15 minutes. Additive:
 //
-//   Score = 0.35 × Baseline + 0.65 × Live
-//   Live  = max(weighted mean, 0.85 × strongest channel)            (method threat-v1.0)
-//   weighted mean = 0.40 Conflict + 0.20 Hazard + 0.20 Unrest + 0.20 News
+//   Score = Structural + Fighting + Last 24 h + Hazards + Unrest + News surge
+//           + De-escalation (≤ 0) + UCDP war floor uplift            (0–100)
 //
-// The strongest-channel floor is a deliberate departure from the design doc's
-// plain weighted sum: with it, a full-scale war or a Red-alert disaster can
-// carry a country to High on its own instead of topping out near 55. Points
-// are shared between channels in proportion to their weighted values, so the
-// breakdown still adds up exactly to the score.
+// Verified deaths (up to 40) outweigh headline volume (up to 35 together):
+// English-language coverage is uneven (Colombia or Kuwait get far more wire
+// copies than Ethiopia or Burkina Faso), so news says *what is happening now*
+// and UCDP says *how violent the country is*.
 //
-// Baseline: World Bank political stability (baseline.ts). Each live channel
-// (0–100) takes the larger of two readings, never their sum:
-//   - escalation: last 24 h against the country's own median day of the
-//     previous 28 (r = (today + k) / (median + k); 0 at r ≤ 1.25, log scale up
-//     to 100 at r = 7.5) — needs 5+ days of history;
-//   - sustained: the channel's severity-weighted share of the country's stories
-//     over 7 days (3-day half-life), on a saturating curve (share 0.05 → 46,
-//     0.10 → 71, 0.20 → 92), so long wars read high even when nothing is
-//     "new" and most of their coverage is diplomacy.
-// Hazard also takes an official reading from current GDACS alerts.
-// News is the escalation reading on total coverage (attention surges).
+// Why additive (v1.1 averaged): an average lets quiet channels pull a war down
+// to the middle of the scale, and v1.1 measured fighting as a share of all
+// coverage, so diplomacy-heavy coverage diluted wars (Ukraine 48 with 6,195
+// verified deaths in a month). Reference: axonia.us scores additively too.
 //
-// Stories, not headlines: events are de-duplicated by extracted event label or
-// title cluster first. Each story counts severity/3 × source reliability ×
-// recency. Channels with no data are "unknown" — the live weights are
-// re-spread over the known channels and confidence drops; nothing counts as
-// calm by default. Every run saves a snapshot with the breakdown.
+//   Structural (3–58) = 3 + 15·wgi + 40·c
+//     wgi: World Bank political stability, (0.6 − PV) / 2.8 clamped to 0–1
+//     c:   UCDP verified deaths per month over the latest 90 days of candidate
+//          events, located in the country + 0.6 × deaths in other countries'
+//          events where its government fought; log scale, 1,500/month = 1.
+//          Falls back to the annual history when the window isn't available.
+//   Fighting (0–25) = 25·(1 − e^(−v/3)) × corroboration, v = conflict stories
+//          over 7 days (severity/3 × reliability × duplicate damping × 3-day
+//          half-life) — volume, not share. Attacks also count for the attacker
+//          at 0.6. Corroboration = 0.5 + 0.5·min(1, c / 0.5): news-only
+//          fighting counts half until UCDP verifies violence in the country.
+//   Last 24 h (0–10) = 10·(1 − e^(−t/1.5)), t = conflict stories < 24 h (12 h half-life).
+//   Hazards (0–15) = 0.15 × hazard reading (news incidents, GDACS alerts).
+//   Unrest (0–10) = 0.10 × unrest reading.
+//   News surge (0–5) = 0.05 × attention vs the country's usual (needs history).
+//   De-escalation (−6–0), only with fighting: ceasefire / truce reporting.
+//   War floor: UCDP state-based deaths (located + abroad) annualised from the
+//     90-day window ≥ 1,000 (UCDP's war threshold) and a direct-attack story
+//     (conflict, severity ≥ 2) in 7 days → score ≥ 55, rising on a log scale
+//     to ≥ 85 at 30,000/yr. Located deaths ≥ 100/yr with an attack story → ≥ 30.
+//     The uplift is its own line. Severe (75+) is reserved for UCDP war-level
+//     violence: without it the news-derived parts are scaled to stop at 74.
 //
-// Military, cyber, Telegram corroboration, de-escalation, smoothing: phase 4.
+// Every part is sourced; the breakdown adds up exactly to the score (a total
+// over 100 scales the news-derived parts down to fit).
+import { hazardKind } from './hazardKinds';
 import pg from 'pg';
 import { TRACKED, BY_ISO3 } from '../world/countryIndex';
 import { kvGet, kvSet } from '../world/persist';
 import { baselineFor } from './baseline';
+import { historyFor, type RecentViolence } from './ucdp';
 import { events, type DailyRow, type EventRow } from './events';
 import { activeAlert } from './gdacs';
 import { onEventsChanged } from './pipeline';
-import { classifyText, type Channel } from './rules';
-import { attribute } from './attribution';
+import { classifyText, deathsIn, type Channel } from './rules';
+import { actorsOf, attribute } from './attribution';
 import { tokens } from './cluster';
 import { tagMentions } from '../world/geotag';
 
-export const METHOD_VERSION = 'threat-v1.1';
+export const METHOD_VERSION = 'threat-v2';
 const EVERY_MS = 15 * 60 * 1000;
-const B_WEIGHT = 0.35;
-const L_WEIGHT = 0.65;
-export type LiveChannel = 'conflict' | 'hazard' | 'unrest' | 'news';
-export const LIVE_WEIGHTS: Record<LiveChannel, number> = { conflict: 0.4, hazard: 0.2, unrest: 0.2, news: 0.2 };
+export type LiveChannel = 'conflict' | 'recent' | 'hazard' | 'unrest' | 'news' | 'deesc' | 'floor';
 const K = 1; // escalation smoothing constant (weighted story units)
-const SUSTAINED_SCALE = 0.08; // reading = 100 × (1 − e^(−share / 0.08))
-// A strong channel lifts live evidence to this share of its own value, so a war
-// or an official disaster alert isn't averaged away. News-derived hazards and
-// unrest lift less; a news surge alone never does.
-const FLOOR: Record<LiveChannel, number> = { conflict: 0.85, hazard: 0.5, unrest: 0.6, news: 0 };
-const FLOOR_OFFICIAL = 0.85; // GDACS alert on the hazard channel
-// An unknown channel's expected reading, as a share of the baseline: a fragile
-// country is more likely to have unseen trouble, but no evidence isn't evidence.
-const PRIOR = 0.5;
+const SUSTAINED_SCALE = 0.08; // hazard/unrest reading = 100 × (1 − e^(−share / 0.08))
 const MIN_COVERAGE = 6; // stories in 7 days before "no stories" can mean quiet
-// Absolute volume, for countries whose conflict is a small share of a large
-// news flow: weighted stories (severity × reliability × recency) in 7 days.
-const VOLUME_SCALE = 10;
+const VOLUME_SCALE = 10; // unrest volume reading
 const SUSTAINED_FLOOR = 15; // about a quiet country's weekly volume: one story can't fill its coverage
 const MIN_HISTORY_DAYS = 5;
 const HALF_LIFE_SUSTAINED = 72; // hours
 const HALF_LIFE_RECENT = 12; // hours
 const GDACS_READING = { Green: 15, Orange: 55, Red: 90 } as const;
+// threat-v2 parts
+const STRUCT_MIN = 3;
+const STRUCT_WGI = 15;
+const STRUCT_UCDP = 40;
+const UCDP_FULL_PER_MONTH = 1500;
+const ABROAD_CREDIT = 0.6; // UCDP deaths abroad, and news attacks, credited to the attacker
+const FIGHT_MAX = 25;
+const FIGHT_SCALE = 3;
+const RECENT_MAX = 10;
+const RECENT_SCALE = 1.5;
+const HAZARD_PTS = 0.15;
+const UNREST_PTS = 0.1;
+const NEWS_PTS = 0.05;
+const DEESC_MAX = 6;
+const DEESC_SCALE = 2;
+const WAR_DEATHS = 1000; // per year, state-based (UCDP war)
+const WAR_FLOOR_MIN = 55;
+const WAR_FLOOR_MAX = 85; // at WAR_FLOOR_TOP deaths/yr
+const WAR_FLOOR_TOP = 30000;
+// News-only fighting counts half until UCDP verifies violence in the country
+// (full weight from c = 0.5, about 38 deaths/month). The last 24 h is not
+// scaled, so a sudden attack on a peaceful country still shows at once.
+const CORROBORATION_MIN = 0.5;
+const CORROBORATION_FULL_C = 0.5;
+const ACTIVE_DEATHS = 100; // per year, located
+const ACTIVE_FLOOR = 30;
+const SEVERE_GATE = 74; // highest score without UCDP war-level violence
+const UCDP_STALE_DAYS = 150; // a window ending longer ago than this is not "recent"
 
 export interface Evidence {
   title: string;
@@ -80,7 +106,7 @@ export interface ChannelResult {
   key: LiveChannel;
   value: number | null; // null = unknown
   points: number;
-  reading: 'escalation' | 'sustained' | 'official alert' | 'quiet' | 'unknown';
+  reading: 'escalation' | 'sustained' | 'official alert' | 'quiet' | 'unknown' | 'ucdp war' | 'ucdp active' | 'capped';
   detail: string;
   evidence: Evidence[];
 }
@@ -97,6 +123,8 @@ export interface Breakdown {
     stability: { value: number; pv: number; year: string } | null;
     /** Past conflict, UCDP organized-violence deaths (0–100). */
     conflict: { value: number; deathsPerYear: number; coverage: string } | null;
+    /** UCDP deaths in the latest 90-day window (threat-v2 structural part). */
+    recent: (RecentViolence & { perMonth: number }) | null;
   };
   channels: ChannelResult[];
   confidence: { value: number; label: 'High' | 'Medium' | 'Low'; notes: string[] };
@@ -113,12 +141,12 @@ export interface CountryScore {
   shares: Record<Channel, number>;
 }
 
-/** Bands from the design doc (Critical 80 / High 65 / Elevated 50 / Guarded 30), app's names. */
+/** threat-v2 bands (fixed, not percentiles): Severe 75 / High 55 / Elevated 40 / Guarded 25. */
 export function bandFor(score: number): CountryScore['level'] {
-  if (score >= 80) return 'Severe';
-  if (score >= 65) return 'High';
-  if (score >= 50) return 'Elevated';
-  if (score >= 30) return 'Guarded';
+  if (score >= 75) return 'Severe';
+  if (score >= 55) return 'High';
+  if (score >= 40) return 'Elevated';
+  if (score >= 25) return 'Guarded';
   return 'Stable';
 }
 
@@ -162,19 +190,6 @@ interface Story {
 // one blast; two floods a week apart stay two).
 const INCIDENT_GAP_MS = 72 * 3600000;
 const INCIDENT_SPAN_MS = 96 * 3600000; // an incident never spans more than 4 days from its first report
-const HAZARD_KINDS: [string, RegExp][] = [
-  ['quake', /earthquake|quake|tremor|aftershock|tsunami/i],
-  ['flood', /flood|landslide|mudslide|dam burst/i],
-  ['storm', /cyclone|hurricane|typhoon|storm|tornado|blizzard|avalanche/i],
-  ['fire', /wildfire|bushfire|forest fire|fire/i],
-  ['volcano', /volcan|eruption|erupts/i],
-  ['blast', /explosi|blast|gas leak|chemical leak/i],
-  ['disease', /epidemic|outbreak|cholera|ebola|mpox|dengue|pandemic|measles|virus|flu\b/i],
-  ['transport', /derail|train crash|plane crash|air crash|capsize|sank|shipwreck|bus crash/i],
-  ['collapse', /collapse|stampede|mine accident/i],
-  ['heat', /drought|heatwave|heat wave|famine/i],
-];
-const hazardKind = (title: string) => HAZARD_KINDS.find(([, re]) => re.test(title))?.[0] ?? 'other';
 
 function hazardIncidents(rows: EventRow[]): Map<string, string> {
   const byKind = new Map<string, EventRow[]>();
@@ -184,6 +199,8 @@ function hazardIncidents(rows: EventRow[]): Map<string, string> {
     // so they can't be trusted to merge one disaster. GDACS alerts keep their ids.
     if (r.channel !== 'hazard' || r.sourceType === 'gdacs') continue;
     const k = hazardKind(r.title);
+    // Unrecognised kinds share nothing but the word "hazard": keep them apart.
+    if (k === 'other') continue;
     (byKind.get(k) ?? byKind.set(k, []).get(k)!).push(r);
   }
   const out = new Map<string, string>(); // row id → incident key
@@ -227,44 +244,57 @@ function storiesOf(rows: EventRow[]): Story[] {
   return [...by.values()];
 }
 
-// Near-duplicate damping. Without DeepSeek event labels, title clustering
-// misses rewordings of one event ("Iran claims strike on US base in Kuwait",
-// "Iran claims missile and drone strike on US air base in Kuwait"). Flagged
-// stories in one channel within 48 h whose distinctive words overlap are one
-// group; its copies count ½, ¼ … of the strongest, so 34 copies weigh < 2.
+// Near-duplicate damping: one incident reported many ways counts about once.
+// Title clustering and DeepSeek event labels both miss rewordings ("Gunmen kill
+// at least 13 people in guerrilla-controlled region of Colombia", "Massacre at
+// a private party: 13 dead in Colombia"). Flagged stories in one channel within
+// 48 h are one incident when they state the same death toll (3 or more) and
+// share a distinctive word (or the toll is 10+ and they are within 24 h), or
+// share at least two distinctive words making up half of the shorter headline.
+// Compared with each member, not a growing union, so a war's distinct attacks
+// stay distinct. Copies count ½, ¼ … of the strongest, so 34 copies weigh < 2.
 const DUP_WINDOW_MS = 48 * 3600000;
-const DUP_THRESHOLD = 0.3;
+const DUP_OVERLAP = 0.5;
+const DUP_MIN_SHARED = 2;
+const DUP_MIN_TOLL = 3;
+const DUP_TOLL_ALONE = 10; // a toll this large, within 24 h, needs no shared word
+const DUP_TOLL_ALONE_MS = 24 * 3600000;
 const GENERIC = new Set(
   ('attack strike kill death dead toll injur wound drone missile rocket bomb blast explosion fire forc troop army ' +
     'military soldier civilian claim official govern minist president leader police protest clash war conflict ' +
-    'report say says new latest update').split(' '),
+    'report say says new latest update least people after amid over near more than' ).split(' ').filter(Boolean),
 );
+const stem = (w: string) => w.replace(/(?:ies)$/, 'y').replace(/(?<=[a-z]{3})(?:es|s)$/, '');
 function sigOf(title: string): Set<string> {
   let t = title;
   for (const m of tagMentions(title).reverse()) t = t.slice(0, m.index) + ' ' + t.slice(m.index + m.length);
   const out = new Set<string>();
-  for (const w of tokens(t)) if (![...GENERIC].some((g) => w.startsWith(g))) out.add(w);
+  for (const w of tokens(t)) if (![...GENERIC].some((g) => w.startsWith(g))) out.add(stem(w));
   return out;
 }
+type Sig = { sig: Set<string>; toll: number | null; ts: number };
+function sameIncident(a: Sig, b: Sig): boolean {
+  let shared = 0;
+  for (const w of a.sig) if (b.sig.has(w)) shared++;
+  if (a.toll != null && a.toll === b.toll && a.toll >= DUP_MIN_TOLL) {
+    if (shared >= 1) return true;
+    if (a.toll >= DUP_TOLL_ALONE && Math.abs(a.ts - b.ts) <= DUP_TOLL_ALONE_MS) return true;
+  }
+  return shared >= DUP_MIN_SHARED && shared / Math.min(a.sig.size, b.sig.size) >= DUP_OVERLAP;
+}
 function dampDuplicates(stories: Story[]): void {
-  const groups: { ch: Channel; ts: number; sig: Set<string>; members: Story[] }[] = [];
-  const flagged = stories.filter((s) => s.severity > 0 && !s.key.startsWith('hazard:') && !s.top.eventKey).sort((a, b) => a.ts - b.ts);
+  type M = Sig & { s: Story };
+  const groups: { ch: Channel; ts: number; members: M[] }[] = [];
+  const flagged = stories.filter((s) => s.severity > 0 && !s.key.startsWith('hazard:')).sort((a, b) => a.ts - b.ts);
   for (const s of flagged) {
-    const sig = sigOf(s.top.title);
-    const g = groups.find((g) => {
-      if (g.ch !== s.channel || s.ts - g.ts > DUP_WINDOW_MS || !sig.size) return false;
-      let shared = 0;
-      for (const w of sig) if (g.sig.has(w)) shared++;
-      return shared / (sig.size + g.sig.size - shared) >= DUP_THRESHOLD;
-    });
-    if (g) {
-      g.members.push(s);
-      for (const w of sig) g.sig.add(w);
-    } else groups.push({ ch: s.channel, ts: s.ts, sig, members: [s] });
+    const m: M = { s, sig: sigOf(s.top.title), toll: deathsIn(s.top.title), ts: s.ts };
+    const g = groups.find((g) => g.ch === s.channel && s.ts - g.ts <= DUP_WINDOW_MS && g.members.some((x) => sameIncident(x, m)));
+    if (g) g.members.push(m);
+    else groups.push({ ch: s.channel, ts: s.ts, members: [m] });
   }
   for (const g of groups) {
-    g.members.sort((a, b) => b.severity * b.reliability - a.severity * a.reliability);
-    g.members.forEach((s, i) => (s.mult = Math.pow(0.5, i)));
+    g.members.sort((a, b) => b.s.severity * b.s.reliability - a.s.severity * a.s.reliability);
+    g.members.forEach((m, i) => (m.s.mult = Math.pow(0.5, i)));
   }
 }
 
@@ -337,31 +367,64 @@ function scoreCountry(
       .map((s) => ({ title: s.top.title, url: s.top.url, source: s.top.source, ts: s.ts, severity: s.severity, rule: s.top.rule }));
 
   const channels: ChannelResult[] = [];
-  // Too little coverage to tell quiet from unseen: those channels are unknown.
+  // Too little coverage to tell quiet from unseen: news-derived parts are unknown (0 points).
   const thinCoverage = stories.length < MIN_COVERAGE;
+  const storyWord = (n: number) => `${n} ${n === 1 ? 'story' : 'stories'}`;
 
-  for (const ch of ['conflict', 'hazard', 'unrest'] as const) {
+  // ---- Fighting (sustained) and the last 24 h: conflict stories by volume.
+  const conflict = stories.filter((s) => s.channel === 'conflict');
+  const vol = conflict.reduce((a, s) => a + w(s) * decay(ageH(s), HALF_LIFE_SUSTAINED), 0);
+  const today = conflict.filter((s) => ageH(s) < 24).reduce((a, s) => a + w(s) * decay(ageH(s), HALF_LIFE_RECENT), 0);
+  const attacks = conflict.filter((s) => s.severity >= 2);
+  const credited = conflict.filter((s) => s.top.id.includes(':by:')).length;
+  const fightRaw = FIGHT_MAX * (1 - Math.exp(-vol / FIGHT_SCALE));
+  // Structural inputs first: verified violence corroborates news-only fighting.
+  const base = baselineFor(iso3);
+  const wgi = base.stability ? Math.max(0, Math.min(1, (0.6 - base.stability.pv) / 2.8)) : 0.5;
+  const rv = recentViolence(iso3, now);
+  const perMonth = rv ? (rv.located + ABROAD_CREDIT * rv.abroad) / 3 : (base.conflict?.deathsPerYear ?? 0) / 12;
+  const c = Math.max(0, Math.min(1, Math.log10(1 + perMonth) / Math.log10(1 + UCDP_FULL_PER_MONTH)));
+  const corroboration = CORROBORATION_MIN + (1 - CORROBORATION_MIN) * Math.min(1, c / CORROBORATION_FULL_C);
+  const fight = fightRaw * corroboration;
+  const recentPts = RECENT_MAX * (1 - Math.exp(-today / RECENT_SCALE));
+  const unknownConflict = thinCoverage && conflict.length === 0;
+  channels.push({
+    key: 'conflict',
+    value: unknownConflict ? null : Math.round((100 * fight) / FIGHT_MAX),
+    points: 0,
+    reading: unknownConflict ? 'unknown' : fight > 0 ? 'sustained' : 'quiet',
+    detail: unknownConflict
+      ? `Too little coverage to tell (${storyWord(stories.length)} in 7 days)`
+      : `${storyWord(conflict.length)} of fighting in 7 days (${attacks.length} direct attacks${credited ? `, ${credited} as the attacker` : ''}), weighted volume ${vol.toFixed(1)}` +
+        (corroboration < 1 ? `; ×${corroboration.toFixed(2)} until UCDP verifies violence here` : ''),
+    evidence: unknownConflict ? [] : evidenceFor('conflict'),
+  });
+  channels.push({
+    key: 'recent',
+    value: unknownConflict ? null : Math.round((100 * recentPts) / RECENT_MAX),
+    points: 0,
+    reading: unknownConflict ? 'unknown' : recentPts > 0 ? 'escalation' : 'quiet',
+    detail: unknownConflict ? 'Too little coverage to tell' : `Weighted fighting reports in the last 24 h: ${today.toFixed(1)}`,
+    evidence: [],
+  });
+
+  // ---- Hazards and unrest: readings 0–100 as in v1.1, scaled to points.
+  for (const ch of ['hazard', 'unrest'] as const) {
     const inCh = stories.filter((s) => s.channel === ch);
     const sustainedShare = inCh.reduce((a, s) => a + w(s) * decay(ageH(s), HALF_LIFE_SUSTAINED), 0) / denom;
     const sustained = 100 * (1 - Math.exp(-sustainedShare / SUSTAINED_SCALE));
-    const today = inCh.filter((s) => ageH(s) < 24).reduce((a, s) => a + w(s) * decay(ageH(s), HALF_LIFE_RECENT), 0);
+    const todayCh = inCh.filter((s) => ageH(s) < 24).reduce((a, s) => a + w(s) * decay(ageH(s), HALF_LIFE_RECENT), 0);
     const med = dailyOf((d) => d.get(ch)?.weight ?? 0);
-    const escalation = med == null ? null : escalationReading(today, med);
-    // Volume reading (conflict and unrest): a war stays high even when it is a
-    // small share of a big news flow. Hazards use share only — one disaster
-    // draws many stories.
-    const vol = inCh.reduce((a, s) => a + w(s) * decay(ageH(s), HALF_LIFE_SUSTAINED), 0);
-    const volume = ch === 'hazard' ? 0 : 100 * (1 - Math.exp(-vol / VOLUME_SCALE));
+    const escalation = med == null ? null : escalationReading(todayCh, med);
+    const volCh = inCh.reduce((a, s) => a + w(s) * decay(ageH(s), HALF_LIFE_SUSTAINED), 0);
+    const volume = ch === 'hazard' ? 0 : 100 * (1 - Math.exp(-volCh / VOLUME_SCALE));
     const steady = Math.max(sustained, volume);
-
     let value = Math.max(steady, escalation ?? 0);
     let reading: ChannelResult['reading'] =
       value === 0 ? 'quiet' : escalation != null && escalation >= steady ? 'escalation' : 'sustained';
     let detail =
-      `${inCh.length} ${ch === 'hazard' ? 'incident' : 'stor'}${inCh.length === 1 ? (ch === 'hazard' ? '' : 'y') : ch === 'hazard' ? 's' : 'ies'} in 7 days, ${Math.round(sustainedShare * 100)}% of weighted coverage` +
-      (ch === 'hazard' ? '' : `, volume ${vol.toFixed(1)}`) +
-      (med == null ? '; no history yet for an escalation reading' : `; last 24 h ${today.toFixed(1)} vs usual ${med.toFixed(1)}`);
-
+      `${inCh.length} ${ch === 'hazard' ? (inCh.length === 1 ? 'incident' : 'incidents') : inCh.length === 1 ? 'story' : 'stories'} in 7 days, ${Math.round(sustainedShare * 100)}% of weighted coverage` +
+      (med == null ? '' : `; last 24 h ${todayCh.toFixed(1)} vs usual ${med.toFixed(1)}`);
     if (ch === 'hazard') {
       const alert = activeAlert(iso3);
       if (alert) {
@@ -379,16 +442,16 @@ function scoreCountry(
       value: unknown ? null : Math.round(value * 10) / 10,
       points: 0,
       reading: unknown ? 'unknown' : reading,
-      detail: unknown ? `Too little coverage to tell (${stories.length} ${stories.length === 1 ? 'story' : 'stories'} in 7 days)` : detail,
+      detail: unknown ? `Too little coverage to tell (${storyWord(stories.length)} in 7 days)` : detail,
       evidence: unknown ? [] : evidenceFor(ch),
     });
   }
 
-  // News: a surge of attention, any topic, against the country's usual volume.
+  // ---- News surge: attention against the country's usual volume.
   {
-    const today = stories.filter((s) => ageH(s) < 24).reduce((a, s) => a + s.reliability, 0);
+    const todayAll = stories.filter((s) => ageH(s) < 24).reduce((a, s) => a + s.reliability, 0);
     const med = dailyOf((d) => [...d.values()].reduce((a, v) => a + v.stories, 0));
-    const value = med == null || thinCoverage ? null : escalationReading(today, med);
+    const value = med == null || thinCoverage ? null : escalationReading(todayAll, med);
     channels.push({
       key: 'news',
       value: value == null ? null : Math.round(value * 10) / 10,
@@ -397,52 +460,120 @@ function scoreCountry(
       detail:
         value == null
           ? `Needs ${MIN_HISTORY_DAYS} days of history (has ${historyDays})`
-          : `${today.toFixed(1)} weighted stories in 24 h vs usual ${med!.toFixed(1)}`,
+          : `${todayAll.toFixed(1)} weighted stories in 24 h vs usual ${med!.toFixed(1)}`,
       evidence: [],
     });
   }
 
-  // Combine. An unknown channel is not dropped (that let one known channel
-  // carry the whole live score): it counts at its expected value — the
-  // country's baseline for conflict, hazard and unrest, no surge for news —
-  // and confidence says it is unknown.
-  const base = baselineFor(iso3);
-  const known = channels.filter((c) => c.value != null);
-  const valueOf = (c: ChannelResult) => c.value ?? (c.key === 'news' ? 0 : PRIOR * base.value);
-  const parts = channels.map((c) => LIVE_WEIGHTS[c.key] * valueOf(c));
-  const mean = parts.reduce((a, b) => a + b, 0);
-  const floors = channels.map((c) =>
-    c.value == null ? 0 : (c.key === 'hazard' && c.reading === 'official alert' ? FLOOR_OFFICIAL : FLOOR[c.key]) * c.value,
-  );
-  const lifted = Math.max(0, ...floors);
-  const live = Math.max(mean, lifted);
-  // Each channel gets its weighted share; when a channel's floor wins, the lift
-  // above the mean is credited to that channel, so its points show why.
-  // Ties for the winning floor share the lift equally.
-  const lifters = live > mean ? floors.map((f, i) => (f === lifted ? i : -1)).filter((i) => i >= 0) : [];
-  const raw = [
-    B_WEIGHT * base.value,
-    ...parts.map((p, i) => L_WEIGHT * (p + (lifters.includes(i) ? (live - mean) / lifters.length : 0))),
-  ];
-  const [bPoints, ...chPoints] = apportion(raw);
-  channels.forEach((c, i) => {
-    c.points = chPoints[i];
-    if (c.value == null) c.detail += c.key === 'news' ? ' — counted as no surge' : ` — counted at ${Math.round(PRIOR * base.value)} (half the country's baseline)`;
+  // ---- De-escalation: ceasefire / truce / withdrawal reporting, only with fighting.
+  const deescStories = stories.filter((s) => s.channel === 'deescalation');
+  const de = deescStories.reduce((a, s) => a + s.reliability * s.mult * decay(ageH(s), HALF_LIFE_SUSTAINED), 0);
+  const deesc = fight > 0 ? -DEESC_MAX * (1 - Math.exp(-de / DEESC_SCALE)) : 0;
+  channels.push({
+    key: 'deesc',
+    value: Math.round((100 * -deesc) / DEESC_MAX),
+    points: 0,
+    reading: deesc < 0 ? 'sustained' : 'quiet',
+    detail: deescStories.length
+      ? `${storyWord(deescStories.length)} of ceasefires or talks in 7 days${fight > 0 ? '' : ' (no fighting to offset)'}`
+      : 'No ceasefire or truce reporting in 7 days',
+    evidence: stories
+      .filter((s) => s.channel === 'deescalation')
+      .sort((a, b) => b.ts - a.ts)
+      .slice(0, 3)
+      .map((s) => ({ title: s.top.title, url: s.top.url, source: s.top.source, ts: s.ts, severity: s.severity, rule: s.top.rule })),
   });
-  const score = Math.max(0, Math.min(100, bPoints + channels.reduce((a, c) => a + c.points, 0)));
 
-  // Confidence: history, independent source types, freshness, known channels.
+  // ---- Structural: World Bank stability + UCDP verified deaths (latest 90 days).
+  const structural = STRUCT_MIN + STRUCT_WGI * wgi + STRUCT_UCDP * c;
+
+  // ---- Sum the parts; cap at 100 by scaling the news-derived positive parts.
+  const pts: Record<LiveChannel, number> = {
+    conflict: unknownConflict ? 0 : fight,
+    recent: unknownConflict ? 0 : recentPts,
+    hazard: HAZARD_PTS * (channels.find((x) => x.key === 'hazard')!.value ?? 0),
+    unrest: UNREST_PTS * (channels.find((x) => x.key === 'unrest')!.value ?? 0),
+    news: NEWS_PTS * (channels.find((x) => x.key === 'news')!.value ?? 0),
+    deesc,
+    floor: 0,
+  };
+  const positive = ['conflict', 'recent', 'hazard', 'unrest', 'news'] as const;
+  let subtotal = structural + Object.values(pts).reduce((a, b) => a + b, 0);
+  let capped = false;
+  let gated = false;
+  if (subtotal > 100) {
+    const room = 100 - structural - deesc; // what the positive parts may add up to
+    const pos = positive.reduce((a, k) => a + pts[k], 0);
+    for (const k of positive) pts[k] = (pts[k] * room) / pos;
+    subtotal = 100;
+    capped = true;
+  }
+
+  // ---- UCDP war floor: verified state-based violence plus a direct attack this week.
+  const days = rv ? (Date.parse(`${rv.to}T00:00:00Z`) - Date.parse(`${rv.from}T00:00:00Z`)) / 86400000 + 1 : 90;
+  const statePerYear = rv ? (rv.stateBased * 365) / days : 0;
+  const locatedPerYear = rv ? (rv.located * 365) / days : 0;
+  let floor = 0;
+  let floorWhy = '';
+  if (attacks.length > 0 && statePerYear >= WAR_DEATHS) {
+    floor = WAR_FLOOR_MIN + (WAR_FLOOR_MAX - WAR_FLOOR_MIN) * Math.min(1, Math.log10(statePerYear / WAR_DEATHS) / Math.log10(WAR_FLOOR_TOP / WAR_DEATHS));
+    floorWhy = `UCDP war: ≈ ${Math.round(statePerYear).toLocaleString('en')} state-based deaths/yr (${rv!.from} – ${rv!.to}) and ${attacks.length} direct-attack ${attacks.length === 1 ? 'report' : 'reports'} this week → at least ${Math.round(floor)}`;
+  } else if (attacks.length > 0 && locatedPerYear >= ACTIVE_DEATHS) {
+    floor = ACTIVE_FLOOR;
+    floorWhy = `UCDP active conflict: ≈ ${Math.round(locatedPerYear).toLocaleString('en')} deaths/yr in the country and a direct attack this week → at least ${floor}`;
+  }
+  // Severe needs verified war: otherwise trim the news-derived parts to 74.
+  if (statePerYear < WAR_DEATHS && subtotal > SEVERE_GATE) {
+    const room = SEVERE_GATE - structural - pts.deesc;
+    const pos = positive.reduce((a, k) => a + pts[k], 0);
+    if (pos > 0 && room >= 0) for (const k of positive) pts[k] = (pts[k] * room) / pos;
+    subtotal = structural + Object.values(pts).reduce((a, b) => a + b, 0);
+    gated = true;
+  }
+  if (floor > subtotal) pts.floor = floor - subtotal;
+  channels.push({
+    key: 'floor',
+    value: floor ? Math.round(floor) : 0,
+    points: 0,
+    reading: floor ? (statePerYear >= WAR_DEATHS ? 'ucdp war' : 'ucdp active') : 'quiet',
+    detail: floor
+      ? pts.floor > 0
+        ? `${floorWhy}; lifts the score by the difference`
+        : `${floorWhy}; already reached without it`
+      : attacks.length === 0 && statePerYear >= WAR_DEATHS
+        ? 'UCDP shows war-level violence, but no direct-attack report this week: no floor'
+        : 'No UCDP war floor',
+    evidence: [],
+  });
+  if (capped) channels.find((x) => x.key === 'conflict')!.detail += ' (scaled to keep the total at 100)';
+  if (gated)
+    channels.find((x) => x.key === 'conflict')!.detail += ` (scaled to stop at ${SEVERE_GATE}: Severe needs UCDP war-level violence)`;
+
+  const order: LiveChannel[] = ['conflict', 'recent', 'hazard', 'unrest', 'news', 'deesc', 'floor'];
+  const [bPoints, ...chPoints] = apportion([structural, ...order.map((k) => pts[k])]);
+  order.forEach((k, i) => (channels.find((x) => x.key === k)!.points = chPoints[i]));
+  channels.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+  const score = Math.max(0, Math.min(100, bPoints + chPoints.reduce((a, b) => a + b, 0)));
+  const known = channels.filter((x) => x.value != null);
+
+  // Confidence: history, independent source types, freshness, known channels, UCDP window.
   const types = new Set(stories.flatMap((s) => [...s.sourceTypes]));
   const swept = lastSweptFor(iso3);
   const fresh = swept == null ? 0 : now - swept < 3 * 3600000 ? 1 : now - swept < 12 * 3600000 ? 0.5 : 0;
   const notes: string[] = [];
-  if (historyDays < 14) notes.push(`${historyDays} of 14 days of history`);
+  if (historyDays < 14) notes.push(`${historyDays} of 14 days of news history`);
   if (types.size < 2) notes.push(types.size ? `one source type (${[...types][0]})` : 'no sources yet');
   if (fresh < 1) notes.push(swept == null ? 'news not fetched yet' : 'news more than 3 h old');
-  if (known.length < channels.length) notes.push(`${channels.length - known.length} channel(s) unknown`);
-  if (base.estimated) notes.push('baseline estimated (no World Bank figure)');
+  if (known.length < channels.length) notes.push(`${channels.length - known.length} part(s) unknown`);
+  if (base.estimated) notes.push('no World Bank stability figure (median used)');
+  if (!rv) notes.push('no recent UCDP window (annual history used)');
   const conf = Math.round(
-    100 * (0.35 * Math.min(1, historyDays / 14) + 0.25 * Math.min(1, types.size / 2) + 0.25 * fresh + 0.15 * (known.length / channels.length)),
+    100 *
+      (0.3 * Math.min(1, historyDays / 14) +
+        0.2 * Math.min(1, types.size / 2) +
+        0.2 * fresh +
+        0.15 * (known.length / channels.length) +
+        0.15 * (rv ? 1 : base.conflict ? 0.5 : 0)),
   );
 
   const shares = Object.fromEntries(
@@ -461,19 +592,22 @@ function scoreCountry(
       methodVersion: METHOD_VERSION,
       asOf: now,
       baseline: {
-        value: Math.round(base.value),
+        value: Math.round((100 * (structural - STRUCT_MIN)) / (STRUCT_WGI + STRUCT_UCDP)),
         points: bPoints,
         source: [
           base.stability
-            ? `Stability ${Math.round(base.stability.value)} (World Bank ${base.stability.year}, ${base.stability.pv.toFixed(2)})`
-            : 'Stability unknown (no World Bank figure; global median)',
-          base.conflict
-            ? `past conflict ${Math.round(base.conflict.value)} (UCDP ≈ ${base.conflict.deathsPerYear.toLocaleString('en')} deaths/yr)`
-            : 'past conflict unknown (UCDP unavailable)',
+            ? `Stability ${Math.round(100 * wgi)} (World Bank ${base.stability.year}, ${base.stability.pv.toFixed(2)})`
+            : 'Stability unknown (no World Bank figure; median used)',
+          rv
+            ? `armed violence ≈ ${Math.round(perMonth).toLocaleString('en')} deaths/month (UCDP ${rv.from} – ${rv.to}: ${rv.located.toLocaleString('en')} in the country${rv.abroad ? `, ${rv.abroad.toLocaleString('en')} where its government fought abroad` : ''})`
+            : base.conflict
+              ? `armed violence ≈ ${Math.round(perMonth).toLocaleString('en')} deaths/month (UCDP yearly ≈ ${base.conflict.deathsPerYear.toLocaleString('en')})`
+              : 'armed violence unknown (UCDP unavailable)',
         ].join(' · '),
         estimated: base.estimated,
         stability: base.stability,
         conflict: base.conflict,
+        recent: rv ? { ...rv, perMonth: Math.round(perMonth) } : null,
       },
       channels,
       confidence: { value: conf, label: conf >= 70 ? 'High' : conf >= 45 ? 'Medium' : 'Low', notes },
@@ -481,6 +615,15 @@ function scoreCountry(
       stories7d: stories.length,
     },
   };
+}
+
+/** The latest UCDP 90-day window for a country, or null when missing or stale. */
+function recentViolence(iso3: string, now: number): RecentViolence | null {
+  const h = historyFor(iso3);
+  const r = h?.recent;
+  if (!r) return null;
+  if (now - Date.parse(`${r.to}T00:00:00Z`) > UCDP_STALE_DAYS * 86400000) return null;
+  return r;
 }
 
 // ---- all countries ---------------------------------------------------------------
@@ -506,6 +649,22 @@ export async function runScoring(reason: string): Promise<void> {
       const c = classifyText(r.title);
       recent.push({ ...r, channel: c.channel, severity: c.severity, rule: c.rule });
     }
+    // Belligerent credit: a direct attack also counts for the country that
+    // carried it out ("Israeli strikes on Gaza" → Israel), at reduced weight.
+    // Same story id per attacker, so copies stored under several countries merge.
+    const tracked = new Set(TRACKED.map((t) => t.iso3));
+    const credit: EventRow[] = [];
+    const creditedKey = new Set<string>();
+    for (const r of recent) {
+      if (r.channel !== 'conflict' || r.severity < 2 || r.sourceType === 'gdacs') continue;
+      for (const actor of actorsOf(r.title)) {
+        const k = `${actor}|${r.eventKey ?? r.clusterId}`;
+        if (actor === r.iso3 || !tracked.has(actor) || creditedKey.has(k)) continue;
+        creditedKey.add(k);
+        credit.push({ ...r, id: `${r.id}:by:${actor}`, iso3: actor, reliability: r.reliability * ABROAD_CREDIT, rule: `${r.rule}+actor` });
+      }
+    }
+    recent.push(...credit);
     const todayStart = Date.parse(new Date(now).toISOString().slice(0, 10));
     const daily: DailyRow[] = await events().daily(todayStart - 29 * 86400000, todayStart);
     const rowsBy = new Map<string, EventRow[]>();

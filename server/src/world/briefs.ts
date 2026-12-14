@@ -21,6 +21,8 @@ export interface WorldBrief {
   watch: { iso3: string; country: string; reason: string }[];
   generatedAt: number;
   lang: Lang;
+  /** World tension when the brief was written, so the UI can show it beside the live value. */
+  tension?: { score: number; label: string };
 }
 
 export interface CountryBrief {
@@ -109,10 +111,25 @@ async function generateWorld(lang: Lang): Promise<WorldBrief | null> {
       })),
     generatedAt: Date.now(),
     lang,
+    tension: { score: t.score, label: t.label },
   };
 }
 
+// Rewrite early when the picture has moved: world tension changed level or by
+// 10+ points since the brief was written (at most every 30 min).
+const SHIFT_POINTS = 10;
+const MIN_REWRITE_MS = 30 * 60 * 1000;
+function shifted(b: WorldBrief): boolean {
+  if (Date.now() - b.generatedAt < MIN_REWRITE_MS) return false;
+  if (!b.tension) return true; // written before tension was recorded
+  const now = worldTension();
+  if (now.coverage.swept < 30) return false;
+  return now.label !== b.tension.label || Math.abs(now.score - b.tension.score) >= SHIFT_POINTS;
+}
+
 const inflight = new Map<string, Promise<unknown>>();
+const lastAttempt = new Map<string, number>();
+const RETRY_MS = 10 * 60 * 1000;
 function once<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const p = inflight.get(key) as Promise<T> | undefined;
   if (p) return p;
@@ -125,13 +142,17 @@ function once<T>(key: string, fn: () => Promise<T>): Promise<T> {
 export async function getWorldBrief(lang: Lang): Promise<{ brief: WorldBrief | null; generating: boolean }> {
   const key = `brief:world:${lang}`;
   const have = await kvGet<WorldBrief>(key);
-  const fresh = have && Date.now() - have.value.generatedAt < TTL_MS;
-  if (!fresh && llmEnabled()) {
+  const fresh = have && Date.now() - have.value.generatedAt < TTL_MS && !shifted(have.value);
+  // At most one attempt per key every 10 minutes, so a failing generation
+  // isn't retried on every request.
+  const recentTry = Date.now() - (lastAttempt.get(key) ?? 0) < RETRY_MS;
+  if (!fresh && llmEnabled() && !recentTry && !inflight.has(key)) {
+    lastAttempt.set(key, Date.now());
     void once(key, async () => {
       const b = await generateWorld(lang);
       if (b) await kvSet(key, b);
       return b;
-    });
+    }).catch((e) => console.warn('[briefs] world brief failed:', e?.message ?? e));
   }
   return { brief: have?.value ?? null, generating: inflight.has(key) };
 }
@@ -139,7 +160,7 @@ export async function getWorldBrief(lang: Lang): Promise<{ brief: WorldBrief | n
 export function startBriefs(): void {
   // English world brief: as soon as the hotspot pass is swept (or right away when
   // a restored sweep already covers enough countries), then checked every 30 min
-  // and regenerated when older than 6h.
+  // and regenerated when older than 6h or when world tension has shifted.
   const tick = () => getWorldBrief('en').catch(() => {});
   onHotspotPass(tick);
   setTimeout(tick, 10 * 1000);

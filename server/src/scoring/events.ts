@@ -8,6 +8,7 @@ import pg from 'pg';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Channel, Facts } from './rules';
+import { hazardKindSql, historyKey } from './hazardKinds';
 
 export type SourceType = 'publisher' | 'gnews' | 'gdacs';
 
@@ -153,16 +154,33 @@ class PgEvents implements Backend {
     }));
   }
   async daily(fromMs: number, toMs: number): Promise<DailyRow[]> {
-    // One row per story (iso3 + cluster) before summing, so repeats count once.
-    const res = await this.pool.query(
-      `SELECT iso3, channel, to_char(day, 'YYYY-MM-DD') AS day, SUM(w)::float AS weight, COUNT(*)::int AS stories FROM (
+    // One row per story before summing, so repeats count once. News-reported
+    // hazards of a known kind count once per country, kind and day (see
+    // hazardKinds.historyKey), matching how the scorer groups incidents.
+    const kind = hazardKindSql('title');
+    const grouped = `SELECT iso3, channel, to_char(day, 'YYYY-MM-DD') AS day, SUM(w)::float AS weight, COUNT(*)::int AS stories FROM (
+         SELECT DISTINCT ON (iso3, gkey) iso3, channel, day, w FROM (
+           SELECT iso3, channel, date_trunc('day', ts AT TIME ZONE 'UTC') AS day, severity / 3.0 * reliability AS w, severity, reliability,
+                  CASE WHEN channel = 'hazard' AND source_type <> 'gdacs' AND (${kind}) <> 'other'
+                       THEN 'hz:' || (${kind}) || ':' || to_char(ts AT TIME ZONE 'UTC', 'YYYY-MM-DD')
+                       ELSE COALESCE(event_key, cluster_id) END AS gkey
+             FROM events WHERE ts >= $1 AND ts < $2
+         ) g
+         ORDER BY iso3, gkey, severity DESC, reliability DESC
+       ) s GROUP BY iso3, channel, day`;
+    // Previous query (no hazard grouping), kept as a fallback so a query error
+    // can never stop scoring.
+    const plain = `SELECT iso3, channel, to_char(day, 'YYYY-MM-DD') AS day, SUM(w)::float AS weight, COUNT(*)::int AS stories FROM (
          SELECT DISTINCT ON (iso3, COALESCE(event_key, cluster_id))
-                iso3, channel, date_trunc('day', ts) AS day, severity / 3.0 * reliability AS w
+                iso3, channel, date_trunc('day', ts AT TIME ZONE 'UTC') AS day, severity / 3.0 * reliability AS w
            FROM events WHERE ts >= $1 AND ts < $2
           ORDER BY iso3, COALESCE(event_key, cluster_id), severity DESC, reliability DESC
-       ) s GROUP BY iso3, channel, day`,
-      [new Date(fromMs), new Date(toMs)],
-    );
+       ) s GROUP BY iso3, channel, day`;
+    const params = [new Date(fromMs), new Date(toMs)];
+    const res = await this.pool.query(grouped, params).catch((e) => {
+      console.warn('[events] grouped daily history failed, using plain query:', e?.message ?? e);
+      return this.pool.query(plain, params);
+    });
     return res.rows.map((r) => ({ iso3: r.iso3, channel: r.channel, day: r.day, weight: Number(r.weight), stories: Number(r.stories) }));
   }
   async firstSeen(): Promise<number | null> {
@@ -274,7 +292,7 @@ class MemEvents implements Backend {
     const best = new Map<string, EventRow>();
     for (const r of this.rows.values()) {
       if (r.ts < fromMs || r.ts >= toMs) continue;
-      const k = `${r.iso3}|${r.eventKey ?? r.clusterId}`;
+      const k = historyKey(r);
       const b = best.get(k);
       if (!b || r.severity > b.severity || (r.severity === b.severity && r.reliability > b.reliability)) best.set(k, r);
     }

@@ -65,59 +65,59 @@ it re-fetches). It **publishes real headlines immediately**, then upgrades them 
 the background. The frontend loads it via `DataProvider` (polling every 90s) and **falls back to the
 static fixtures** if the feed is empty or unreachable, so the UI is never blank.
 
-## Country threat score (method `threat-v1.1`)
+## Country threat score (method `threat-v2`)
 
-Built from the threat score design (Dec 2026), phases 1–3, in `server/src/scoring/`.
+Built from the threat score design (Dec 2026), in `server/src/scoring/`. v2 replaces v1.1's weighted
+average after a root-cause review: v1.1 used verified violence only in its baseline (≈14% of the
+score), averaged quiet channels into wars, measured fighting as a share of all coverage (so
+diplomacy-heavy coverage diluted wars) and credited attacks only to the country hit. Ukraine scored
+48 with 6,195 UCDP-verified deaths in a month; Israel 29. The additive structure follows
+[axonia.us](https://axonia.us/docs), with UCDP data in place of its hand-curated conflict list.
 
 - **Events table** (`events.ts`) — every source writes events (time, country, source, reliability,
   channel, severity 0–3, story cluster, evidence URL); the scorer reads only from it. Postgres on
   Railway, in memory for local dev. Kept 35 days.
 - **Pipeline** (`pipeline.ts`) — de-duplicates syndicated copies by title similarity (`cluster.ts`),
-  attributes each story to the country where it happened or that was targeted, not the dateline
-  (`attribution.ts`), and classifies it by fixed rules (`rules.ts`): conflict needs an action plus a
-  weapon or armed actor; negations, threats, forecasts, history and fiction count as information.
+  attributes each story to the country where it happened or that was targeted (`attribution.ts`),
+  and classifies it by fixed rules (`rules.ts`): conflict needs an action plus a weapon or armed
+  actor; negations, threats, forecasts, history and fiction count as information.
 - **Fact extraction** (`extract.ts`) — DeepSeek reads each rule-flagged story once and extracts facts
-  only (kind of event, deaths stated, hypothetical/denied, where, and a label naming the real-world
-  event so 40 outlets on one story count once). Rules turn those facts into channel and severity;
-  the model never sets a number.
-- **History** — each country's daily totals per channel come from the stored events, so its "usual
-  day" is learned from the app's own data. Only whole days the collector was running count:
-  back-dated articles found later would otherwise make the usual day look empty (escalation
-  readings need 5 such days; confidence counts up to 14).
-- **Score** (`scorer.ts`, every 15 min and after the first hotspot sweep) —
-  `0.35 × baseline + 0.65 × live`, where live is the larger of the weighted mean
-  (conflict 0.40, hazards 0.20, unrest 0.20, news surge 0.20) and a floor from the strongest channel
-  (85% of conflict or of a GDACS-alert hazard, 60% of unrest, 50% of a news-reported hazard; a news
-  surge sets no floor). Each channel takes the largest of an escalation reading (last 24 h vs the
-  country's own median day), a sustained reading (7-day severity-weighted share of its stories) and,
-  for conflict and unrest, a volume reading (so a war stays high inside a large news flow). Merged
-  reports age from the newest one; news-reported hazards of one kind in one country count as one
-  incident. A country with fewer than 6 stories in 7 days has its empty channels marked unknown, not
-  calm: they count at 60% of the baseline (news at no surge) and confidence drops. Headline-only
-  stories are re-read with the current rules at every run. Bands: Severe 80, High 65,
-  Elevated 50, Guarded 30, else Stable. The country panel's Situation tab shows the breakdown (the
-  points add up to the score), the stories behind each channel, confidence and the time. Every run
-  is saved to `score_snapshots` (14 days).
-- **Baseline** (`baseline.ts`) — 0.6 × long-term stability (World Bank WGI) + 0.4 × past conflict
-  (UCDP, below). Live news and hazard feeds stay the current signal; the baseline is the slow part.
-- **Departures from the design doc**: the strongest-channel floor (a war or a Red-alert disaster can
-  reach High on its own; v1.1 limits it by channel after one news-reported blast lifted Serbia to High); a hazards channel; history from the app's own events instead of a GDELT
-  backfill; past conflict from UCDP verified deaths instead of GDELT news volume.
-- **Sources added**
-  - *GDACS* (European Commission JRC / UN OCHA, `gdacs.ts`) — earthquake, cyclone, flood, volcano,
-    drought and wildfire alerts per country, every 30 min, no key. Its terms page is a disclaimer only:
-    no licence, attribution or rate limit is stated; credited as GDACS. Green earthquakes/wildfires are
-    not counted; droughts count as minor stories (they are months-long and continent-wide).
-  - *World Bank WGI Political Stability* (`GOV_WGI_PV.EST`, `baseline.ts`) — long-term stability,
-    yearly, CC BY 4.0.
-  - *UCDP* (Uppsala Conflict Data Program, `ucdp.ts`) — verified organized-violence deaths per country:
-    the Organized Violence country-year dataset for the two previous years (final) plus the Candidate
-    GED monthly event files for this year (preliminary), weighted 0.1 / 0.3 / 0.6 and scored on a log
-    scale. Bulk downloads, no key (UCDP's API needs a token); CC BY 4.0, cite UCDP. UCDP codes Gaza
-    and the West Bank under Israel: this year's events are split by location, earlier years by this
-    year's share (approximation). Rebuilt weekly.
-- **Not yet (phase 4+)**: military aircraft and ships, cyber, Telegram corroboration, de-escalation
-  term, score smoothing, the global index.
+  only (kind of event, deaths stated, hypothetical/denied, where, an event label). Rules turn those
+  facts into channel and severity; the model never sets a number.
+- **Score** (`scorer.ts`, every 15 min) — parts are **added**, and the breakdown adds up exactly:
+  - *Structural risk* (3–58) = 3 + 15 × World Bank political stability + 40 × UCDP verified deaths per
+    month over the latest 90 days of candidate events (log scale, 1,500/month = full). Deaths count
+    where they happened, plus 0.6 × deaths in other countries' events where the country's government
+    fought (Russia for Ukraine, Israel for Gaza).
+  - *Fighting, 7 days* (0–25) — volume of conflict stories (severity × reliability × duplicate
+    damping × 3-day half-life), not their share of coverage. A direct attack also counts for the
+    attacker at 0.6 ("Israeli strikes on Gaza" → Israel). News-only fighting counts half until UCDP
+    verifies violence in the country. Several reports of one incident within 48 h (same death toll,
+    or the same distinctive words) count about once.
+  - *Fighting, last 24 h* (0–10), *Hazards* (0–15, news incidents and GDACS alerts), *Unrest*
+    (0–10), *News surge* (0–5, needs 5 days of history).
+  - Verified deaths (up to 40) outweigh headline volume (up to 35): English-language coverage is
+    uneven (Colombia or Kuwait get far more wire copies than Ethiopia or Burkina Faso).
+  - *Ceasefires & talks* (down to −6) — truce, ceasefire and talks reporting, only where there is fighting.
+  - *UCDP war floor* — state-based deaths (located + abroad) annualised from the 90-day window of at
+    least 1,000/yr (UCDP's war threshold) plus a direct-attack report this week lift the score to at
+    least 55, rising on a log scale to 85 at 30,000/yr; at least 100 deaths/yr in the country plus
+    an attack report → at least 30. *Severe* is reserved for UCDP war-level violence: otherwise the
+    news-derived parts are scaled to stop at 74.
+  - Bands (fixed): Severe 75, High 55, Elevated 40, Guarded 25, else Stable. Every run is saved to
+    `score_snapshots` (14 days, filtered by method version).
+- **Sources**
+  - *GDACS* (European Commission JRC / UN OCHA, `gdacs.ts`) — disaster alerts per country, every
+    30 min, no key. No licence stated (disclaimer only); credited as GDACS.
+  - *World Bank WGI Political Stability* (`GOV_WGI_PV.EST`, `baseline.ts`) — yearly, CC BY 4.0.
+  - *UCDP* (Uppsala Conflict Data Program, `ucdp.ts`) — the Organized Violence country-year dataset
+    (two previous years, final) and the Candidate GED monthly event files (this year, preliminary,
+    1–2 months behind), including violence type and the governments on each side. Bulk downloads, no
+    key (UCDP's API needs a token); CC BY 4.0, cite UCDP. Gaza and West Bank events are moved from
+    Israel to Palestine by location. A 90-day window ending more than 150 days ago is treated as
+    missing (annual history is used). Rebuilt weekly.
+- **Not yet**: military aircraft and ships, cyber, Telegram corroboration, score smoothing, the
+  global index.
 
 ## Abu Dhabi Global Intelligence Platform
 

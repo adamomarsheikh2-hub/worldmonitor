@@ -33,7 +33,7 @@ import { predictPolicyPassage, type PolicyPassage } from './lib/predict';
 import type { CountryData, EconStats, NewsItem } from './types';
 import { onWake, whileActive } from './activity';
 import { BY_ISO3 } from './world/countryIndex';
-import { tagCountries } from './world/geotag';
+import { isActorAlias, tagCountries, tagMentions } from './world/geotag';
 import { kvGet, kvSet } from './world/persist';
 import { ingestItems, pipelineStatus } from './scoring/pipeline';
 import { extractStatus } from './scoring/extract';
@@ -414,12 +414,25 @@ interface CountryResult {
 
 async function ingestCountry(c: (typeof COUNTRIES)[number], now: number): Promise<CountryResult> {
   // --- News (scored) ---
-  let scoredAll: NewsItem[] = [];
+  let scoredAll: NewsItem[] = []; // items about this country (WFVI, dossier)
+  let elsewhere: NewsItem[] = []; // search hits whose headline is about another country
   try {
     const raw = (await fetchNews(c.query)).filter((a) => !isJunkHeadline(a.title, a.source));
     // Fresh items first (see MAX_AGE_MS), then by score, so stale items don't take the country's slots.
     const fresh = (n: NewsItem) => (Date.now() - (n.publishedMs ?? 0) <= MAX_AGE_MS ? 1 : 0);
-    scoredAll = raw.map((a) => scoreArticle(a, c.name)).sort((a, b) => fresh(b) - fresh(a) || b.score - a.score);
+    // A country search also returns stories about other countries ("Ho Chi Minh
+    // City FDI" for Switzerland). A headline is filed under the country it
+    // names first (its lead; people and organisations like "Trump" don't count),
+    // and kept out of this country's WFVI and dossier when that is another
+    // country; headlines naming no place stay here.
+    for (const a of raw) {
+      const lead = tagMentions(a.title).find((m) => !isActorAlias(a.title.slice(m.index, m.index + m.length)));
+      const home = lead?.iso3 ?? c.iso3;
+      if (home === c.iso3) scoredAll.push(scoreArticle(a, c.name));
+      else elsewhere.push(scoreArticle(a, CONFIG_NAME.get(home) ?? BY_ISO3[home]?.name ?? 'World'));
+    }
+    scoredAll.sort((a, b) => fresh(b) - fresh(a) || b.score - a.score);
+    elsewhere.sort((a, b) => fresh(b) - fresh(a) || b.score - a.score);
   } catch (err) {
     console.error(`[ingest] news failed for ${c.name}`, err);
   }
@@ -458,7 +471,7 @@ async function ingestCountry(c: (typeof COUNTRIES)[number], now: number): Promis
   }
 
   return {
-    news: scoredAll.slice(0, PER_COUNTRY),
+    news: [...scoredAll.slice(0, PER_COUNTRY), ...elsewhere.slice(0, 4)],
     wfvi,
     policyEvents,
     dossier,

@@ -33,7 +33,25 @@ const EXTRA: Record<string, string[]> = {
   SDN: ['Khartoum', 'RSF', 'Sudanese'],
   SAU: ['Riyadh', 'Saudi'],
   ARE: ['UAE', 'Abu Dhabi', 'Dubai', 'Emirati'],
+  VNM: ['Vietnamese', 'Hanoi', 'Ho Chi Minh City'],
+  NGA: ['Nigerian', 'Lagos', 'Abuja', 'Benin City'],
 };
+
+// People and organisations stand for a country in a headline but don't make
+// it the story's lead country ("Trump praises Kazakhstan deal" is about Kazakhstan).
+const ACTOR_ALIASES = new Set(
+  ['Trump', 'White House', 'Pentagon', 'Kremlin', 'Putin', 'Zelensky', 'Zelenskyy', 'IDF', 'Netanyahu', 'Knesset', 'Hamas',
+    'Hezbollah', 'Houthi', 'Houthis', 'IRGC', 'PLA', 'Xi Jinping', 'Kim Jong Un', 'Taliban', 'Erdogan', 'M23', 'RSF', 'Downing Street'].map((s) => s.toLowerCase()),
+);
+/** True when the matched text is a person or organisation alias, not a place or nationality. */
+export const isActorAlias = (matched: string): boolean => ACTOR_ALIASES.has(matched.toLowerCase());
+
+/** "Benin City" is in Nigeria: a Benin match inside it is not Benin. */
+function dropShadowed<T extends { index: number }>(hits: Map<string, T>): void {
+  const ben = hits.get('BEN');
+  const nga = hits.get('NGA');
+  if (ben && nga && ben.index === nga.index) hits.delete('BEN');
+}
 
 interface Matcher {
   iso3: string;
@@ -69,7 +87,11 @@ function buildMatchers(): Matcher[] {
     // Short all-caps codes (US, UK, IDF) must match case-sensitively.
     const upper = [...terms].filter((t) => /^[A-Z.]{2,5}$/.test(t));
     const words = [...terms].filter((t) => !/^[A-Z.]{2,5}$/.test(t));
-    const wordRe = words.length ? new RegExp(`(?<![\\p{L}])(?:${words.map(esc).join('|')})(?![\\p{L}])`, 'iu') : null;
+    // "South Sudan" is not Sudan: a name right after "South " / "North " belongs
+    // to the compound name's own country (its term starts at "South"/"North").
+    const wordRe = words.length
+      ? new RegExp(`(?<![\\p{L}])(?<!\\bSouth\\s)(?<!\\bNorth\\s)(?:${words.map(esc).join('|')})(?![\\p{L}])`, 'iu')
+      : null;
     const upperRe = upper.length ? new RegExp(`(?<![\\p{L}.])(?:${upper.map(esc).join('|')})(?![\\p{L}])`, 'u') : null;
     if (wordRe) out.push({ iso3, find: (t) => wordRe.exec(t) });
     if (upperRe) out.push({ iso3, find: (t) => upperRe.exec(t) });
@@ -118,6 +140,7 @@ export function tagMentions(text: string): { iso3: string; index: number; length
       if (!prev || r.index < prev.index) hits.set(m.iso3, { index: r.index, length: r[0].length });
     }
   }
+  dropShadowed(hits);
   return [...hits.entries()].map(([iso3, h]) => ({ iso3, ...h })).sort((a, b) => a.index - b.index);
 }
 
@@ -131,6 +154,9 @@ export function tagCountries(text: string): string[] {
       if (prev == null || r.index < prev) hits.set(m.iso3, r.index);
     }
   }
+  const idx = new Map([...hits].map(([k, v]) => [k, { index: v }]));
+  dropShadowed(idx);
+  for (const k of [...hits.keys()]) if (!idx.has(k)) hits.delete(k);
   // Earliest mention first: the lead country of a story is usually named first.
   return [...hits.entries()]
     .sort((a, b) => a[1] - b[1])

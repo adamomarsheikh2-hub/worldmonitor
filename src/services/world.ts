@@ -56,7 +56,7 @@ export interface Threat {
   breakdown?: ThreatBreakdown;
 }
 
-export type LiveChannel = 'conflict' | 'hazard' | 'unrest' | 'news';
+export type LiveChannel = 'conflict' | 'recent' | 'hazard' | 'unrest' | 'news' | 'deesc' | 'floor';
 
 export interface ScoreEvidence {
   title: string;
@@ -80,12 +80,14 @@ export interface ThreatBreakdown {
     stability: { value: number; pv: number; year: string } | null;
     /** Past conflict, UCDP organized-violence deaths (0–100). */
     conflict: { value: number; deathsPerYear: number; coverage: string } | null;
+    /** UCDP deaths in the latest 90-day window (threat-v2). */
+    recent?: { located: number; abroad: number; stateBased: number; from: string; to: string; perMonth: number } | null;
   };
   channels: {
     key: LiveChannel;
     value: number | null;
     points: number;
-    reading: 'escalation' | 'sustained' | 'official alert' | 'quiet' | 'unknown';
+    reading: 'escalation' | 'sustained' | 'official alert' | 'quiet' | 'unknown' | 'ucdp war' | 'ucdp active' | 'capped';
     detail: string;
     evidence: ScoreEvidence[];
   }[];
@@ -255,6 +257,8 @@ export interface WorldBrief {
   watch: { iso3: string; country: string; reason: string }[];
   generatedAt: number;
   lang: 'en' | 'de';
+  /** World tension when the brief was written. */
+  tension?: { score: number; label: string };
 }
 
 export interface CountryBrief {

@@ -1,6 +1,6 @@
 // AI world brief (refreshed every 6h on the server), in the UI language.
 import { useEffect, useState } from 'react';
-import { useLang } from '../i18n';
+import { useLang, type StringKey } from '../i18n';
 import { getWorldBrief, type WorldBrief } from '../services/world';
 
 export function BriefCard({ onCountry, compact = false }: { onCountry?: (iso3: string) => void; compact?: boolean }) {
@@ -63,7 +63,18 @@ export function BriefCard({ onCountry, compact = false }: { onCountry?: (iso3: s
         </>
       )}
       <div className="brief-foot">
-        <span>{t('brief.ai', { time: ago(brief.generatedAt) })}</span>
+        <span>
+          {t('brief.ai', { time: ago(brief.generatedAt) })}
+          {brief.tension && (
+            <span className="brief-asof">
+              {t('brief.asof', {
+                clock: new Date(brief.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                score: brief.tension.score,
+                label: t(`tension.${brief.tension.label}` as StringKey),
+              })}
+            </span>
+          )}
+        </span>
         {compact && (
           <button className="brief-toggle" onClick={() => setExpanded((e) => !e)}>
             {expanded ? t('brief.less') : t('brief.more')}
