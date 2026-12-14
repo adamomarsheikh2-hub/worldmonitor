@@ -179,7 +179,10 @@ const hazardKind = (title: string) => HAZARD_KINDS.find(([, re]) => re.test(titl
 function hazardIncidents(rows: EventRow[]): Map<string, string> {
   const byKind = new Map<string, EventRow[]>();
   for (const r of rows) {
-    if (r.channel !== 'hazard' || r.sourceType === 'gdacs' || r.eventKey) continue;
+    // News-reported hazards always group by kind and time: DeepSeek's event
+    // labels vary per article ("serbia-factory-blast", "serbia-explosion-toll"),
+    // so they can't be trusted to merge one disaster. GDACS alerts keep their ids.
+    if (r.channel !== 'hazard' || r.sourceType === 'gdacs') continue;
     const k = hazardKind(r.title);
     (byKind.get(k) ?? byKind.set(k, []).get(k)!).push(r);
   }
