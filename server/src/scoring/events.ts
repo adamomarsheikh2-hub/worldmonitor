@@ -5,6 +5,7 @@
 //
 // Retention: 35 days — enough for the 28-day per-country medians (phase 2).
 import pg from 'pg';
+import { PG_TIMEOUTS, withDbRetry } from '../store';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Channel, Facts } from './rules';
@@ -69,7 +70,7 @@ class PgEvents implements Backend {
   private pool: pg.Pool;
   constructor(url: string) {
     const ssl = process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : undefined;
-    this.pool = new pg.Pool({ connectionString: url, ssl, max: 4 });
+    this.pool = new pg.Pool({ connectionString: url, ssl, max: 4, ...PG_TIMEOUTS });
     this.pool.on('error', (err) => console.error('[events] idle client error', err.message));
   }
   async init(): Promise<void> {
@@ -215,6 +216,8 @@ function fromDb(r: Record<string, any>): EventRow {
 }
 
 // ---- memory (local dev) --------------------------------------------------------
+const MEM_MAX_ROWS = 60000;
+
 class MemEvents implements Backend {
   kind = 'memory' as const;
   private rows = new Map<string, EventRow>();
@@ -248,7 +251,7 @@ class MemEvents implements Backend {
       this.rows.set(r.id, r);
       added++;
     }
-    if (this.rows.size > 80000) await this.prune();
+    if (this.rows.size > MEM_MAX_ROWS) await this.prune();
     if (added) this.persist();
     return added;
   }
@@ -316,6 +319,12 @@ class MemEvents implements Backend {
     const cut = Date.now() - RETENTION_DAYS * 86400000;
     let n = 0;
     for (const [id, r] of this.rows) if (r.ts < cut) (this.rows.delete(id), n++);
+    // Hard cap: without Postgres this is the whole history, so the oldest rows
+    // go first once it gets too big to hold in memory.
+    if (this.rows.size > MEM_MAX_ROWS) {
+      const oldest = [...this.rows.values()].sort((a, b) => a.ts - b.ts).slice(0, this.rows.size - Math.floor(MEM_MAX_ROWS * 0.9));
+      for (const r of oldest) (this.rows.delete(r.id), n++);
+    }
     return n;
   }
 }
@@ -327,7 +336,7 @@ export async function initEvents(): Promise<Backend> {
   const url = process.env.DATABASE_URL;
   const b: Backend = url ? new PgEvents(url) : new MemEvents();
   try {
-    await b.init();
+    await (url ? withDbRetry('events', () => b.init()) : b.init());
     backend = b;
   } catch (err) {
     console.error('[events] Postgres init failed, using memory:', (err as Error).message);

@@ -60,6 +60,9 @@ export function baselineStatus() {
   return { countries: Object.keys(table).length, median };
 }
 
+// World Bank codes that differ from the app's (Kosovo is UNK here, XKX there).
+const WB_TO_APP: Record<string, string> = { XKX: 'UNK' };
+
 async function fetchTable(): Promise<Record<string, Baseline> | null> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 30000);
@@ -75,10 +78,11 @@ async function fetchTable(): Promise<Record<string, Baseline> | null> {
       // country. Only rows with a country id count; a later row replaces an
       // earlier one for the same code only when it is newer.
       if (!r.country?.id || !r.countryiso3code || r.value == null) continue;
-      const prev = out[r.countryiso3code];
+      const code = WB_TO_APP[r.countryiso3code] ?? r.countryiso3code;
+      const prev = out[code];
       if (prev && Number(r.date) <= Number(prev.year)) continue;
       const value = Math.max(0, Math.min(100, ((2.5 - r.value) / 5) * 100));
-      out[r.countryiso3code] = { value: Math.round(value * 10) / 10, pv: r.value, year: r.date };
+      out[code] = { value: Math.round(value * 10) / 10, pv: r.value, year: r.date };
     }
     return Object.keys(out).length > 100 ? out : null;
   } catch {
@@ -88,15 +92,31 @@ async function fetchTable(): Promise<Record<string, Baseline> | null> {
   }
 }
 
+// A failed fetch is retried with back-off (1, 5, 15, 30, then every 60 min)
+// instead of waiting for the daily reload — or forever, on a first boot.
+const RETRY_MIN = [1, 5, 15, 30, 60];
+let retryN = 0;
+let retryTimer: NodeJS.Timeout | null = null;
+
 export async function loadBaselines(): Promise<void> {
   const cached = await kvGet<Record<string, Baseline>>(KEY);
   if (cached?.value) setTable(cached.value);
   if (cached && Date.now() - cached.updatedAt < TTL) return;
   const fresh = await fetchTable();
   if (fresh) {
+    retryN = 0;
+    if (retryTimer) (clearTimeout(retryTimer), (retryTimer = null));
     setTable(fresh);
     await kvSet(KEY, fresh);
-  } else if (!cached) {
-    console.error('[baseline] World Bank PV.EST unavailable; scores use the estimated median baseline');
+    return;
+  }
+  if (!cached) console.error('[baseline] World Bank PV.EST unavailable; scores use the estimated median baseline');
+  if (!retryTimer) {
+    const min = RETRY_MIN[Math.min(retryN++, RETRY_MIN.length - 1)];
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      loadBaselines().catch((err) => console.error('[baseline] retry failed', err));
+    }, min * 60000);
+    retryTimer.unref?.();
   }
 }

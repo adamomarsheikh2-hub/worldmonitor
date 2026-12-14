@@ -1,7 +1,7 @@
 // Stock detail: TradingView chart, key stats, an AI note on what's moving it
 // (not advice), and company news.
-import { useEffect, useState } from 'react';
-import { ESC_LAYER, useEscape } from '../lib/useEscape';
+import { useEffect, useRef, useState } from 'react';
+import { ESC_LAYER, useDialogFocus, useEscape } from '../lib/useEscape';
 import { useApp } from '../state/AppContext';
 import { useLang } from '../i18n';
 import {
@@ -41,13 +41,23 @@ export function StockDetail() {
   }, [stock, lang]);
 
   useEscape(!!stock, ESC_LAYER.stock, closeStock);
+  const dlg = useRef<HTMLDivElement>(null);
+  useDialogFocus(!!stock, dlg);
 
   if (!stock) return null;
-  const fmt = (v: number | null | undefined) => fmtPrice(v, d?.currency);
+  const fmt = (v: number | null | undefined) => fmtPrice(v, d?.currency, d?.digits ?? undefined);
 
   return (
     <div className="sd-overlay" onClick={closeStock}>
-      <div className="sd glass" role="dialog" aria-label={d?.name ?? stock} onClick={(e) => e.stopPropagation()}>
+      <div
+        className="sd glass"
+        ref={dlg}
+        role="dialog"
+        aria-modal="true"
+        aria-label={d?.name ?? stock}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
         <button className="cp-close" onClick={closeStock} aria-label="Close">
           ×
         </button>

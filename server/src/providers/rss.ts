@@ -13,6 +13,7 @@
 // No key, no documented rate limit: we poll every 10 minutes.
 import { XMLParser } from 'fast-xml-parser';
 import { decodeHTML } from 'entities';
+import { parseUtc } from '../lib/time';
 
 export interface FeedDef {
   id: string;
@@ -79,7 +80,7 @@ async function fetchFeed(feed: FeedDef, timeoutMs: number): Promise<PublisherIte
       const url = decodeHTML(text(it.link) || text((it as Record<string, unknown>)['@_rdf:about'])).trim();
       if (!title || !url) continue;
       const when = text(it.pubDate) || text(it['dc:date']);
-      const publishedMs = Date.parse(when);
+      const publishedMs = parseUtc(when);
       out.push({
         title,
         summary: clean(text(it.description)).slice(0, 1200),
@@ -97,6 +98,10 @@ async function fetchFeed(feed: FeedDef, timeoutMs: number): Promise<PublisherIte
 }
 
 const status = new Map<string, { ok: boolean; lastOk: number | null; count: number; error?: string }>();
+// Last good items per feed: one timeout must not drop a publisher's stories
+// until the next successful poll, so they are reused for up to KEEP_MS.
+const lastGood = new Map<string, { at: number; items: PublisherItem[] }>();
+const KEEP_MS = 3 * 3600 * 1000;
 
 /** Fetch every publisher feed in parallel; a failing feed never blocks the others. */
 export async function fetchPublisherFeeds(timeoutMs = 8000): Promise<PublisherItem[]> {
@@ -107,7 +112,10 @@ export async function fetchPublisherFeeds(timeoutMs = 8000): Promise<PublisherIt
     if (r.status === 'fulfilled') {
       items.push(...r.value);
       status.set(f.id, { ok: r.value.length > 0, lastOk: Date.now(), count: r.value.length });
+      if (r.value.length) lastGood.set(f.id, { at: Date.now(), items: r.value });
     } else {
+      const keep = lastGood.get(f.id);
+      if (keep && Date.now() - keep.at < KEEP_MS) items.push(...keep.items);
       const prev = status.get(f.id);
       status.set(f.id, { ok: false, lastOk: prev?.lastOk ?? null, count: 0, error: String((r.reason as Error)?.message ?? r.reason) });
     }

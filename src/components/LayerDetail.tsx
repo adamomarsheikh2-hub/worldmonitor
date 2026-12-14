@@ -6,8 +6,7 @@ import { useLayers, type Picked } from '../state/LayersContext';
 import { useWorld } from '../state/WorldContext';
 import { useLang, type StringKey } from '../i18n';
 import { LAYER_COLORS, SHIP_COLORS, type LayerData } from '../services/layers';
-import { THREAT_COLORS } from '../services/world';
-import { riskLevel } from '../lib/overlay';
+import { findPicked, riskColor, riskLevel } from '../lib/overlay';
 import { Flag } from './Flag';
 
 const ft = (m: number | null) => (m == null ? '—' : `${Math.round(m).toLocaleString()} ft`);
@@ -16,23 +15,23 @@ const ft = (m: number | null) => (m == null ? '—' : `${Math.round(m).toLocaleS
 export function overlayLabel(p: Picked, data: Partial<LayerData>, lang: string): string {
   switch (p.layer) {
     case 'aircraft': {
-      const a = data.aircraft?.items[p.index];
+      const a = findPicked(p, data);
       return a ? `✈ ${a[6] || a[8] || a[0]} · ${a[7] || '?'}${a[4] != null ? ` · ${ft(a[4])}` : ''}` : '';
     }
     case 'flights': {
-      const f = data.flights?.items[p.index];
+      const f = findPicked(p, data);
       return f ? `✈ ${f[4] || '—'} · ${f[5]}` : '';
     }
     case 'ships': {
-      const s = data.ships?.items[p.index];
-      return s ? `⛴ ${s[5] || s[0]} · ${s[4]} kn` : '';
+      const s = findPicked(p, data);
+      return s ? `⛴ ${s[5] || s[0]}${s[4] == null ? '' : ` · ${s[4]} kn`}` : '';
     }
     case 'chokepoints': {
-      const c = data.chokepoints?.items[p.index];
+      const c = findPicked(p, data);
       return c ? `◆ ${lang === 'de' ? c.nameDe : c.name}` : '';
     }
     case 'cyber': {
-      const c = data.cyber?.items[p.index];
+      const c = findPicked(p, data);
       return c ? `⚠ ${c.iso3} · ${c.count}` : '';
     }
   }
@@ -60,17 +59,37 @@ export function LayerDetail() {
   let title = '';
   let kicker = t(`layer.${picked.layer}` as StringKey);
 
+  const card = (title: string, color: string, body: React.ReactNode) => (
+    <div className="ld glass" role="dialog" aria-label={title}>
+      <div className="ld-hd">
+        <span className="ld-dot" style={{ background: color }} />
+        <div>
+          <div className="ld-kicker">{kicker}</div>
+          <div className="ld-title">{title}</div>
+        </div>
+        <button className="ld-x" onClick={() => pick(null)} aria-label="Close">
+          ×
+        </button>
+      </div>
+      {body}
+    </div>
+  );
+  // The tracked aircraft, flight or ship is no longer in the latest feed (landed,
+  // out of range or transponder off): say so instead of silently closing or
+  // showing whichever row now sits at its old position.
+  const lost = (name: string) => card(name, '#7d8696', <p className="ld-note">{t('ld.lost')}</p>);
+
   if (picked.layer === 'aircraft') {
-    const a = data.aircraft?.items[picked.index];
-    if (!a) return null;
+    const a = findPicked(picked, data);
+    if (!a) return lost(picked.id.toUpperCase());
     title = a[6] || a[8] || a[0].toUpperCase();
     body = (
       <>
         <Row k={t('ld.type')} v={a[7] || '—'} />
         <Row k={t('ld.reg')} v={a[8] || '—'} />
-        <Row k={t('ld.alt')} v={a[4] == null ? t('ld.ground') : ft(a[4])} />
+        <Row k={t('ld.alt')} v={a[4] === 0 ? t('ld.ground') : a[4] == null ? '—' : ft(a[4])} />
         <Row k={t('ld.speed')} v={a[5] == null ? '—' : `${a[5]} kt`} />
-        <Row k={t('ld.heading')} v={`${a[3]}°`} />
+        <Row k={t('ld.heading')} v={a[3] == null ? '—' : `${a[3]}°`} />
         <a className="ld-link" href={`https://globe.adsb.lol/?icao=${a[0]}`} target="_blank" rel="noreferrer">
           {t('ld.track')} ↗
         </a>
@@ -78,27 +97,27 @@ export function LayerDetail() {
       </>
     );
   } else if (picked.layer === 'flights') {
-    const f = data.flights?.items[picked.index];
-    if (!f) return null;
+    const f = findPicked(picked, data);
+    if (!f) return lost(picked.id);
     title = f[4] || '—';
     body = (
       <>
         <Row k={t('ld.origin')} v={f[5] || '—'} />
         <Row k={t('ld.alt')} v={f[3] == null ? '—' : ft(f[3] * 3.281)} />
-        <Row k={t('ld.heading')} v={`${f[2]}°`} />
+        <Row k={t('ld.heading')} v={f[2] == null ? '—' : `${f[2]}°`} />
         {data.flights?.updatedAt && <Row k={t('ld.asOf')} v={ago(data.flights.updatedAt)} />}
       </>
     );
   } else if (picked.layer === 'ships') {
-    const s = data.ships?.items[picked.index];
-    if (!s) return null;
+    const s = findPicked(picked, data);
+    if (!s) return lost(`MMSI ${picked.id}`);
     title = s[5] || `MMSI ${s[0]}`;
     color = SHIP_COLORS[s[6]];
     body = (
       <>
         <Row k={t('ld.kind')} v={t(`ship.${s[6]}` as StringKey)} />
-        <Row k={t('ld.speed')} v={`${s[4]} kn`} />
-        <Row k={t('ld.heading')} v={`${s[3]}°`} />
+        <Row k={t('ld.speed')} v={s[4] == null ? '—' : `${s[4]} kn`} />
+        <Row k={t('ld.heading')} v={s[3] == null ? '—' : `${s[3]}°`} />
         <Row k={t('ld.dest')} v={s[7] || '—'} />
         <Row k="MMSI" v={s[0]} />
         <a className="ld-link" href={`https://www.marinetraffic.com/en/ais/details/ships/mmsi:${s[0]}`} target="_blank" rel="noreferrer">
@@ -107,10 +126,10 @@ export function LayerDetail() {
       </>
     );
   } else if (picked.layer === 'chokepoints') {
-    const c = data.chokepoints?.items[picked.index];
+    const c = findPicked(picked, data);
     if (!c) return null;
     title = lang === 'de' ? c.nameDe : c.name;
-    color = THREAT_COLORS[riskLevel(c.risk)];
+    color = riskColor(c.risk);
     body = (
       <>
         <p className="ld-note">{lang === 'de' ? c.noteDe : c.note}</p>
@@ -127,7 +146,7 @@ export function LayerDetail() {
       </>
     );
   } else if (picked.layer === 'cyber') {
-    const c = data.cyber?.items[picked.index];
+    const c = findPicked(picked, data);
     if (!c) return null;
     title = cname(byIso3[c.iso3], c.iso3);
     kicker = t('layer.cyber');
@@ -143,19 +162,5 @@ export function LayerDetail() {
     );
   }
 
-  return (
-    <div className="ld glass" role="dialog">
-      <div className="ld-hd">
-        <span className="ld-dot" style={{ background: color }} />
-        <div>
-          <div className="ld-kicker">{kicker}</div>
-          <div className="ld-title">{title}</div>
-        </div>
-        <button className="ld-x" onClick={() => pick(null)} aria-label="Close">
-          ×
-        </button>
-      </div>
-      {body}
-    </div>
-  );
+  return card(title, color, body);
 }

@@ -4,8 +4,9 @@
 //    The public file allows one download per 30 min per IP, so refresh hourly.
 //  - Cyber news per country (Google News).
 import { BY_ISO3, COUNTRY_LIST } from '../world/countryIndex';
-import { fetchNews } from '../providers/googleNews';
+import { fetchNewsStrict } from '../providers/googleNews';
 import { whileActive } from '../activity';
+import { parseUtc } from '../lib/time';
 
 export interface KevItem {
   cve: string;
@@ -90,7 +91,7 @@ async function refreshVictims(): Promise<void> {
         group: String(v.group_name ?? v.group ?? ''),
         sector: String(v.activity ?? ''),
         iso3: toIso3(v.country),
-        discoveredMs: Date.parse(String(v.discovered ?? v.published ?? v.attackdate ?? '')),
+        discoveredMs: parseUtc(String(v.discovered ?? v.published ?? v.attackdate ?? '')),
         website: String(v.website ?? ''),
       }))
       .filter((v) => v.name && Number.isFinite(v.discoveredMs) && v.discoveredMs >= cutoff)
@@ -134,15 +135,21 @@ export function cyberOverview() {
   };
 }
 
-const newsCache = new Map<string, { at: number; items: unknown[] }>();
+// A failed search (429…) keeps the previous items and is retried after 2 min,
+// instead of caching an empty list as success for 30 min.
+const newsCache = new Map<string, { at: number; items: unknown[]; failed?: boolean }>();
 
 export async function cyberCountry(iso3: string) {
   const meta = BY_ISO3[iso3];
   const list = victims.filter((v) => v.iso3 === iso3);
   let news = newsCache.get(iso3);
-  if (!news || Date.now() - news.at > 30 * 60 * 1000) {
-    const raw = await fetchNews(`"${meta?.name ?? iso3}" (cyberattack OR ransomware OR hackers OR "data breach")`, 14).catch(() => []);
-    news = { at: Date.now(), items: raw.slice(0, 15).map((a) => ({ title: a.title, source: a.source, url: a.url, publishedMs: a.publishedMs })) };
+  if (!news || Date.now() - news.at > (news.failed ? 2 : 30) * 60 * 1000) {
+    try {
+      const raw = await fetchNewsStrict(`"${meta?.name ?? iso3}" (cyberattack OR ransomware OR hackers OR "data breach")`, 14);
+      news = { at: Date.now(), items: raw.slice(0, 15).map((a) => ({ title: a.title, source: a.source, url: a.url, publishedMs: a.publishedMs })) };
+    } catch {
+      news = { at: Date.now(), items: news?.items ?? [], failed: true };
+    }
     newsCache.set(iso3, news);
   }
   return { victims: list.slice(0, 50), victimsTotal: list.length, news: news.items, victimsAt };

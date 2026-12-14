@@ -4,7 +4,7 @@ import { onWake, whileActive } from '../activity';
 // server set OPENSKY_CLIENT_ID / OPENSKY_CLIENT_SECRET (free account → API
 // client). Anonymous: ~400 credits/day → every 15 min. With an account:
 // 4,000/day → every 5 min. A global snapshot costs 4 credits.
-export type FlightRow = [lat: number, lon: number, track: number, altM: number | null, callsign: string, origin: string];
+export type FlightRow = [lat: number, lon: number, track: number | null, altM: number | null, callsign: string, origin: string];
 
 let rows: FlightRow[] = [];
 let updatedAt: number | null = null;
@@ -53,7 +53,7 @@ async function refresh(): Promise<void> {
       const lat = s[6];
       if (typeof lat !== 'number' || typeof lon !== 'number' || s[8] === true) continue; // skip aircraft on the ground
       const alt = typeof s[7] === 'number' ? Math.round(s[7] as number) : null;
-      next.push([r1(lat), r1(lon), Math.round(Number(s[10] ?? 0)), alt, String(s[1] ?? '').trim(), String(s[2] ?? '')]);
+      next.push([r1(lat), r1(lon), typeof s[10] === 'number' ? Math.round(s[10] as number) : null, alt, String(s[1] ?? '').trim(), String(s[2] ?? '')]);
     }
     rows = next;
     updatedAt = Date.now();

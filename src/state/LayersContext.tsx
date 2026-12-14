@@ -13,12 +13,8 @@ const POLL: Record<LayerKey, number> = {
 };
 const KEYS = Object.keys(POLL) as LayerKey[];
 
-export type Picked =
-  | { layer: 'aircraft'; index: number }
-  | { layer: 'flights'; index: number }
-  | { layer: 'ships'; index: number }
-  | { layer: 'chokepoints'; index: number }
-  | { layer: 'cyber'; index: number };
+/** The clicked item, keyed by a stable id (ICAO hex, MMSI, chokepoint id, ISO3; see overlay.ts). */
+export type Picked = { [K in LayerKey]: { layer: K; id: string } }[LayerKey];
 
 interface LayersValue {
   on: Record<LayerKey, boolean>;
@@ -33,7 +29,15 @@ const Ctx = createContext<LayersValue | null>(null);
 function readOn(): Record<LayerKey, boolean> {
   const base = { aircraft: false, flights: false, ships: false, chokepoints: true, cyber: false };
   try {
-    return { ...base, ...JSON.parse(localStorage.getItem(LS) || '{}') };
+    // Take only known keys with boolean values; anything else in storage is ignored.
+    const v: unknown = JSON.parse(localStorage.getItem(LS) || '{}');
+    if (!v || typeof v !== 'object') return base;
+    const out = { ...base };
+    for (const k of KEYS) {
+      const x = (v as Record<string, unknown>)[k];
+      if (typeof x === 'boolean') out[k] = x;
+    }
+    return out;
   } catch {
     return base;
   }

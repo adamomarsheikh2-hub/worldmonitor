@@ -3,6 +3,7 @@
 // country currently open (iso3 prop).
 import { useEffect, useRef, useState } from 'react';
 import { useLang } from '../i18n';
+import { ESC_LAYER, useEscape } from '../lib/useEscape';
 import { askChat, type ChatTurn } from '../services/world';
 
 const LS_CHAT = 'wmChat';
@@ -40,7 +41,9 @@ export function ChatWidget({ iso3, focusName, className = '' }: { iso3: string |
   const [open, setOpen] = useState(false);
   const [turns, setTurns] = useState<ChatTurn[]>(() => {
     try {
-      return JSON.parse(sessionStorage.getItem(LS_CHAT) || '[]') as ChatTurn[];
+      const v: unknown = JSON.parse(sessionStorage.getItem(LS_CHAT) || '[]');
+      // A stored "null" or object would crash `turns.length` on render.
+      return Array.isArray(v) ? (v.filter((x) => x && typeof x.content === 'string') as ChatTurn[]) : [];
     } catch {
       return [];
     }
@@ -63,6 +66,8 @@ export function ChatWidget({ iso3, focusName, className = '' }: { iso3: string |
   useEffect(() => {
     if (open) inputRef.current?.focus();
   }, [open]);
+  // Escape closes the chat first, not the country panel under it.
+  useEscape(open, ESC_LAYER.chat, () => setOpen(false));
 
   const send = async (text: string) => {
     const q = text.trim();

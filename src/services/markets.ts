@@ -10,6 +10,8 @@ export interface Brief {
   stale: boolean;
   time: number;
   spark: number[];
+  /** Decimals to show (4 for FX rates below 10); absent = by magnitude. */
+  digits?: number | null;
 }
 
 export interface MarketsSnapshot {
@@ -38,6 +40,8 @@ export interface StockDetail {
   low52: number | null;
   volume: number | null;
   time: number;
+  /** Decimals to show (4 for FX rates below 10); absent = by magnitude. */
+  digits?: number | null;
   stale: boolean;
   tv: string | null;
   closes: number[];
@@ -65,10 +69,11 @@ export const getStockNote = (symbol: string, lang: string) =>
   get<{ note: StockNote | null; ai: boolean }>(`/api/stock/${encodeURIComponent(symbol)}/ai?lang=${lang}`);
 
 // ---- presentation helpers ------------------------------------------------------
-export function fmtPrice(v: number | null | undefined, currency = ''): string {
+/** `fixed`: decimals the server asks for (4 for FX rates below 10). */
+export function fmtPrice(v: number | null | undefined, currency = '', fixed?: number): string {
   if (v == null) return '—';
   const abs = Math.abs(v);
-  const digits = abs >= 1000 ? 0 : abs >= 100 ? 1 : abs >= 1 ? 2 : 4;
+  const digits = fixed ?? (abs >= 1000 ? 0 : abs >= 100 ? 1 : abs >= 1 ? 2 : 4);
   const s = v.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
   return currency && currency !== 'USD' ? `${s} ${currency}` : currency === 'USD' ? `$${s}` : s;
 }

@@ -34,8 +34,16 @@ export function toTradingView(yahooSymbol: string, exchangeCode = ''): string | 
 }
 
 // Where TradingView's ticker differs from Yahoo's base symbol.
+// Checked against TradingView's symbol search (Dec 2026).
 const OVERRIDES: Record<string, string> = {
-  'RO.SW': 'SIX:ROG',
+  'RO.SW': 'SIX:RO',
+  'BP.L': 'LSE:BP.',
+  'BA.L': 'LSE:BA.',
+  'AMXB.MX': 'BMV:AMX/B',
+  'GFNORTEO.MX': 'BMV:GFNORTE/O',
+  'FEMSAUBD.MX': 'BMV:FEMSA/UBD',
+  'GMEXICOB.MX': 'BMV:GMEXICO/B',
+  'CEMEXCPO.MX': 'BMV:CEMEX/CPO',
 };
 
 export function tvSymbol(yahooSymbol: string, exchangeCode = ''): string | null {

@@ -36,8 +36,15 @@ export function tokens(title: string): Set<string> {
   return out;
 }
 
-export const textHash = (title: string) =>
-  createHash('sha1').update([...tokens(title)].sort().join(' ')).digest('hex').slice(0, 16);
+// Titles with no Latin tokens (Arabic, Cyrillic, CJK…) would all hash the empty
+// string and collide, so they hash their Unicode-normalised text instead.
+const unicodeKey = (title: string) =>
+  title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+export const textHash = (title: string) => {
+  const toks = [...tokens(title)].sort().join(' ');
+  return createHash('sha1').update(toks || `u:${unicodeKey(title)}`).digest('hex').slice(0, 16);
+};
 
 interface Cluster {
   id: string;
@@ -52,7 +59,12 @@ function prune(now: number): void {
   for (const [id, c] of clusters) {
     if (now - c.lastSeen <= WINDOW_MS) continue;
     clusters.delete(id);
-    for (const t of c.toks) index.get(t)?.delete(id);
+    for (const t of c.toks) {
+      const ids = index.get(t);
+      if (!ids) continue;
+      ids.delete(id);
+      if (!ids.size) index.delete(t);
+    }
   }
 }
 

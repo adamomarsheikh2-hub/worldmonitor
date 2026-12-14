@@ -21,12 +21,27 @@ export function worldFeatures(): CountryFeature[] | null {
   return cache;
 }
 
+/** Fetch, retrying with backoff (a deploy or a flaky link can fail one request). */
+async function fetchAtlas(): Promise<any> {
+  const waits = [1000, 3000, 8000];
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch('/countries-110m.json');
+      // A 502 page during a deploy is HTML: don't try to parse it as the atlas.
+      if (!r.ok) throw new Error(`atlas ${r.status}`);
+      return await r.json();
+    } catch (e) {
+      if (i >= waits.length) throw e;
+      await new Promise((res) => setTimeout(res, waits[i]));
+    }
+  }
+}
+
 /** Fetch + parse once; subsequent calls resolve from cache. */
 export function loadWorldFeatures(): Promise<CountryFeature[]> {
   if (cache) return Promise.resolve(cache);
   if (inflight) return inflight;
-  inflight = fetch('/countries-110m.json')
-    .then((r) => r.json())
+  inflight = fetchAtlas()
     .then((w: any) => {
       const shapes = (feature(w, w.objects.countries) as any).features as CountryFeature[];
       // Microstates the atlas has no shape for: a small disc each (about 60 km).
@@ -39,6 +54,12 @@ export function loadWorldFeatures(): Promise<CountryFeature[]> {
       }));
       cache = [...shapes, ...discs];
       return cache;
+    })
+    .catch((e) => {
+      // Forget the failed attempt, or every later call would get the same
+      // rejected promise and the globe could never recover without a reload.
+      inflight = null;
+      throw e;
     });
   return inflight;
 }

@@ -76,9 +76,13 @@ export type AppContextValue = AppState & AppActions;
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+// Stored values can be anything (a hand edit, an old build, "null"): keep only
+// a plain object of `true` flags, since `saved[id]` on null crashes rendering.
 function readJSON(key: string): MarkMap {
   try {
-    return JSON.parse(localStorage.getItem(key) || '{}') as MarkMap;
+    const v: unknown = JSON.parse(localStorage.getItem(key) || '{}');
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+    return Object.fromEntries(Object.entries(v).filter(([, x]) => x === true));
   } catch {
     return {};
   }
@@ -87,7 +91,7 @@ function readJSON(key: string): MarkMap {
 function readTheme(): ThemeName {
   // Dark (navy) is the default on first load; an explicit choice is still persisted.
   try {
-    return (localStorage.getItem(LS_THEME) as ThemeName) || 'navy';
+    return localStorage.getItem(LS_THEME) === 'warm' ? 'warm' : 'navy';
   } catch {
     return 'navy';
   }

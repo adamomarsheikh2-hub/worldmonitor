@@ -102,8 +102,14 @@ function release(): void {
   else active -= 1;
 }
 
-/** Fetch and parse a Google News RSS query into raw articles. */
+/** Fetch and parse a Google News RSS query into raw articles ([] on any failure). */
 export async function fetchNews(query: string, windowDays = 7): Promise<RawArticle[]> {
+  return fetchNewsStrict(query, windowDays).catch(() => []);
+}
+
+/** Like fetchNews, but an HTTP error (429…) or network failure throws, so the
+ *  caller can keep its previous data instead of treating it as "no news". */
+export async function fetchNewsStrict(query: string, windowDays = 7): Promise<RawArticle[]> {
   await acquire();
   try {
     return await fetchNewsNow(query, windowDays);
@@ -122,7 +128,7 @@ async function fetchNewsNow(query: string, windowDays: number): Promise<RawArtic
       signal: controller.signal,
       headers: { 'User-Agent': 'Mozilla/5.0 (AsteriaSentinel/1.0)' },
     });
-    if (!res.ok) return [];
+    if (!res.ok) throw new Error(`Google News HTTP ${res.status}`);
     const xml = await res.text();
     const parsed = parser.parse(xml) as { rss?: { channel?: { item?: RssItem | RssItem[] } } };
     const rawItems = parsed?.rss?.channel?.item;
@@ -147,8 +153,6 @@ async function fetchNewsNow(query: string, windowDays: number): Promise<RawArtic
         };
       })
       .filter((a): a is RawArticle => a !== null);
-  } catch {
-    return [];
   } finally {
     clearTimeout(timer);
   }

@@ -8,13 +8,20 @@ import type { Picked } from '../state/LayersContext';
 
 const RAD = Math.PI / 180;
 
+// Same bands as the server's threat v2 scorer (scorer.ts BANDS), so a
+// chokepoint and its country never disagree on the level for one score.
 export function riskLevel(score: number | null): ThreatLevel {
   if (score == null || score < 25) return 'Stable';
-  if (score < 45) return 'Guarded';
-  if (score < 60) return 'Elevated';
+  if (score < 40) return 'Guarded';
+  if (score < 55) return 'Elevated';
   if (score < 75) return 'High';
   return 'Severe';
 }
+
+/** No score yet is grey, not "Stable" green: unknown must not read as safe. */
+export const NO_DATA_COLOR = '#7d8696';
+export const riskColor = (score: number | null): string =>
+  score == null ? NO_DATA_COLOR : THREAT_COLORS[riskLevel(score)];
 
 interface View {
   proj: d3.GeoProjection;
@@ -39,7 +46,14 @@ function projector(v: View) {
   };
 }
 
-function plane(ctx: CanvasRenderingContext2D, x: number, y: number, deg: number, s: number) {
+function plane(ctx: CanvasRenderingContext2D, x: number, y: number, deg: number | null, s: number) {
+  // No heading reported: a plain dot rather than an icon pointing north.
+  if (deg == null) {
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(1.5, s * 0.35), 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(deg * RAD);
@@ -115,7 +129,7 @@ export function drawOverlay(
     for (const c of data.chokepoints.items) {
       const pt = p(c.lon, c.lat);
       if (!pt) continue;
-      const col = THREAT_COLORS[riskLevel(c.risk)];
+      const col = riskColor(c.risk);
       ctx.save();
       ctx.translate(pt[0], pt[1]);
       ctx.rotate(Math.PI / 4);
@@ -150,26 +164,52 @@ export function drawOverlay(
   }
 }
 
+// A picked item is remembered by a stable key, not its position in the list:
+// each refresh reorders the rows, and an index would then point at another
+// aircraft or ship. Flights have no hex in the feed, so they fall back to
+// callsign, then position (a moved uncalled flight then reads as lost contact).
+const ID: { [K in LayerKey]: (it: LayerData[K]['items'][number]) => string } = {
+  aircraft: (a) => a[0],
+  flights: (f) => f[4]?.trim() || `${f[0]},${f[1]}`,
+  ships: (s) => String(s[0]),
+  chokepoints: (c) => c.id,
+  cyber: (c) => c.iso3,
+};
+
+export function pickOf<K extends LayerKey>(layer: K, item: LayerData[K]['items'][number]): Picked {
+  return { layer, id: ID[layer](item) };
+}
+
+/** Current row of the picked item, or undefined once it has left the feed. */
+export function findPicked<K extends LayerKey>(
+  picked: Picked & { layer: K },
+  data: Partial<LayerData>,
+): LayerData[K]['items'][number] | undefined {
+  const items = data[picked.layer]?.items as LayerData[K]['items'][number][] | undefined;
+  const key = ID[picked.layer];
+  return items?.find((it) => key(it) === picked.id);
+}
+
 export function pickedLonLat(picked: Picked, data: Partial<LayerData>): [number, number] | null {
   switch (picked.layer) {
     case 'aircraft': {
-      const a = data.aircraft?.items[picked.index];
+      const a = findPicked(picked, data);
       return a ? [a[2], a[1]] : null;
     }
     case 'flights': {
-      const f = data.flights?.items[picked.index];
+      const f = findPicked(picked, data);
       return f ? [f[1], f[0]] : null;
     }
     case 'ships': {
-      const s = data.ships?.items[picked.index];
+      const s = findPicked(picked, data);
       return s ? [s[2], s[1]] : null;
     }
     case 'chokepoints': {
-      const c = data.chokepoints?.items[picked.index];
+      const c = findPicked(picked, data);
       return c ? [c.lon, c.lat] : null;
     }
     case 'cyber': {
-      const c = data.cyber?.items[picked.index];
+      const c = findPicked(picked, data);
       return c ? [c.lon, c.lat] : null;
     }
   }
@@ -201,9 +241,9 @@ export function hitTest(
     return best;
   };
   let i: number;
-  if (on.chokepoints && (i = near(data.chokepoints?.items, (c) => [c.lon, c.lat], 11)) >= 0) return { layer: 'chokepoints', index: i };
-  if (on.aircraft && (i = near(data.aircraft?.items, (a) => [a[2], a[1]], 9)) >= 0) return { layer: 'aircraft', index: i };
-  if (on.ships && (i = near(data.ships?.items, (s) => [s[2], s[1]], 7)) >= 0) return { layer: 'ships', index: i };
+  if (on.chokepoints && (i = near(data.chokepoints?.items, (c) => [c.lon, c.lat], 11)) >= 0) return pickOf('chokepoints', data.chokepoints!.items[i]);
+  if (on.aircraft && (i = near(data.aircraft?.items, (a) => [a[2], a[1]], 9)) >= 0) return pickOf('aircraft', data.aircraft!.items[i]);
+  if (on.ships && (i = near(data.ships?.items, (s) => [s[2], s[1]], 7)) >= 0) return pickOf('ships', data.ships!.items[i]);
   if (on.cyber && data.cyber) {
     const items = data.cyber.items;
     let best = -1;
@@ -218,8 +258,8 @@ export function hitTest(
         best = idx;
       }
     });
-    if (best >= 0) return { layer: 'cyber', index: best };
+    if (best >= 0) return pickOf('cyber', items[best]);
   }
-  if (on.flights && (i = near(data.flights?.items, (f) => [f[1], f[0]], 5)) >= 0) return { layer: 'flights', index: i };
+  if (on.flights && (i = near(data.flights?.items, (f) => [f[1], f[0]], 5)) >= 0) return pickOf('flights', data.flights!.items[i]);
   return null;
 }

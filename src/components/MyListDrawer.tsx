@@ -1,5 +1,6 @@
+import { useRef } from 'react';
 import { useApp } from '../state/AppContext';
-import { ESC_LAYER, useEscape } from '../lib/useEscape';
+import { ESC_LAYER, useDialogFocus, useEscape } from '../lib/useEscape';
 import { useData } from '../state/DataContext';
 import { actClass, tierFromScore, tintHex } from '../lib/scoring';
 import { BookmarkIcon, StarIcon } from './icons';
@@ -9,6 +10,8 @@ export function MyListDrawer() {
   const { listOpen, closeList, saved, prio, openFromList } = useApp();
   const { news } = useData();
   useEscape(listOpen, ESC_LAYER.list, closeList);
+  const dlg = useRef<HTMLDivElement>(null);
+  useDialogFocus(listOpen, dlg);
 
   if (!listOpen) return null;
 
@@ -34,7 +37,15 @@ export function MyListDrawer() {
 
   return (
     <div className="scrim drawerscrim" onClick={closeList}>
-      <div className="drawer" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="drawer"
+        ref={dlg}
+        role="dialog"
+        aria-modal="true"
+        aria-label="My List"
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="drawerhd">
           <div>
             <div className="drawertitle">My List</div>

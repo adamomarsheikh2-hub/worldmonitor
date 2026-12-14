@@ -12,6 +12,8 @@ const UA = 'worldmonitor/1.0 (open-source country dashboard)';
 // ---- tiny TTL cache --------------------------------------------------------
 const cache = new Map<string, { at: number; v: unknown }>();
 const inflight = new Map<string, Promise<unknown>>();
+// Results built while some of their requests failed: kept only briefly, like a failure.
+const partial = new WeakSet<object>();
 async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T> {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < ttlMs) return hit.v as T;
@@ -20,7 +22,7 @@ async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Prom
   const p = fn()
     .then((v) => {
       // Don't pin failures for the full TTL — retry after 5 minutes.
-      if (v != null) cache.set(key, { at: Date.now(), v });
+      if (v != null && !(typeof v === 'object' && partial.has(v as object))) cache.set(key, { at: Date.now(), v });
       else cache.set(key, { at: Date.now() - ttlMs + 5 * 60 * 1000, v });
       return v;
     })
@@ -542,17 +544,22 @@ export type Indicators = Partial<Record<keyof typeof WB, { value: number; year: 
 export function getIndicators(iso3: string) {
   return cached(`wb:${iso3}`, 24 * 3600 * 1000, async (): Promise<Indicators | null> => {
     const out: Indicators = {};
+    const wbCode = iso3 === 'UNK' ? 'XKX' : iso3; // Kosovo: the World Bank uses XKX
+    let failed = false;
     await Promise.all(
       Object.entries(WB).map(async ([k, code]) => {
         const j = await getJson<[unknown, { value: number | null; date: string }[] | null]>(
-          `https://api.worldbank.org/v2/country/${iso3}/indicator/${code}?format=json&mrnev=1`,
+          `https://api.worldbank.org/v2/country/${wbCode}/indicator/${code}?format=json&mrnev=1`,
         );
+        if (j == null) failed = true;
         const row = Array.isArray(j) ? j[1]?.[0] : undefined;
         // Skip figures too old to be meaningful (some series stop decades ago).
         const fresh = row && Number(row.date) >= new Date().getUTCFullYear() - 8;
         if (row && fresh && typeof row.value === 'number') out[k as keyof typeof WB] = { value: row.value, year: row.date };
       }),
     );
-    return Object.keys(out).length ? out : null;
+    if (!Object.keys(out).length) return null;
+    if (failed) partial.add(out);
+    return out;
   });
 }

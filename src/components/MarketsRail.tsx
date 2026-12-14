@@ -57,7 +57,7 @@ export function MarketsRail() {
               <div className="mkrow" key={i.symbol} title={i.symbol}>
                 <span className="mkrow-n">{i.name}</span>
                 <Sparkline values={i.spark} />
-                <span className="mkrow-p">{fmtPrice(i.price)}</span>
+                <span className="mkrow-p">{fmtPrice(i.price, '', i.digits ?? undefined)}</span>
                 <span className={`chg ${upDown(i.changePct)}`}>{fmtPct(i.changePct)}</span>
               </div>
             ))}
@@ -113,7 +113,7 @@ export function TickerStrip() {
   const row = items.map((i) => (
     <span className="tk-item" key={i.symbol}>
       <span className="tk-n">{i.name}</span>
-      <span>{fmtPrice(i.price)}</span>
+      <span>{fmtPrice(i.price, '', i.digits ?? undefined)}</span>
       <span className={`chg ${upDown(i.changePct)}`}>{fmtPct(i.changePct)}</span>
     </span>
   ));

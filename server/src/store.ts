@@ -47,6 +47,57 @@ function merge(cur: Mark, patch: Partial<Mark>): Mark {
 
 const EMPTY: Mark = { saved: false, prio: false, note: null };
 
+/** Timeouts for every pg Pool: a database that accepts TCP but never answers
+ *  must fail fast instead of hanging boot or a request forever. */
+export const PG_TIMEOUTS = {
+  connectionTimeoutMillis: 10_000,
+  query_timeout: 60_000,
+  statement_timeout: 60_000,
+  idleTimeoutMillis: 30_000,
+} as const;
+
+/** Run a boot step that talks to the database, retrying transient failures
+ *  (2 s, 5 s, 10 s back-off) before the caller falls back to local storage. */
+export async function withDbRetry<T>(label: string, fn: () => Promise<T>, delays = [2000, 5000, 10000]): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (i >= delays.length) throw err;
+      console.error(`[${label}] database not ready (attempt ${i + 1}), retrying in ${delays[i] / 1000}s:`, (err as Error).message);
+      await new Promise((r) => setTimeout(r, delays[i]));
+    }
+  }
+}
+
+/** Read a JSON file. Missing → null. Unparseable → the file is kept as
+ *  `<file>.corrupt-<time>` so the data can be recovered, then null. */
+async function readJson<T>(file: string): Promise<T | null> {
+  let text: string;
+  try {
+    text = await fs.readFile(file, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    const backup = `${file}.corrupt-${Date.now()}`;
+    await fs.copyFile(file, backup).catch(() => {});
+    console.error(`[store] ${path.basename(file)} is not valid JSON; kept a copy at ${backup}`);
+    return null;
+  }
+}
+
+/** Atomic write: temp file + rename, so a crash mid-write can't leave half a file. */
+async function writeJsonAtomic(file: string, data: unknown, pretty = false): Promise<void> {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data));
+  await fs.rename(tmp, file);
+}
+
 class PostgresStore implements Store {
   kind = 'postgres' as const;
   private pool: pg.Pool;
@@ -54,7 +105,7 @@ class PostgresStore implements Store {
   constructor(connectionString: string) {
     const ssl =
       process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : undefined;
-    this.pool = new pg.Pool({ connectionString, ssl });
+    this.pool = new pg.Pool({ connectionString, ssl, ...PG_TIMEOUTS });
     // An idle client dropping (DB restart, network blip) must not crash the process.
     this.pool.on('error', (err) => console.error('[store] idle Postgres client error', err.message));
   }
@@ -125,23 +176,27 @@ class JsonFileStore implements Store {
   kind = 'json-file' as const;
   private file: string;
   private data: Record<string, Mark> = {};
+  // Writes are chained so two concurrent saves can't interleave on disk.
+  private writes: Promise<void> = Promise.resolve();
 
   constructor(file: string) {
     this.file = file;
   }
 
   async init(): Promise<void> {
-    try {
-      this.data = JSON.parse(await fs.readFile(this.file, 'utf8'));
-    } catch {
-      this.data = {};
-      await this.persist();
-    }
+    const data = await readJson<Record<string, Mark>>(this.file);
+    this.data = data && typeof data === 'object' ? data : {};
+    if (!data) await this.persist();
   }
 
-  private async persist(): Promise<void> {
-    await fs.mkdir(path.dirname(this.file), { recursive: true });
-    await fs.writeFile(this.file, JSON.stringify(this.data, null, 2));
+  private serial(fn: () => Promise<void>): Promise<void> {
+    const next = this.writes.then(fn, fn);
+    this.writes = next.catch(() => {});
+    return next;
+  }
+
+  private persist(): Promise<void> {
+    return this.serial(() => writeJsonAtomic(this.file, this.data, true));
   }
 
   async getAll(): Promise<MarkMaps> {
@@ -155,17 +210,16 @@ class JsonFileStore implements Store {
   }
 
   private kv: Record<string, { value: unknown; updatedAt: number }> | null = null;
+  private kvLoading: Promise<Record<string, { value: unknown; updatedAt: number }>> | null = null;
   private kvFile() {
     return path.join(path.dirname(this.file), 'kv.json');
   }
-  private async loadKV() {
-    if (this.kv) return this.kv;
-    try {
-      this.kv = JSON.parse(await fs.readFile(this.kvFile(), 'utf8'));
-    } catch {
-      this.kv = {};
-    }
-    return this.kv!;
+  private loadKV() {
+    if (this.kv) return Promise.resolve(this.kv);
+    this.kvLoading ??= readJson<Record<string, { value: unknown; updatedAt: number }>>(this.kvFile())
+      .catch(() => null)
+      .then((kv) => (this.kv = kv && typeof kv === 'object' ? kv : {}));
+    return this.kvLoading;
   }
 
   async getKV<T>(key: string): Promise<{ value: T; updatedAt: number } | null> {
@@ -176,8 +230,7 @@ class JsonFileStore implements Store {
   async setKV(key: string, value: unknown): Promise<void> {
     const kv = await this.loadKV();
     kv[key] = { value, updatedAt: Date.now() };
-    await fs.mkdir(path.dirname(this.kvFile()), { recursive: true });
-    await fs.writeFile(this.kvFile(), JSON.stringify(kv));
+    await this.serial(() => writeJsonAtomic(this.kvFile(), kv));
   }
 }
 

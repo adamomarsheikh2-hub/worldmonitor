@@ -63,6 +63,8 @@ const STRINGS = {
   'globe.open': { en: 'Click to open', de: 'Klicken zum Öffnen' },
   'globe.threat': { en: 'Threat', de: 'Bedrohung' },
   'globe.loading': { en: 'Loading the globe…', de: 'Globus wird geladen…' },
+  'globe.unavailable': { en: 'Couldn’t load the world map.', de: 'Weltkarte konnte nicht geladen werden.' },
+  'globe.retry': { en: 'Retry', de: 'Erneut versuchen' },
   // rail
   'rail.brief': { en: 'Daily brief', de: 'Tageslage' },
   'rail.hotspots': { en: 'Hotspots', de: 'Brennpunkte' },
@@ -91,6 +93,7 @@ const STRINGS = {
     de: 'Verfasst um {clock}, bei Weltspannung {score} ({label})',
   },
   'brief.failed': { en: 'Couldn’t write a brief right now.', de: 'Bericht konnte gerade nicht erstellt werden.' },
+  'brief.loadFailed': { en: 'Couldn’t load the brief. Retrying…', de: 'Bericht konnte nicht geladen werden. Neuer Versuch…' },
   // country panel
   'cp.country': { en: 'Country', de: 'Land' },
   'cp.threat': { en: 'Threat', de: 'Bedrohung' },
@@ -384,6 +387,7 @@ const STRINGS = {
   'ld.heading': { en: 'Heading', de: 'Kurs' },
   'ld.origin': { en: 'Registered in', de: 'Registriert in' },
   'ld.asOf': { en: 'Position from', de: 'Position von' },
+  'ld.lost': { en: 'Lost contact: no longer in the latest feed (landed, out of range or transponder off).', de: 'Kontakt verloren: nicht mehr in den aktuellen Daten (gelandet, außer Reichweite oder Transponder aus).' },
   'ld.kind': { en: 'Vessel type', de: 'Schiffstyp' },
   'ld.dest': { en: 'Destination', de: 'Ziel' },
   'ld.track': { en: 'Track live on adsb.lol', de: 'Live auf adsb.lol verfolgen' },
@@ -432,7 +436,7 @@ interface LangValue {
   lang: Lang;
   setLang: (l: Lang) => void;
   t: (key: StringKey, vars?: Record<string, string | number>) => string;
-  ago: (ms: number) => string;
+  ago: (ms: number | null | undefined) => string;
   /** A server score message (`sc.m.<k>`, channel-specific `sc.m.<ch>.<k>` first), numbers and dates in the locale; null when untranslated. */
   tm: (msg: Msg, ch?: string) => string | null;
   /** A number in the current locale (up to `digits` decimals). */
@@ -475,15 +479,30 @@ export function LangProvider({ children }: { children: ReactNode }) {
       if (vars) for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
       return s;
     };
-    const ago = (ms: number) => {
-      const m = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    const locale = lang === 'de' ? 'de-DE' : 'en-GB';
+    const ago = (ms: number | null | undefined) => {
+      // Missing or bogus stamps (undefined → NaN, 0 → 1970) get a dash, not "NaNd" / "20,000d ago".
+      if (ms == null || !Number.isFinite(ms) || ms <= 0) return '—';
+      const date = () =>
+        new Date(ms).toLocaleDateString(locale, {
+          day: 'numeric',
+          month: 'short',
+          ...(new Date(ms).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }),
+        });
+      const diff = Date.now() - ms;
+      // A few minutes ahead is clock skew ("just now"); further ahead is a real
+      // future time, so show its date rather than pretend it just happened.
+      if (diff < -5 * 60000) return date();
+      // Floor, not round: 90 minutes is "1h ago", not "2h ago".
+      const m = Math.floor(Math.max(0, diff) / 60000);
       if (m < 1) return t('time.justNow');
       if (m < 60) return t('time.m', { n: m });
-      const h = Math.round(m / 60);
+      const h = Math.floor(m / 60);
       if (h < 24) return t('time.h', { n: h });
-      return t('time.d', { n: Math.round(h / 24) });
+      const d = Math.floor(h / 24);
+      // Past a month a relative age stops being useful; show the date.
+      return d <= 30 ? t('time.d', { n: d }) : date();
     };
-    const locale = lang === 'de' ? 'de-DE' : 'en-GB';
     const num = (n: number, digits = 1) => n.toLocaleString(locale, { maximumFractionDigits: digits });
     const fmtVal = (v: string | number): string => {
       if (typeof v === 'number') return num(v, Number.isInteger(v) ? 0 : Math.abs(v) < 10 ? 2 : 1);

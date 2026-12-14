@@ -21,14 +21,27 @@ export function CountryBriefView({ iso3 }: { iso3: string }) {
     }
     setState('loading');
     let alive = true;
-    getCountryBrief(iso3, lang)
-      .then((r) => {
-        cache.set(key, { at: Date.now(), b: r.brief, ai: r.ai });
-        if (alive) setState({ b: r.brief, ai: r.ai });
-      })
-      .catch(() => alive && setState('error'));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let tries = 0;
+    const load = () =>
+      getCountryBrief(iso3, lang)
+        .then((r) => {
+          // Cache real briefs only: a null one (generation failed or still
+          // running) would otherwise pin "Couldn't write a brief" for 10 minutes.
+          if (r.brief) cache.set(key, { at: Date.now(), b: r.brief, ai: r.ai });
+          if (alive) setState({ b: r.brief, ai: r.ai });
+        })
+        .catch(() => {
+          if (!alive) return;
+          // Transient failure: retry a few times with backoff before giving up.
+          if (tries < 3) {
+            timer = setTimeout(load, 3000 * 2 ** tries++);
+          } else setState('error');
+        });
+    load();
     return () => {
       alive = false;
+      if (timer) clearTimeout(timer);
     };
   }, [iso3, lang, key]);
 

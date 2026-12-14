@@ -15,6 +15,7 @@
 // outflow country. Everywhere else, targeted Google-News policy queries.
 import { fetchNews } from './googleNews';
 import type { CountryConfig } from '../data/countries';
+import { parseUtc } from '../lib/time';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -213,7 +214,7 @@ async function fetchUkBills(country: string): Promise<PolicyEvent[]> {
           country,
           b.shortTitle || 'Untitled bill',
           'UK Parliament',
-          b.lastUpdate ? Date.parse(b.lastUpdate) || Date.now() : Date.now(),
+          b.lastUpdate ? parseUtc(b.lastUpdate) || Date.now() : Date.now(),
           b.billId ? `https://bills.parliament.uk/bills/${b.billId}` : undefined,
           b.currentStage?.description,
         ),

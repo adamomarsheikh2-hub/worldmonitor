@@ -6,22 +6,31 @@ import { getWorldBrief, type WorldBrief } from '../services/world';
 export function BriefCard({ onCountry, compact = false }: { onCountry?: (iso3: string) => void; compact?: boolean }) {
   const { t, lang, ago } = useLang();
   const [brief, setBrief] = useState<WorldBrief | null>(null);
-  const [state, setState] = useState<'loading' | 'ok' | 'generating' | 'none' | 'noai'>('loading');
+  const [state, setState] = useState<'loading' | 'ok' | 'generating' | 'none' | 'noai' | 'error'>('loading');
   const [expanded, setExpanded] = useState(!compact);
 
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let fails = 0;
     const load = () =>
       getWorldBrief(lang)
         .then((r) => {
           if (!alive) return;
+          fails = 0;
           setBrief(r.brief);
           setState(r.brief ? 'ok' : !r.ai ? 'noai' : r.generating ? 'generating' : 'none');
           // While a brief is being written (or none exists yet), check back soon.
           timer = setTimeout(load, r.generating || !r.brief ? 20000 : 10 * 60 * 1000);
         })
-        .catch(() => alive && setState('none'));
+        .catch(() => {
+          if (!alive) return;
+          // A failed request (deploy, network blip) must not end the polling:
+          // keep any brief already shown and retry with backoff (5s … 5 min).
+          fails += 1;
+          setState((s) => (s === 'ok' ? s : 'error'));
+          timer = setTimeout(load, Math.min(5000 * 2 ** (fails - 1), 5 * 60 * 1000));
+        });
     load();
     return () => {
       alive = false;
@@ -33,7 +42,13 @@ export function BriefCard({ onCountry, compact = false }: { onCountry?: (iso3: s
   if (!brief) {
     return (
       <div className="brief brief-empty">
-        {state === 'noai' ? t('brief.noAi') : state === 'generating' ? t('brief.generating') : t('brief.none')}
+        {state === 'noai'
+          ? t('brief.noAi')
+          : state === 'generating'
+          ? t('brief.generating')
+          : state === 'error'
+          ? t('brief.loadFailed')
+          : t('brief.none')}
       </div>
     );
   }

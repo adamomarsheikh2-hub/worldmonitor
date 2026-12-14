@@ -97,9 +97,11 @@ export function feed(query: FeedQuery = {}): FeedItem[] {
   return items
     .sort((a, b) => b.publishedMs - a.publishedMs)
     .filter((i) => {
-      const k = i.title.toLowerCase().replace(/[^a-z0-9 ]/g, '').slice(0, 80);
-      if (seen.has(k) || seen.has(i.id)) return false;
-      seen.add(k);
+      // Unicode-aware key: an ASCII-only key is empty for Arabic, Cyrillic or
+      // CJK titles, which would make every such item a "duplicate" of the first.
+      const k = `t:${i.title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 80)}`;
+      if ((k !== 't:' && seen.has(k)) || seen.has(i.id)) return false;
+      if (k !== 't:') seen.add(k);
       seen.add(i.id);
       return true;
     })

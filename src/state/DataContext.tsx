@@ -97,9 +97,30 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const poll = setInterval(() => load(false), 90000);
 
     // Live push: the server streams fresh WFVI + alerts on each refresh (SSE).
+    // A non-200 reply (e.g. a 502 during a deploy) closes an EventSource for
+    // good, so reconnect ourselves with backoff (2s, 4s … up to 60s).
     let es: EventSource | null = null;
-    try {
-      es = new EventSource(`${'/api'}/stream`);
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let backoff = 2000;
+    const connect = () => {
+      if (!alive) return;
+      try {
+        es = new EventSource(`${'/api'}/stream`);
+      } catch {
+        return; /* SSE unsupported — polling still keeps data fresh */
+      }
+      es.onopen = () => {
+        backoff = 2000;
+      };
+      es.onerror = () => {
+        // While CONNECTING the browser is already retrying on its own.
+        if (!es || es.readyState !== EventSource.CLOSED) return;
+        es.close();
+        es = null;
+        if (!alive) return;
+        retryTimer = setTimeout(connect, backoff);
+        backoff = Math.min(backoff * 2, 60000);
+      };
       es.addEventListener('snapshot', (ev) => {
         if (!alive) return;
         try {
@@ -115,13 +136,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
           /* ignore malformed frame */
         }
       });
-    } catch {
-      /* SSE unsupported — polling still keeps data fresh */
-    }
+    };
+    connect();
 
     return () => {
       alive = false;
       clearInterval(poll);
+      if (retryTimer) clearTimeout(retryTimer);
       es?.close();
     };
   }, []);

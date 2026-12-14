@@ -1,8 +1,8 @@
 // Intelligence dashboard.
 // Renders the live WFVI board, the alert stack and policy-passage predictions,
 // all driven by the backend intelligence layer (spec §3, §5, §6, §7).
-import { useState } from 'react';
-import { ESC_LAYER, useEscape } from '../lib/useEscape';
+import { useRef, useState } from 'react';
+import { ESC_LAYER, useDialogFocus, useEscape } from '../lib/useEscape';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
 import type { Alert, PolicyPassage, TierGroup, WfviResult } from '../services/api';
@@ -152,6 +152,8 @@ export function IntelligenceView() {
   const [q, setQ] = useState('');
   const [tierSel, setTierSel] = useState<'all' | 'alerts' | 0 | 1 | 2 | 3>('all');
   useEscape(intelOpen, ESC_LAYER.intel, closeIntel);
+  const dlg = useRef<HTMLDivElement>(null);
+  useDialogFocus(intelOpen, dlg);
 
   if (!intelOpen) return null;
 
@@ -181,7 +183,7 @@ export function IntelligenceView() {
   const fPolicy = (predictions?.policyPassage ?? []).filter((p) => keep(p.country, tierOf(p.country)));
 
   return (
-    <div className="ig-overlay">
+    <div className="ig-overlay" ref={dlg} role="dialog" aria-modal="true" aria-label="Intelligence" tabIndex={-1}>
       <div className="ig-wrap">
         <div className="ig-hero">
           <button className="ig-close" onClick={closeIntel}>

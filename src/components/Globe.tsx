@@ -130,6 +130,10 @@ export function Globe() {
   const tipSubRef = useRef<HTMLDivElement>(null);
 
   const inst = useRef<GlobeInstance | null>(null);
+  // Set once the SVG globe exists, so effects that need it re-run after a late build.
+  const [ready, setReady] = useState(false);
+  const [atlasFailed, setAtlasFailed] = useState(false);
+  const retryAtlasRef = useRef<(() => void) | null>(null);
 
   // Latest state, readable from long-lived D3 callbacks without re-init.
   const themeRef = useRef<ThemeName>(theme);
@@ -367,7 +371,10 @@ export function Globe() {
           if (!ev.sourceEvent) return;
           gi.dragging = true;
           gi.dragged = false;
+          // Clear it too: the auto-spin waits while gi.fly is set, so a stopped
+          // but remembered flight would stop the spin for good.
           gi.fly?.stop();
+          gi.fly = null;
           gi.lastInteract = Date.now();
         })
         .on('zoom', (ev: d3.D3ZoomEvent<SVGSVGElement, unknown>) => {
@@ -423,6 +430,7 @@ export function Globe() {
 
       layout();
       if (loadRef.current) loadRef.current.style.display = 'none';
+      setReady(true);
 
       svg
         .call(zoom as any)
@@ -486,6 +494,9 @@ export function Globe() {
           } else if (tip.classList.contains('show')) {
             tip.classList.remove('show');
             gi.svg.style('cursor', 'grab');
+            // The point hid the country tooltip; the pointer never left the
+            // country, so no mouseenter will bring it back. Restore it here.
+            if (gi.hover && tipRef.current) tipRef.current.classList.add('show');
           }
         });
       };
@@ -502,13 +513,16 @@ export function Globe() {
     if (cached) {
       build(cached as CountryFeature[]);
     } else {
-      loadWorldFeatures()
-        .then((f) => build(f as CountryFeature[]))
-        .catch(() => {
-          if (loadRef.current) {
-            loadRef.current.textContent = 'Globe data unavailable — use search to open countries.';
-          }
-        });
+      // The loader already retries with backoff; if it still fails, offer a
+      // Retry button instead of leaving an empty globe until a full reload.
+      const tryLoad = () => {
+        setAtlasFailed(false);
+        loadWorldFeatures()
+          .then((f) => build(f as CountryFeature[]))
+          .catch(() => !cancelled && setAtlasFailed(true));
+      };
+      retryAtlasRef.current = tryLoad;
+      tryLoad();
     }
 
     return () => {
@@ -552,8 +566,13 @@ export function Globe() {
       const iso = isoOf(d);
       return cname(iso ? byIso3[iso] : undefined, d.properties.name).toUpperCase();
     });
+    // Dimming and the selection outline both map shapes to ISO3 through the
+    // atlas, and the region filter needs each country's region: before
+    // /api/world arrives every shape looks unmatched (whole globe dimmed).
+    applyOpacity(g, filterRef.current);
+    applySelection(g);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threat, atlas, byIso3, lang, mode, markets]);
+  }, [threat, atlas, byIso3, lang, mode, markets, ready]);
 
   // --- re-apply filter opacity on filter/query/region change ---
   useEffect(() => {
@@ -567,6 +586,9 @@ export function Globe() {
   // Rotates to the country and zooms so it fills a good part of the view; on
   // close, eases back to the view (zoom and rotation) the user had before.
   const preFocus = useRef<{ k: number; rotation: [number, number] } | null>(null);
+  // Country already flown to: the effect also re-runs when the atlas or the
+  // globe arrives late, and must not fly again on every /api/world poll.
+  const focused = useRef<string | null>(null);
   const flyTo = (g: GlobeInstance, to: [number, number], k: number, ms: number) => {
     g.fly?.stop();
     g.svg.interrupt();
@@ -595,13 +617,18 @@ export function Globe() {
     if (!g) return;
     applySelection(g);
     if (!panelIso3) {
+      focused.current = null;
       const back = preFocus.current;
       preFocus.current = null;
       if (back) flyTo(g, back.rotation, back.k, 650);
       return;
     }
+    if (focused.current === panelIso3) return;
+    // Not found yet when the panel opened before /api/world loaded (no atlas
+    // to map shapes to ISO3); the [atlas] dependency retries once it arrives.
     const feat = (g.cg.selectAll('path').data() as any[]).find((d) => isoOf(d) === panelIso3);
     if (!feat) return;
+    focused.current = panelIso3;
     if (preFocus.current == null) preFocus.current = { k: g.k, rotation: [g.rotation[0], g.rotation[1]] };
     // Angular radius of the country: furthest bounding-box corner from its centre.
     const [[x0, y0], [x1, y1]] = d3.geoBounds(feat);
@@ -618,7 +645,7 @@ export function Globe() {
     const [lon, lat] = c;
     flyTo(g, [-lon, Math.max(-60, Math.min(60, -lat))], targetK, 750);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [panelIso3]);
+  }, [panelIso3, atlas, ready]);
 
   // The zoom controls render into the app's left column (#zoom-slot) so they
   // stack under the other panels instead of floating at a fixed offset.
@@ -646,7 +673,16 @@ export function Globe() {
         <canvas className="glayer" ref={canvasRef} />
         <div className="ltip" ref={ltipRef} />
         <div className="gload" ref={loadRef}>
-          {t('globe.loading')}
+          {atlasFailed ? (
+            <>
+              {t('globe.unavailable')}{' '}
+              <button className="gload-retry" onClick={() => retryAtlasRef.current?.()}>
+                {t('globe.retry')}
+              </button>
+            </>
+          ) : (
+            t('globe.loading')
+          )}
         </div>
       </div>
       <div className="tip" ref={tipRef}>

@@ -40,6 +40,7 @@
 // over 100 scales the news-derived parts down to fit).
 import { hazardKind } from './hazardKinds';
 import pg from 'pg';
+import { PG_TIMEOUTS } from '../store';
 import { TRACKED, BY_ISO3 } from '../world/countryIndex';
 import { kvGet, kvSet } from '../world/persist';
 import { baselineFor } from './baseline';
@@ -823,7 +824,7 @@ async function initSnapshots(): Promise<void> {
   if (!url) return;
   try {
     const ssl = process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : undefined;
-    snapshotPool = new pg.Pool({ connectionString: url, ssl, max: 2 });
+    snapshotPool = new pg.Pool({ connectionString: url, ssl, max: 2, ...PG_TIMEOUTS });
     snapshotPool.on('error', (err) => console.error('[score] idle client error', err.message));
     await snapshotPool.query(`
       CREATE TABLE IF NOT EXISTS score_snapshots (

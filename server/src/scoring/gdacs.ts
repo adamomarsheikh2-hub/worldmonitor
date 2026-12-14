@@ -72,7 +72,11 @@ async function fetchList(types: string, levels: string, fromDate: string): Promi
   }
 }
 
-const utc = (s?: string) => (s ? Date.parse(s.endsWith('Z') ? s : `${s}Z`) : NaN);
+// GDACS times are UTC, usually without a zone ("2026-12-14T06:00:00"); some
+// carry one ("…Z" or "+02:00"), which must not get a second "Z" appended.
+const HAS_ZONE = /(Z|[+-]\d{2}:?\d{2})$/i;
+export const utc = (s?: string) => (s ? Date.parse(HAS_ZONE.test(s.trim()) ? s.trim() : `${s.trim()}Z`) : NaN);
+const Levels = ['Green', 'Orange', 'Red'] as const;
 
 async function refresh(): Promise<void> {
   const from = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
@@ -83,9 +87,24 @@ async function refresh(): Promise<void> {
     ]);
     const rows: EventRow[] = [];
     const next = new Map<string, ActiveAlert>();
+    // One entry per event: its latest episode decides the level, so a
+    // downgrade (Red → Orange) replaces the earlier level instead of adding to it.
+    const latest = new Map<string, Feature>();
     for (const f of [...major, ...greens]) {
+      const k = `${f.properties.eventtype}${f.properties.eventid}`;
+      const have = latest.get(k);
+      const ep = (x: Feature) => [x.properties.episodeid ?? 0, utc(x.properties.todate) || 0];
+      const [a1, a2] = ep(f);
+      const [b1, b2] = have ? ep(have) : [-1, -1];
+      if (!have || a1 > b1 || (a1 === b1 && a2 > b2)) latest.set(k, f);
+    }
+    // Rows of an event at a level it no longer has are demoted; the current
+    // level's row is re-asserted (it may have been demoted earlier).
+    const superseded: string[] = [];
+    const current = new Map<string, { sev: number; rule: string; ids: string[] }>();
+    for (const f of latest.values()) {
       const p = f.properties;
-      const level = (['Green', 'Orange', 'Red'] as const).find((l) => l.toLowerCase() === String(p.alertlevel).toLowerCase());
+      const level = Levels.find((l) => l.toLowerCase() === String(p.alertlevel).toLowerCase());
       if (!level) continue;
       const isos = [
         ...new Set([p.iso3, ...(p.affectedcountries ?? []).map((c) => c.iso3)].filter((x): x is string => !!x && !!BY_ISO3[x])),
@@ -96,10 +115,17 @@ async function refresh(): Promise<void> {
       const title = `${TYPE_NAME[p.eventtype] ?? p.eventtype}: ${p.name ?? ''} — GDACS ${level} alert`;
       const url = p.url?.report ?? null;
       const cluster = clusterFor(title, ts);
+      const severity = (p.eventtype === 'DR' ? 1 : RANK[level]) as 1 | 2 | 3;
+      const rule = `gdacs-${level.toLowerCase()}`;
       for (const iso3 of isos) {
+        const id = eventId('gdacs', `${p.eventtype}${p.eventid}${level}`, iso3);
+        for (const other of Levels) if (other !== level) superseded.push(eventId('gdacs', `${p.eventtype}${p.eventid}${other}`, iso3));
+        const cur = current.get(`${severity}|${rule}`) ?? { sev: severity, rule, ids: [] };
+        cur.ids.push(id);
+        current.set(`${severity}|${rule}`, cur);
         rows.push({
           // Alert level in the id: an escalation (Green → Orange) is a new event.
-          id: eventId('gdacs', `${p.eventtype}${p.eventid}${level}`, iso3),
+          id,
           ts,
           seen: Date.now(),
           iso3,
@@ -107,13 +133,13 @@ async function refresh(): Promise<void> {
           sourceType: 'gdacs',
           reliability: 1,
           channel: 'hazard',
-          severity: (p.eventtype === 'DR' ? 1 : RANK[level]) as 1 | 2 | 3,
+          severity,
           clusterId: cluster,
           eventKey: `gdacs:${p.eventtype}${p.eventid}`,
           title,
           url,
           textHash: textHash(title),
-          rule: `gdacs-${level.toLowerCase()}`,
+          rule,
           facts: null,
         });
         if (p.eventtype === 'DR') continue;
@@ -126,6 +152,8 @@ async function refresh(): Promise<void> {
     active.clear();
     for (const [k, v] of next) active.set(k, v);
     await events().insert(rows);
+    await events().setClass(superseded, 'info', 0, 'gdacs-superseded');
+    for (const c of current.values()) await events().setClass(c.ids, 'hazard', c.sev, c.rule);
     lastOk = Date.now();
     lastError = null;
   } catch (err) {

@@ -24,6 +24,7 @@ const brief = (q: Quote | null | undefined, name?: string) =>
         changePct: q.changePct,
         currency: q.currency,
         stale: q.stale,
+        digits: q.digits,
         time: q.time,
         spark: q.closes.slice(-5),
       }
@@ -132,6 +133,7 @@ marketsRouter.get('/stock/:symbol', async (req: Request, res: Response) => {
     volume: base.volume,
     time: base.time,
     stale: base.stale,
+    digits: base.digits,
     tv: tvSymbol(base.symbol, base.exchangeCode),
     closes: h?.closes ?? [],
     times: h?.times ?? [],

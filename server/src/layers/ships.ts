@@ -6,14 +6,15 @@ import { CHOKEPOINTS } from './chokepoints';
 import { idle, onWake, whileActive } from '../activity';
 
 export type ShipKind = 'cargo' | 'tanker' | 'passenger' | 'military' | 'fishing' | 'other';
-export type ShipRow = [mmsi: number, lat: number, lon: number, cog: number, sogKn: number, name: string, kind: ShipKind, dest: string];
+// cog / sogKn are null when the AIS "not available" value was sent (360°, 102.3 kn).
+export type ShipRow = [mmsi: number, lat: number, lon: number, cog: number | null, sogKn: number | null, name: string, kind: ShipKind, dest: string];
 
 interface Ship {
   mmsi: number;
   lat: number;
   lon: number;
-  cog: number;
-  sog: number;
+  cog: number | null;
+  sog: number | null;
   name: string;
   kind: ShipKind;
   dest: string;
@@ -22,12 +23,20 @@ interface Ship {
 }
 
 const ships = new Map<number, Ship>();
-const meta = new Map<number, { name: string; kind: ShipKind; dest: string }>();
+// Static data (name, type, destination) per MMSI; `at` = last time it was
+// refreshed or used, so vessels gone for a day are evicted.
+const meta = new Map<number, { name: string; kind: ShipKind; dest: string; at: number }>();
+const META_TTL_MS = 24 * 3600 * 1000;
 let digitrafficAt: number | null = null;
 let aisstreamAt: number | null = null;
 let aisstreamState: 'off' | 'connecting' | 'live' | 'error' = 'off';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
+// AIS "not available" sentinels: course 360 (or more), speed 102.3 kn (1023 in
+// tenths). Kept as null rather than drawn as real values.
+const cogOf = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 360 ? v : null);
+const sogOf = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 102.2 ? v : null);
 
 export function kindOf(type: number | undefined): ShipKind {
   if (type == null) return 'other';
@@ -61,7 +70,8 @@ async function refreshDigitrafficMeta(): Promise<void> {
       shipType?: number;
       destination?: string;
     }[];
-    for (const v of list) meta.set(v.mmsi, { name: (v.name ?? '').trim(), kind: kindOf(v.shipType), dest: (v.destination ?? '').trim() });
+    const now = Date.now();
+    for (const v of list) meta.set(v.mmsi, { name: (v.name ?? '').trim(), kind: kindOf(v.shipType), dest: (v.destination ?? '').trim(), at: now });
   } catch (err) {
     console.warn('[layers] digitraffic vessels failed', (err as Error).message);
   }
@@ -76,12 +86,13 @@ async function refreshDigitraffic(): Promise<void> {
       const [lon, lat] = f.geometry?.coordinates ?? [];
       if (typeof lat !== 'number' || typeof lon !== 'number') continue;
       const m = meta.get(f.mmsi);
+      if (m) m.at = Date.now();
       ships.set(f.mmsi, {
         mmsi: f.mmsi,
         lat,
         lon,
-        cog: f.properties.cog ?? 0,
-        sog: f.properties.sog ?? 0,
+        cog: cogOf(f.properties.cog),
+        sog: sogOf(f.properties.sog),
         name: m?.name ?? '',
         kind: m?.kind ?? 'other',
         dest: m?.dest ?? '',
@@ -110,6 +121,26 @@ function startAisstream(key: string): void {
   let retry = 5000;
   let paused = false;
   let current: WebSocket | null = null;
+  // Liveness: a half-open socket never fires onclose, so with no message for
+  // STALL_MS the stream is marked not live and the socket is replaced.
+  const STALL_MS = 5 * 60 * 1000;
+  let lastMsg = 0;
+  setInterval(() => {
+    if (paused || !current || !lastMsg || Date.now() - lastMsg < STALL_MS) return;
+    console.warn(`[layers] aisstream silent for ${Math.round((Date.now() - lastMsg) / 60000)} min, reconnecting`);
+    aisstreamState = 'connecting';
+    lastMsg = 0;
+    const stale = current;
+    current = null;
+    stale.onclose = null;
+    stale.onmessage = null;
+    try {
+      stale.close();
+    } catch {
+      /* already closed */
+    }
+    connect();
+  }, 60 * 1000);
   // Drop the stream while nobody is using the site (lets Railway sleep the app).
   setInterval(() => {
     if (idle() && current && !paused) {
@@ -128,10 +159,13 @@ function startAisstream(key: string): void {
     aisstreamState = 'connecting';
     const ws = new WS('wss://stream.aisstream.io/v0/stream');
     current = ws;
+    lastMsg = Date.now(); // the connect itself starts the liveness clock
     ws.onopen = () => {
       ws.send(JSON.stringify({ APIKey: key, BoundingBoxes: boxes, FilterMessageTypes: ['PositionReport', 'ShipStaticData'] }));
     };
     ws.onmessage = async (ev: MessageEvent) => {
+      if (ws !== current) return;
+      lastMsg = Date.now();
       try {
         const raw = typeof ev.data === 'string' ? ev.data : await (ev.data as Blob).text();
         const m = JSON.parse(raw) as {
@@ -149,20 +183,22 @@ function startAisstream(key: string): void {
         aisstreamAt = Date.now();
         if (m.MessageType === 'ShipStaticData') {
           const s = m.Message?.ShipStaticData;
-          meta.set(md.MMSI, { name: (s?.Name ?? md.ShipName ?? '').trim(), kind: kindOf(s?.Type), dest: (s?.Destination ?? '').trim() });
+          const sm = { name: (s?.Name ?? md.ShipName ?? '').trim(), kind: kindOf(s?.Type), dest: (s?.Destination ?? '').trim() };
+          meta.set(md.MMSI, { ...sm, at: Date.now() });
           const cur = ships.get(md.MMSI);
-          if (cur) Object.assign(cur, meta.get(md.MMSI));
+          if (cur) Object.assign(cur, sm);
           return;
         }
         const p = m.Message?.PositionReport;
         if (!p) return;
         const mm = meta.get(md.MMSI);
+        if (mm) mm.at = Date.now();
         ships.set(md.MMSI, {
           mmsi: md.MMSI,
           lat: md.latitude,
           lon: md.longitude,
-          cog: p.Cog ?? 0,
-          sog: p.Sog ?? 0,
+          cog: cogOf(p.Cog),
+          sog: sogOf(p.Sog),
           name: mm?.name || (md.ShipName ?? '').trim(),
           kind: mm?.kind ?? 'other',
           dest: mm?.dest ?? '',
@@ -174,9 +210,11 @@ function startAisstream(key: string): void {
       }
     };
     ws.onerror = () => {
+      if (ws !== current) return;
       aisstreamState = 'error';
     };
     ws.onclose = () => {
+      if (ws !== current) return; // replaced by the liveness check
       current = null;
       if (paused) return;
       if (aisstreamState !== 'error') aisstreamState = 'connecting';
@@ -190,6 +228,8 @@ function startAisstream(key: string): void {
 function prune(): void {
   const cutoff = Date.now() - 45 * 60 * 1000;
   for (const [k, s] of ships) if (s.seen < cutoff) ships.delete(k);
+  const metaCut = Date.now() - META_TTL_MS;
+  for (const [k, m] of meta) if (m.at < metaCut && !ships.has(k)) meta.delete(k);
 }
 
 export function startShips(): void {
@@ -204,7 +244,8 @@ export function startShips(): void {
 
 export function shipsLayer() {
   const items: ShipRow[] = [];
-  for (const s of ships.values()) items.push([s.mmsi, r3(s.lat), r3(s.lon), Math.round(s.cog), Math.round(s.sog * 10) / 10, s.name, s.kind, s.dest]);
+  for (const s of ships.values())
+    items.push([s.mmsi, r3(s.lat), r3(s.lon), s.cog == null ? null : Math.round(s.cog), s.sog == null ? null : Math.round(s.sog * 10) / 10, s.name, s.kind, s.dest]);
   return {
     items,
     updatedAt: Math.max(digitrafficAt ?? 0, aisstreamAt ?? 0) || null,

@@ -1,7 +1,9 @@
 import { onWake, whileActive } from '../activity';
 // Military aircraft broadcasting ADS-B, from adsb.lol's public /v2/mil feed
 // (community-run, no key). Only aircraft that choose to transmit show up.
-export type AircraftRow = [hex: string, lat: number, lon: number, track: number, altFt: number | null, speedKt: number | null, callsign: string, type: string, reg: string];
+// track: null when the feed has no track/heading. altFt: 0 = on the ground
+// ("ground" in the feed), null = altitude not reported.
+export type AircraftRow = [hex: string, lat: number, lon: number, track: number | null, altFt: number | null, speedKt: number | null, callsign: string, type: string, reg: string];
 
 let rows: AircraftRow[] = [];
 let updatedAt: number | null = null;
@@ -49,12 +51,14 @@ async function refresh(): Promise<void> {
       const lon = a.lon as number | undefined;
       if (typeof lat !== 'number' || typeof lon !== 'number') continue;
       if (typeof a.seen_pos === 'number' && a.seen_pos > 120) continue; // stale position
-      const alt = typeof a.alt_baro === 'number' ? a.alt_baro : null; // "ground" → null
+      // "ground" → 0; no barometric altitude → geometric altitude, else unknown (null).
+      const alt = typeof a.alt_baro === 'number' ? a.alt_baro : a.alt_baro === 'ground' ? 0 : typeof a.alt_geom === 'number' ? a.alt_geom : null;
+      const hdg = [a.track, a.true_heading, a.mag_heading].find((v): v is number => typeof v === 'number' && Number.isFinite(v));
       next.push([
         String(a.hex ?? ''),
         r2(lat),
         r2(lon),
-        Math.round(Number(a.track ?? a.true_heading ?? 0)),
+        hdg == null ? null : Math.round(hdg),
         alt,
         typeof a.gs === 'number' ? Math.round(a.gs) : null,
         String(a.flight ?? '').trim(),

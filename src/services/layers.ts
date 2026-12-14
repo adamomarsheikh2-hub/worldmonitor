@@ -1,10 +1,11 @@
 // Client for live map layers + cyber.
 export type LayerKey = 'aircraft' | 'flights' | 'ships' | 'chokepoints' | 'cyber';
 
-export type AircraftRow = [string, number, number, number, number | null, number | null, string, string, string];
-export type FlightRow = [number, number, number, number | null, string, string];
+// Heading/course/speed are null when the source doesn't report them.
+export type AircraftRow = [string, number, number, number | null, number | null, number | null, string, string, string];
+export type FlightRow = [number, number, number | null, number | null, string, string];
 export type ShipKind = 'cargo' | 'tanker' | 'passenger' | 'military' | 'fishing' | 'other';
-export type ShipRow = [number, number, number, number, number, string, ShipKind, string];
+export type ShipRow = [number, number, number, number | null, number | null, string, ShipKind, string];
 
 export interface ChokepointItem {
   id: string;

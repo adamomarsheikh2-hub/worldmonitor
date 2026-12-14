@@ -4,10 +4,10 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import compression from 'compression';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
-import { createStore, type Mark } from './store';
+import { createStore, withDbRetry, type Mark } from './store';
 import { worldRouter } from './world/routes';
 import { onHotspotPass, restorePulses, startSweep } from './world/sweep';
-import { initEvents } from './scoring/events';
+import { events, initEvents } from './scoring/events';
 import { seedPipeline } from './scoring/pipeline';
 import { loadBaselines } from './scoring/baseline';
 import { loadConflictHistory } from './scoring/ucdp';
@@ -86,8 +86,19 @@ app.use(express.json({ limit: '64kb' }));
 // ---- API ----
 const api = express.Router();
 
+// A DATABASE_URL that couldn't be reached at boot leaves My List / KV on the
+// local (ephemeral) JSON file: say so instead of a bare "ok".
+let storeFallback = false;
 api.get('/health', (_req: Request, res: Response) => {
-  res.json({ ok: true, store: store.kind });
+  let eventsKind: string | null = null;
+  try {
+    eventsKind = events().kind;
+  } catch {
+    /* not initialised yet */
+  }
+  const dbExpected = !!process.env.DATABASE_URL;
+  const degraded = dbExpected && (store.kind !== 'postgres' || (eventsKind != null && eventsKind !== 'postgres'));
+  res.json({ ok: true, degraded, store: store.kind, storeFallback, events: eventsKind });
 });
 
 // Real ingested data (news + economics), scored by the rule-based news scorer.
@@ -228,13 +239,16 @@ const port = Number(process.env.PORT) || 8080;
 
 async function boot() {
   try {
-    await store.init();
+    // Retry a few times first: one transient error must not move saves to
+    // ephemeral disk for the life of the process.
+    await (store.kind === 'postgres' ? withDbRetry('store', () => store.init()) : store.init());
   } catch (err) {
     // A bad/unreachable DATABASE_URL must not take the whole app down — fall
     // back to the local store so news, dossier and the UI still serve.
     console.error(`Store init failed (${store.kind}); falling back to json-file store`, err);
     if (store.kind === 'postgres') {
       store = createStore(false);
+      storeFallback = true;
       try {
         await store.init();
       } catch (err2) {

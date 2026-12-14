@@ -1,7 +1,8 @@
 import { useApp } from "../state/AppContext";
 import { useData } from "../state/DataContext";
 import { COUNTRIES, SCORE_TIERS } from "../data/countries";
-import { ESC_LAYER, useEscape } from "../lib/useEscape";
+import { useRef } from "react";
+import { ESC_LAYER, useDialogFocus, useEscape } from "../lib/useEscape";
 import {
   actClass,
   displayAction,
@@ -22,6 +23,8 @@ export function NewsModal() {
   } = useApp();
   const { newsById } = useData();
   useEscape(!!newsId, ESC_LAYER.news, closeNews);
+  const dlg = useRef<HTMLDivElement>(null);
+  useDialogFocus(!!newsId && !!newsById(newsId), dlg);
 
   if (!newsId) return null;
   const n = newsById(newsId);
@@ -39,7 +42,15 @@ export function NewsModal() {
 
   return (
     <div className="scrim" onClick={closeNews}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal"
+        ref={dlg}
+        role="dialog"
+        aria-modal="true"
+        aria-label={n.headline}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className={`mhead t-${tier}`}>
           <button className="mclose" aria-label="Close" onClick={closeNews}>
             ✕

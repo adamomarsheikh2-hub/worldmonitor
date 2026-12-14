@@ -18,7 +18,8 @@ function fmtPct(v: number): string {
 }
 
 async function fetchIndicator(iso3: string, indicator: string): Promise<number | null> {
-  const url = `https://api.worldbank.org/v2/country/${iso3}/indicator/${indicator}?format=json&mrv=1`;
+  const code = iso3 === 'UNK' ? 'XKX' : iso3; // Kosovo: the World Bank uses XKX
+  const url = `https://api.worldbank.org/v2/country/${code}/indicator/${indicator}?format=json&mrv=1`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {

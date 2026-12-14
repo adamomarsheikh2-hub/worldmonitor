@@ -17,7 +17,7 @@ import {
   HOME_COUNTRY,
   type WealthProfile,
 } from './data/countries';
-import { cleanSource, fetchNews, isJunkHeadline } from './providers/googleNews';
+import { cleanSource, fetchNewsStrict, isJunkHeadline } from './providers/googleNews';
 import { fetchPublisherFeeds, publisherFeedStatus, type PublisherItem } from './providers/rss';
 import { fetchEconomics } from './providers/worldbank';
 import { fetchInstability, type GdeltSignal } from './providers/gdelt';
@@ -407,17 +407,21 @@ interface CountryResult {
   news: NewsItem[];
   wfvi: WfviResult;
   policyEvents: PolicyEvent[];
-  dossier: CountryData;
+  /** null when the dossier searches failed (the previous dossier is kept). */
+  dossier: CountryData | null;
   econ: EconStats | null;
   profile: CountryProfile;
+  /** The country's news search failed (error / 429), as opposed to "no news". */
+  newsFailed: boolean;
 }
 
 async function ingestCountry(c: (typeof COUNTRIES)[number], now: number): Promise<CountryResult> {
   // --- News (scored) ---
   let scoredAll: NewsItem[] = []; // items about this country (WFVI, dossier)
   let elsewhere: NewsItem[] = []; // search hits whose headline is about another country
+  let newsFailed = false;
   try {
-    const raw = (await fetchNews(c.query)).filter((a) => !isJunkHeadline(a.title, a.source));
+    const raw = (await fetchNewsStrict(c.query)).filter((a) => !isJunkHeadline(a.title, a.source));
     // Fresh items first (see MAX_AGE_MS), then by score, so stale items don't take the country's slots.
     const fresh = (n: NewsItem) => (Date.now() - (n.publishedMs ?? 0) <= MAX_AGE_MS ? 1 : 0);
     // A country search also returns stories about other countries ("Ho Chi Minh
@@ -434,7 +438,8 @@ async function ingestCountry(c: (typeof COUNTRIES)[number], now: number): Promis
     scoredAll.sort((a, b) => fresh(b) - fresh(a) || b.score - a.score);
     elsewhere.sort((a, b) => fresh(b) - fresh(a) || b.score - a.score);
   } catch (err) {
-    console.error(`[ingest] news failed for ${c.name}`, err);
+    newsFailed = true;
+    console.error(`[ingest] news failed for ${c.name}`, (err as Error).message);
   }
 
   // --- Policy / legislative events (Policy Risk sub-score) ---
@@ -449,17 +454,18 @@ async function ingestCountry(c: (typeof COUNTRIES)[number], now: number): Promis
   const wfvi = computeWfvi(c, scoredAll.slice(0, 24), policyEvents, gdeltCache.get(c.name) ?? null, now);
 
   // --- Per-country dossier (signals / intelligence / agreements) ---
-  let dossier: CountryData;
+  let dossier: CountryData | null;
   try {
-    const [sig, intel] = await Promise.all([fetchNews(`${c.term} ${SIGNAL_TERMS}`), fetchNews(`${c.term} ${INTEL_TERMS}`)]);
+    const [sig, intel] = await Promise.all([fetchNewsStrict(`${c.term} ${SIGNAL_TERMS}`), fetchNewsStrict(`${c.term} ${INTEL_TERMS}`)]);
     dossier = {
       signals: buildSignals(sig.filter((a) => !isJunkHeadline(a.title, a.source))),
       intelligence: buildIntelligence(intel.filter((a) => !isJunkHeadline(a.title, a.source))),
       agreements: buildAgreements(scoredAll),
     };
   } catch (err) {
-    console.error(`[ingest] dossier failed for ${c.name}`, err);
-    dossier = { signals: buildSignals([]), intelligence: buildIntelligence([]), agreements: buildAgreements(scoredAll) };
+    // Keep the previous dossier (the caller does) rather than blanking it.
+    console.error(`[ingest] dossier failed for ${c.name}`, (err as Error).message);
+    dossier = null;
   }
 
   // --- Economics ---
@@ -476,6 +482,7 @@ async function ingestCountry(c: (typeof COUNTRIES)[number], now: number): Promis
     policyEvents,
     dossier,
     econ,
+    newsFailed,
     profile: {
       tier: c.tier,
       registry: c.registry,
@@ -503,17 +510,23 @@ async function refresh(): Promise<void> {
     const worker = async () => {
       for (let c = queue.shift(); c; c = queue.shift()) {
         const r = await ingestCountry(c, now);
-        collected.push(...r.news);
-        wfviResults.push(r.wfvi);
+        // A failed news search (error / 429) keeps the country's previous news,
+        // WFVI and profile instead of scoring it as if nothing happened.
+        const prevWfvi = r.newsFailed ? cache.wfvi.find((w) => w.country === c.name) : undefined;
+        const wfvi = prevWfvi ?? r.wfvi;
+        if (prevWfvi) collected.push(...ingestNews.filter((n) => n.country === c.name));
+        else collected.push(...r.news);
+        wfviResults.push(wfvi);
         allPolicyEvents.push(...r.policyEvents);
         if (r.policyEvents.length > 0) policyOk = true;
-        cache.countries[c.name] = r.dossier;
+        if (r.dossier) cache.countries[c.name] = r.dossier;
+        else if (!cache.countries[c.name]) cache.countries[c.name] = { signals: buildSignals([]), intelligence: buildIntelligence([]), agreements: [] };
         if (r.econ && Object.keys(r.econ).length > 0) {
           cache.economics[c.name] = r.econ;
           econOk = true;
         }
-        cache.profiles[c.name] = r.profile;
-        cache.wfvi = [...cache.wfvi.filter((w) => w.country !== c.name), r.wfvi].sort((a, b) => b.wfvi - a.wfvi);
+        if (!prevWfvi || !cache.profiles[c.name]) cache.profiles[c.name] = r.profile;
+        cache.wfvi = [...cache.wfvi.filter((w) => w.country !== c.name), wfvi].sort((a, b) => b.wfvi - a.wfvi);
         emit();
       }
     };

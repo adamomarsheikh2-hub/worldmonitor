@@ -820,6 +820,16 @@ body {
   font-weight: 500;
   letter-spacing: 0.04em;
 }
+.gload-retry {
+  margin-left: 8px;
+  padding: 3px 10px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.25));
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
 .tip {
   position: absolute;
   left: 0;
@@ -6591,4 +6601,62 @@ a.sb-ev-t:hover {
   .app.has-country .hint {
     display: none;
   }
+}
+
+/* Top-level error boundary card (ErrorBoundary.tsx): fixed colours, since the
+   theme may not have mounted when it shows. */
+.errb {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #0b1220;
+  color: #e8edf5;
+  font-family: 'Hanken Grotesk', system-ui, sans-serif;
+  z-index: 1000;
+}
+.errb-card {
+  max-width: 420px;
+  margin: 16px;
+  padding: 24px 26px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  background: #121b2e;
+}
+.errb-card h1 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.errb-card p {
+  margin: 0 0 18px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #b8c2d3;
+}
+.errb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.errb-actions button {
+  padding: 7px 14px;
+  border: 1px solid #4a7fd1;
+  border-radius: 7px;
+  background: #2f64b5;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.errb-actions .errb-secondary {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #d4dbe7;
+}
+/* Dialogs take programmatic focus on open (useDialogFocus); no ring for that. */
+.modal:focus,
+.sd:focus,
+.drawer:focus,
+.ig-overlay:focus {
+  outline: none;
 }
