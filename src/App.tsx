@@ -34,7 +34,8 @@ export function App() {
   useEffect(() => {
     if (panelIso3) setRailOpen(false);
   }, [panelIso3]);
-  // Idle for a while: everything but the globe and the news ticker fades out.
+  // Idle for a while: everything but the globe and the Breaking strip fades
+  // out; the strip moves to the top and the globe to the middle.
   useIdleFade(!!panelIso3 || railOpen || view === 'country');
 
   return (

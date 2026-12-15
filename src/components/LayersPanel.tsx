@@ -3,19 +3,31 @@ import { useState } from 'react';
 import { useLayers } from '../state/LayersContext';
 import { useLang, type StringKey } from '../i18n';
 import { LAYER_COLORS, SHIP_COLORS, SHIP_LEGEND, type LayerKey } from '../services/layers';
-import { HULL, PLANE, riskColor } from '../lib/overlay';
+import { riskColor } from '../lib/overlay';
+import { PLANE_MODEL_DEFS, SHIP_MODEL_DEFS, polysToSvg, type ModelDef, type PlaneKind } from '../lib/models';
 
 const ORDER: LayerKey[] = ['chokepoints', 'aircraft', 'ships', 'cyber'];
 
-/** The globe's ship / plane silhouette as a small SVG, pointing up. */
-function ShapeIcon({ shape, color }: { shape: [number, number][]; color: string }) {
-  const d = shape.map(([x, y], i) => `${i ? 'L' : 'M'}${(x * 6 + 7).toFixed(2)} ${(y * 6 + 7).toFixed(2)}`).join('') + 'Z';
+/**
+ * The globe's ship / aircraft model as a small SVG (same polygons and shades
+ * as the map): aircraft point up in 14 × 14, ships point right in 20 × 10 so
+ * the slim hulls stay legible.
+ */
+function ModelIcon({ model, color, title, ship = false }: { model: ModelDef; color: string; title?: string; ship?: boolean }) {
+  const W = ship ? 20 : 14;
+  const H = ship ? 10 : 14;
+  const sc = (H / 2) * 0.86;
   return (
-    <svg className="lg-ico" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-      <path d={d} fill={color} stroke="rgba(5,10,20,0.75)" strokeWidth="0.8" />
+    <svg className="lg-ico" width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden={title ? undefined : true} role={title ? 'img' : undefined}>
+      {title && <title>{title}</title>}
+      {model.rotor && <circle cx={W / 2} cy={H / 2 + model.rotor[0] * sc} r={model.rotor[1] * sc} fill="rgba(255,214,102,0.16)" stroke="rgba(255,214,102,0.75)" strokeWidth="0.6" />}
+      <path d={polysToSvg(model.body, W, H, ship)} fill={color} stroke="rgba(5,10,20,0.85)" strokeWidth="1.4" strokeLinejoin="round" paintOrder="stroke" />
+      {model.deck && <path d={polysToSvg(model.deck, W, H, ship)} fill="rgba(255,255,255,0.22)" />}
+      {model.detail && <path d={polysToSvg(model.detail, W, H, ship)} fill="rgba(5,10,20,0.5)" />}
     </svg>
   );
 }
+const PLANE_LEGEND: PlaneKind[] = ['large', 'prop', 'fast', 'heli'];
 const LS_OPEN = 'wmLayersOpen';
 
 export function LayersPanel() {
@@ -81,13 +93,15 @@ export function LayersPanel() {
               {on.ships &&
                 SHIP_LEGEND.map((k) => (
                   <span className="lg-item" key={k}>
-                    <ShapeIcon shape={HULL} color={SHIP_COLORS[k]} />
+                    <ModelIcon model={SHIP_MODEL_DEFS[k]} color={SHIP_COLORS[k]} ship />
                     {t(k === 'other' ? 'lg.shipOther' : (`ship.${k}` as StringKey))}
                   </span>
                 ))}
               {on.aircraft && (
                 <span className="lg-item">
-                  <ShapeIcon shape={PLANE} color={LAYER_COLORS.aircraft} />
+                  {PLANE_LEGEND.map((pk) => (
+                    <ModelIcon key={pk} model={PLANE_MODEL_DEFS[pk]} color={LAYER_COLORS.aircraft} title={t(`lg.plane.${pk}` as StringKey)} />
+                  ))}
                   {t('layer.aircraft')}
                 </span>
               )}
@@ -125,6 +139,7 @@ export function LayersPanel() {
               <div>{t('lg.worldwide')}</div>
             </div>
           )}
+          {on.ships && !!data.ships?.counts?.inPort && <div className="lyr-note">{t('lg.inPort', { n: data.ships.counts.inPort })}</div>}
           {on.ships && data.ships && !data.ships.global && <div className="lyr-note">{t('layers.shipsBaltic')}</div>}
           {on.ships && <div className="lyr-note">{t('layer.ships.src')}</div>}
           {/* adsb.fi's terms ask for a credit with a link to its home page. */}

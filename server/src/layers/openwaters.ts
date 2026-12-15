@@ -27,6 +27,12 @@ export interface OwShip {
   dest: string;
   seen: number;
   source: string; // upstream: aishub, barentswatch, digitraffic, udp, station, aisstream …
+  /**
+   * Position snapped to a vector tile's grid: 1/4096 of the tile, so up to
+   * ~0.5 km off on a zoom-3 tile (checked 2026-12-15 against the area query
+   * for the same MMSIs: z3 ±450 m, z5 ±90 m, z7 ±20 m, z9 ±5 m).
+   */
+  coarse?: boolean;
 }
 
 interface OwFeature {
@@ -258,6 +264,7 @@ async function fetchTile(z: number, x: number, y: number): Promise<{ ships: OwSh
         dest: '',
         seen: now - age * 1000,
         source: typeof p.source === 'string' ? p.source : 'openwaters',
+        coarse: true,
       });
     }
     return { ships, vessels, bytes: bytes.length };

@@ -18,6 +18,7 @@
 //    and volunteer receivers. Optional OPENWATERS_AIS_TOKEN raises its limits.
 //  - aisstream.io: global live stream, needs AISSTREAM_API_KEY. Shuts down on
 //    2026-12-31; kept until then, not started after that date.
+import { farInland, onLand } from './landmask';
 import { CHOKEPOINTS } from './chokepoints';
 import { owBoxes, owRestStats, pollOw, pollOwTiles, type OwShip } from './openwaters';
 import { zoneOf, zoneStates } from './zones';
@@ -60,6 +61,7 @@ interface Ship {
   seen: number; // when the position was reported
   got: number; // when we last received it (a slow source re-sends old fixes)
   src: 'digitraffic' | 'aisstream' | 'openwaters';
+  coarse: boolean; // position from a vector tile (snapped to its grid, see OwShip.coarse)
 }
 
 const ships = new Map<number, Ship>();
@@ -174,6 +176,7 @@ async function refreshDigitraffic(): Promise<void> {
         seen: f.properties.timestampExternal ?? Date.now(),
         got: Date.now(),
         src: 'digitraffic',
+        coarse: false,
       });
     }
     digitrafficAt = Date.now();
@@ -285,6 +288,7 @@ function startAisstream(key: string): void {
           seen: Date.now(),
           got: Date.now(),
           src: 'aisstream',
+          coarse: false,
         });
       } catch {
         /* ignore malformed message */
@@ -323,7 +327,11 @@ function mergeOw(rows: OwShip[]): void {
     meta.set(r.mmsi, { name, kind: k, dest, len, flag, at: now });
     const cur = ships.get(r.mmsi);
     // Never replace a fresher fix from another source (Digitraffic, aisstream).
-    if (cur && cur.seen >= r.seen) {
+    // A tile's age is in whole seconds, so the same fix read from a tile can
+    // look up to a second newer than the exact one from an area query: keep
+    // the exact position unless the tile's fix is clearly newer.
+    const sameFixCoarser = cur && r.coarse && !cur.coarse && r.seen - cur.seen < 5000;
+    if (cur && (cur.seen >= r.seen || sameFixCoarser)) {
       if (!cur.name) cur.name = name;
       if (cur.kind === 'other') cur.kind = k;
       if (!cur.dest) cur.dest = dest;
@@ -347,6 +355,7 @@ function mergeOw(rows: OwShip[]): void {
       seen: r.seen,
       got: now,
       src: 'openwaters',
+      coarse: !!r.coarse,
     });
   }
 }
@@ -428,6 +437,27 @@ export function startShips(): void {
 /** What the layer shows: military and larger coast-guard vessels anywhere, everything in an active zone. */
 const worldwide = (s: Ship) => s.kind === 'military' || (s.kind === 'lawenf' && (s.len ?? 0) >= LAWENF_MIN_LEN_M);
 
+// Vessels in port are left out: the layer is about ships passing through, and
+// docks are too small for any coastline we draw, so they would sit on land.
+// A vessel counts as in port when it is stopped (or sends no speed) on the
+// land side of the 1:10m coastline. Ships at anchor offshore and ships moving
+// on rivers and canals stay. Military vessels stay in port too (a naval base
+// is worth seeing) unless they lie well inland, on a river or lake.
+const MOORED_KN = 0.5;
+const MIL_INLAND_KM = 5;
+// A tile position is snapped to a grid, up to ~450 m off, so it must be at
+// least this far inside the coastline before it counts as on land.
+const COARSE_KM = 0.5;
+const portCache = new WeakMap<Ship, { lat: number; lon: number; sog: number | null; kind: ShipKind; in: boolean }>();
+function inPort(s: Ship): boolean {
+  if (s.sog != null && s.sog >= MOORED_KN) return false;
+  const c = portCache.get(s);
+  if (c && c.lat === s.lat && c.lon === s.lon && c.sog === s.sog && c.kind === s.kind) return c.in;
+  const v = s.kind === 'military' ? farInland(s.lat, s.lon, MIL_INLAND_KM) : s.coarse ? farInland(s.lat, s.lon, COARSE_KM) : onLand(s.lat, s.lon);
+  portCache.set(s, { lat: s.lat, lon: s.lon, sog: s.sog, kind: s.kind, in: v });
+  return v;
+}
+
 export function shipsLayer() {
   const zs = zoneStates();
   const active = zs.filter((z) => z.active);
@@ -435,10 +465,15 @@ export function shipsLayer() {
   const items: ShipRow[] = [];
   let military = 0;
   let lawenf = 0;
+  let port = 0;
   for (const s of ships.values()) {
     const zone = zoneOf(s.lat, s.lon, active);
-    if (zone) perZone.set(zone, (perZone.get(zone) ?? 0) + 1);
     if (!zone && !worldwide(s)) continue;
+    if (inPort(s)) {
+      port++;
+      continue;
+    }
+    if (zone) perZone.set(zone, (perZone.get(zone) ?? 0) + 1);
     if (s.kind === 'military') military++;
     else if (s.kind === 'lawenf') lawenf++;
     items.push([
@@ -462,7 +497,7 @@ export function shipsLayer() {
     items,
     updatedAt: Math.max(digitrafficAt ?? 0, aisstreamAt ?? 0, openwatersAt ?? 0) || null,
     zones: zs.map((z) => ({ id: z.id, name: z.name, nameDe: z.nameDe, risk: z.risk, always: z.always, active: z.active, ships: perZone.get(z.id) ?? 0 })),
-    counts: { tracked: ships.size, shown: items.length, military, lawenf },
+    counts: { tracked: ships.size, shown: items.length, military, lawenf, inPort: port },
     sources: {
       digitraffic: digitrafficAt,
       openwaters: ow,

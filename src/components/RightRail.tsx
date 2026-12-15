@@ -94,7 +94,7 @@ export function RightRail({ drawerOpen = false }: { drawerOpen?: boolean } = {})
   }, [signals, query, byIso3]);
 
   return (
-    <aside className={`rail glass ${min ? 'rail-min' : ''}`}>
+    <aside className={`rail newsrail glass ${min ? 'rail-min' : ''}`}>
       <button
         className="lyr-hd rail-hd"
         onClick={toggleMin}

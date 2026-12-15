@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useIntroGlobe } from './useIntroGlobe';
 import styles from './Intro.module.css';
 import { LS_THEME } from '../lib/constants';
+import { globeFitK } from '../lib/globeHandoff';
 
 const LS_INTRO_THEME = 'asteriaIntroTheme';
 
@@ -36,7 +37,11 @@ export function Intro() {
       const stageW = vw - stageRight;
       const dashCx = stageW / 2;
       const dashCy = vh / 2;
-      const dashR = Math.min(stageW, vh) / 2 - 26;
+      // Top bar + Breaking strip above the globe (mirrors the .app spacing
+      // tokens in index.css: --topbar-top, --topbar-h, 2 × --gap, --ticker-h).
+      const chrome = vw <= 560 ? 10 + 92 + 16 + 30 : vw <= 1100 ? 18 + 108 + 24 + 30 : 18 + 66 + 24 + 30;
+      const baseR = Math.min(stageW, vh) / 2 - 26;
+      const dashR = baseR * globeFitK(vh, baseR, chrome);
       // Intro globe geometry (mirrors useIntroGlobe.sizeCanvas).
       const introCx = vw * (vw < 820 ? 1.02 : 0.985);
       const introCy = vh / 2;

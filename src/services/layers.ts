@@ -47,7 +47,7 @@ export interface LayerData {
     updatedAt: number | null;
     global?: boolean;
     zones?: ShipZone[];
-    counts?: { tracked: number; shown: number; military: number; lawenf: number };
+    counts?: { tracked: number; shown: number; military: number; lawenf: number; inPort?: number };
   };
   chokepoints: { items: ChokepointItem[] };
   cyber: { items: CyberPoint[]; updatedAt: number | null };

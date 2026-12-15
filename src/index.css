@@ -4048,6 +4048,8 @@ svg.focus .country:not(.sel) {
   border-bottom-color: var(--navy);
 }
 .cp-body {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
   flex: 1;
   overflow-y: auto;
   padding: 4px 18px 18px;
@@ -5445,8 +5447,9 @@ svg.focus .country:not(.sel) {
 /* ===================== Phase 4: live layers ===================== */
 .glayer {
   position: absolute;
-  inset: 0;
-  width: 100%;
+  inset: 0 auto 0 0;
+  /* The globe paints past the stage, so its ships and planes must too. */
+  width: 100vw;
   height: 100%;
   pointer-events: none;
   z-index: 2;
@@ -5848,6 +5851,8 @@ a.sigcard {
 /* The column scrolls when it must: show a thin scrollbar so it is clear. */
 .lstack-scroll {
   scrollbar-width: thin;
+  /* Without this Chrome draws its default white track. */
+  scrollbar-color: var(--line) transparent;
 }
 .lstack-scroll::-webkit-scrollbar {
   width: 4px;
@@ -6786,9 +6791,50 @@ a.sb-ev-t:hover {
   }
 }
 
+/* Ask AI moves to the bottom-right corner while the news rail is minimised to
+   its header (wide screens; the column under that header is then free), and
+   glides back beside the rail when it is expanded again. */
+@media (min-width: 1181px) {
+  .app .chatw {
+    transition: right 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .app:not(.has-country):has(.newsrail.rail-min) .chatw {
+    right: var(--edge);
+  }
+  /* The open chat may then use the rail's width, and stays clear of the
+     minimised rail header above it (header ~42px, launcher ~42px + 10px). */
+  .app:not(.has-country):has(.newsrail.rail-min) .chat-panel {
+    max-width: calc(100vw - 2 * var(--edge) - var(--lstack-w) - 2 * var(--gap));
+    max-height: calc(100vh - var(--chrome-top) - 42px - var(--gap) - 52px - var(--edge));
+  }
+}
+/* Mid-width windows: the rail is a drawer, closed by default, so Ask AI sits
+   in the corner the same way and moves beside the drawer while it is open.
+   (Up to 900px it already sits in the corner.) */
+@media (min-width: 901px) and (max-width: 1180px) {
+  .app .chatw {
+    transition: right 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .app:not(.has-country):not(.rail-open) .chatw {
+    right: var(--edge);
+  }
+  /* …and the open chat stays below the drawer button (~36px tall). */
+  .app:not(.has-country):not(.rail-open) .chat-panel {
+    max-width: calc(100vw - 2 * var(--edge) - var(--lstack-w) - 2 * var(--gap));
+    max-height: calc(100vh - var(--chrome-top) - 36px - var(--gap) - 52px - var(--edge));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app .chatw {
+    transition: none;
+  }
+}
+
 /* Idle fade: after a spell without input (useIdleFade puts .ui-idle on <body>)
-   everything but the globe and the news ticker fades out; any input brings it
-   back at once. Faded parts are hidden (not clickable, not focusable). */
+   everything but the globe and the Breaking strip fades out, the strip glides
+   up into the top bar's place and the globe (Globe.tsx) eases to the middle of
+   the window; any input brings it all back. Faded parts are hidden (not
+   clickable, not focusable). */
 @keyframes ui-idle-out {
   from {
     opacity: 1;
@@ -6803,9 +6849,23 @@ body.ui-idle .app .stage .hint {
   animation: ui-idle-out 1.2s ease forwards;
   pointer-events: none;
 }
+/* The strip's resting place is under the top bar; idle, it moves to where
+   the top bar sits (a transform, so nothing reflows). */
+.app .alertticker {
+  transition: transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+body.ui-idle .app .alertticker {
+  transform: translateY(calc(-1 * (var(--topbar-h) + var(--gap))));
+  transition-duration: 1.2s;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
 @media (prefers-reduced-motion: reduce) {
   body.ui-idle .app > :not(.stage, .alertticker, .bgwash),
   body.ui-idle .app .stage .hint {
     animation-duration: 0.2s;
+  }
+  .app .alertticker,
+  body.ui-idle .app .alertticker {
+    transition: none;
   }
 }

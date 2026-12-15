@@ -36,6 +36,26 @@ but is filtered out in `shipsLayer()`.
 down on December 31, 2026 (UTC)". It has also stopped issuing new keys. The ships layer and the
 chokepoint traffic counts (`shipsNear()`) needed a replacement.
 
+### Vessels in port are hidden (2026-12-15)
+
+Of 2,086 vessels shown, 703 lay on the land side of the Natural Earth 1:10m
+coastline, and 670 of those were stopped: berthed in docks too small for the
+map. `server/src/layers/landmask.ts` finds them and `ships.ts` (`inPort`) leaves
+them out of the layer:
+
+- a vessel under 0.5 kn (or sending no speed) on land is in port;
+- a position read from a vector tile must be 0.5 km inside the coast, because
+  tiles snap positions by up to ~450 m;
+- military vessels are only left out more than 5 km inland;
+- vessels at anchor offshore, or moving on rivers and canals, stay.
+
+`counts.inPort` in `/api/layers/ships` is the number left out, shown in the
+Layers panel. Chokepoint traffic counts still include these vessels.
+
+Map data: `server/src/data/land-10m.json.gz` and `public/countries-50m.json`,
+both from world-atlas 2.0.2 (Natural Earth, public domain). The 1:50m map has no
+Bosporus, so ships in that strait are drawn over land.
+
 ## In use
 
 | Provider | Role | Key | Coverage |

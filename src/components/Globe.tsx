@@ -5,8 +5,8 @@ import { useApp } from '../state/AppContext';
 import { useWorld } from '../state/WorldContext';
 import { GLOBE_THEME, NEUTRAL_TINT } from '../lib/scoring';
 import { globeConstraint, matchCountry } from '../lib/filters';
-import { globeHandoff } from '../lib/globeHandoff';
-import { loadWorldFeatures, worldFeatures } from '../lib/worldAtlas';
+import { GLOBE_MIN_K, globeFitK, globeHandoff } from '../lib/globeHandoff';
+import { detailShapes, loadDetailShapes, loadWorldFeatures, worldFeatures } from '../lib/worldAtlas';
 import { THREAT_COLORS, type ThreatLevel } from '../services/world';
 import type { ThemeName } from '../types';
 import { useLang, type StringKey } from '../i18n';
@@ -15,6 +15,7 @@ import { changeColor, fmtPct } from '../services/markets';
 import { useLayers } from '../state/LayersContext';
 import { drawOverlay, hitTest } from '../lib/overlay';
 import { overlayLabel } from './LayerDetail';
+import { IDLE_EVENT } from '../lib/useIdleFade';
 
 interface CountryFeature {
   type: 'Feature';
@@ -23,8 +24,14 @@ interface CountryFeature {
   geometry: unknown;
 }
 
-const MIN_K = 1;
+// Below 1 the globe is smaller than the stage, so it can sit wholly below the top bar.
+const MIN_K = GLOBE_MIN_K;
 const MAX_K = 16;
+// From this zoom the coast is drawn from the finer 1:50m map; the 1:110m one is
+// tens of km off in places, which puts ships near the shore on land.
+const DETAIL_K = 2;
+// The view must rest this long before the finer coast is drawn.
+const FINE_REST_MS = 120;
 /** Zoom range over which the glass panels go from see-through to solid. */
 const SOLID_FROM = 1.3;
 /** Furthest the globe zooms in when focusing a (small) country. */
@@ -45,6 +52,12 @@ const FLING_MAX = 480;
 const COAST_HALF_LIFE = 0.3;
 /** Idle auto-spin, degrees of longitude per second. */
 const SPIN_DEG_PER_S = 2.7;
+/** UI idle (useIdleFade): the globe's diameter, as a share of the smaller side of the free window area. */
+const IDLE_FILL = 0.72;
+/** …and never more than this share of the fitted start size, so idle always steps back a little. */
+const IDLE_MAX_OF_HOME = 0.95;
+/** Glide into and out of the idle place, in step with the CSS fade. */
+const IDLE_MS = 1200;
 const reducedMotion = () => {
   try {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -67,6 +80,8 @@ interface GlobeInstance {
   rotation: [number, number];
   baseR: number;
   k: number;
+  /** Starting / reset zoom: fits the whole globe below the top bar and Breaking strip. */
+  homeK: number;
   zoom: d3.ZoomBehavior<SVGSVGElement, unknown>;
   timer: d3.Timer | null;
   dragging: boolean;
@@ -80,6 +95,15 @@ interface GlobeInstance {
   moves: { t: number; lon: number; lat: number }[];
   /** A press that only stopped a coast must not also click a country (or a layer point). */
   noClickUntil: number;
+  /** 0 = the globe's normal place (middle of the stage), 1 = its idle place (middle of the window). */
+  idleMix: number;
+  /** Glide between the two; null when not moving. */
+  idleAnim: d3.Timer | null;
+  /** While idle (and gliding back): the zoom to return to and the idle zoom. */
+  idleRest: { k: number; idleK: number } | null;
+  /** The user (or a country focus) changed the zoom since idle began: don't restore it. */
+  idleUserK: boolean;
+  setIdle: (on: boolean, instant?: boolean) => void;
   render: () => void;
 }
 
@@ -220,6 +244,7 @@ export function Globe() {
       (host.closest('.app') as HTMLElement | null)?.style.setProperty('--solid', String(v));
     };
 
+    let fineTimer = 0;
     const renderGlobe = () => {
       const g = inst.current;
       if (!g) return;
@@ -227,9 +252,55 @@ export function Globe() {
       g.proj.rotate([g.rotation[0], g.rotation[1], 0]);
       g.sphere.attr('d', g.path as any);
       g.grat.attr('d', g.path as any);
-      g.cg.selectAll('path').attr('d', g.path as any);
+      drawCountries(g);
       renderLabels(g);
       drawLayersRef.current();
+    };
+
+    // Zoomed in, countries use their finer shape once the view rests; while it
+    // moves the light 1:110m map is drawn, because the fine one costs 2-3 times
+    // a frame's budget. Fine shapes outside the window are skipped or cut off
+    // at its edge (the map paints past the stage, under the right rail).
+    let fineView = ''; // the view the fine map is drawn for; '' while the coarse one shows
+    const drawCountries = (g: GlobeInstance) => {
+      const paths = g.cg.selectAll('path');
+      const near = g.k >= DETAIL_K;
+      if (near) loadDetailShapes(() => inst.current?.render());
+      const fine = near ? detailShapes() : null;
+      window.clearTimeout(fineTimer);
+      if (!fine) {
+        fineView = '';
+        paths.attr('d', g.path as any);
+        return;
+      }
+      const [tx, ty] = g.proj.translate();
+      const view = [...g.rotation, g.k, g.baseR, tx, ty, window.innerWidth, window.innerHeight].join();
+      if (view === fineView) return;
+      fineView = '';
+      paths.attr('d', g.path as any);
+      fineTimer = window.setTimeout(() => {
+        const r = host.getBoundingClientRect();
+        const x0 = -r.left;
+        const y0 = -r.top;
+        const x1 = x0 + window.innerWidth;
+        const y1 = y0 + window.innerHeight;
+        // Angle from the globe's centre to the farthest corner of the window.
+        const reach = Math.hypot(Math.max(tx - x0, x1 - tx), Math.max(ty - y0, y1 - ty)) / (g.baseR * g.k);
+        const angle = reach >= 1 ? Math.PI / 2 : Math.asin(reach);
+        const center: [number, number] = [-g.rotation[0], -g.rotation[1]];
+        const pad = 40; // keeps the outline along the cut out of sight
+        g.proj.clipExtent([
+          [x0 - pad, y0 - pad],
+          [x1 + pad, y1 + pad],
+        ]);
+        paths.attr('d', (d: any) => {
+          const s = fine.get(d);
+          if (!s) return g.path(d);
+          return d3.geoDistance(s.center, center) > s.radius + angle ? null : g.path(s.feature as any);
+        });
+        g.proj.clipExtent(null);
+        fineView = view;
+      }, FINE_REST_MS);
     };
 
     // Country names appear once zoomed in, only where they fit.
@@ -269,8 +340,158 @@ export function Globe() {
       const h = host.clientHeight;
       g.svg.attr('width', w).attr('height', h);
       g.baseR = Math.min(w, h) / 2 - 26;
-      g.proj.scale(g.baseR * g.k).translate([w / 2, h / 2]);
+      const oldHome = g.homeK;
+      // Room for the top bar and the Breaking strip, counted even before the
+      // strip arrives so the globe doesn't shrink when it does.
+      const app = host.closest('.app');
+      if (app) {
+        const cs = getComputedStyle(app);
+        const px = (v: string) => parseFloat(cs.getPropertyValue(v)) || 0;
+        const chrome = px('--topbar-top') + px('--topbar-h') + 2 * px('--gap') + px('--ticker-h');
+        g.homeK = globeFitK(h, g.baseR, chrome);
+      }
+      // Still at the fitted zoom: stay fitted to the resized window.
+      if (g.homeK !== oldHome) {
+        const wasHome = (k: number) => Math.abs(k - oldHome) < 1e-3;
+        if (g.idleRest) {
+          if (wasHome(g.idleRest.k)) g.idleRest.k = g.homeK;
+        } else if (wasHome(g.k) && !g.fly && !panelRef.current) syncK(g, g.homeK);
+      }
+      g.proj.scale(g.baseR * g.k);
+      place(g);
+      // Resized while idle: fit the idle zoom to the new window (a glide still
+      // running picks up the new target by itself).
+      if (g.idleRest && !g.idleUserK) {
+        g.idleRest.idleK = idleGeom(g).k;
+        if (!g.idleAnim && g.idleMix === 1) syncK(g, g.idleRest.idleK);
+      }
       renderGlobe();
+    };
+
+    // Idle place: the middle of the window below the Breaking strip (which then
+    // sits at the top, see index.css "Idle fade"), in host (stage) coordinates,
+    // and a zoom a little further out than the fitted start zoom.
+    const idleGeom = (g: GlobeInstance): { x: number; y: number; k: number } => {
+      const app = host.closest('.app') as HTMLElement | null;
+      const hr = host.getBoundingClientRect();
+      const ar = app ? app.getBoundingClientRect() : new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+      const cs = app ? getComputedStyle(app) : null;
+      const px = (v: string) => (cs ? parseFloat(cs.getPropertyValue(v)) || 0 : 0);
+      const margin = px('--topbar-top');
+      const strip = app?.querySelector<HTMLElement>('.alertticker');
+      const top = margin + (strip ? strip.offsetHeight + px('--gap') : 0);
+      const bottom = ar.height - margin;
+      const freeW = ar.width - 2 * px('--edge');
+      const freeH = bottom - top;
+      const r = Math.min((IDLE_FILL / 2) * Math.min(freeW, freeH), IDLE_MAX_OF_HOME * g.homeK * g.baseR);
+      return {
+        x: ar.left + ar.width / 2 - hr.left,
+        y: ar.top + (top + bottom) / 2 - hr.top,
+        k: Math.max(MIN_K, Math.min(g.homeK, r / g.baseR)),
+      };
+    };
+
+    // Projection centre: the stage's middle, moved toward the idle place by idleMix.
+    const place = (g: GlobeInstance) => {
+      const w = host.clientWidth;
+      const h = host.clientHeight;
+      let x = w / 2;
+      let y = h / 2;
+      if (g.idleMix > 0) {
+        const c = idleGeom(g);
+        x += (c.x - x) * g.idleMix;
+        y += (c.y - y) * g.idleMix;
+      }
+      g.proj.translate([x, y]);
+    };
+
+    // Sets the zoom through d3.zoom (so wheel and buttons carry on from it),
+    // without counting as input: the idle auto-spin keeps going.
+    const syncK = (g: GlobeInstance, k: number) => {
+      const was = g.lastInteract;
+      const cur = d3.zoomTransform(g.svg.node());
+      g.svg.call(g.zoom.transform as any, d3.zoomIdentity.translate(cur.x, cur.y).scale(k));
+      g.lastInteract = was;
+    };
+
+    // UI idle on/off: glide to the idle place and zoom, or back to the normal
+    // place and the zoom from before (unless the user changed it meanwhile).
+    // One d3 timer per glide, stopped at its end.
+    const setIdle = (on: boolean, instant = false) => {
+      const g = inst.current;
+      if (!g) return;
+      g.idleAnim?.stop();
+      g.idleAnim = null;
+      let toK: number | null;
+      if (on) {
+        const restK = g.idleRest && !g.idleUserK ? g.idleRest.k : g.k;
+        const idleK = idleGeom(g).k;
+        g.idleRest = { k: restK, idleK };
+        g.idleUserK = false;
+        toK = idleK;
+      } else {
+        if (!g.idleRest) return;
+        toK = g.idleUserK ? null : g.idleRest.k;
+      }
+      g.svg.interrupt(); // a reset-zoom transition still running
+      const fromMix = g.idleMix;
+      const toMix = on ? 1 : 0;
+      const fromK = g.k;
+      const step = (e: number) => {
+        const gi = inst.current;
+        if (!gi) return;
+        // Hands off the zoom once the user (or a country focus) takes it.
+        if (gi.fly) gi.idleUserK = true;
+        gi.idleMix = fromMix + (toMix - fromMix) * e;
+        place(gi);
+        // Mid-press d3.zoom must keep its own transform, or a drag would jump.
+        // Re-read each frame: a resize during the glide changes it.
+        const target = toK == null ? null : ((on ? gi.idleRest?.idleK : gi.idleRest?.k) ?? toK);
+        if (target != null && !gi.idleUserK && !gi.dragging) syncK(gi, fromK + (target - fromK) * e);
+        else renderGlobe();
+      };
+      const done = () => {
+        const gi = inst.current;
+        if (!gi) return;
+        gi.idleAnim = null;
+        if (!on) {
+          gi.idleRest = null;
+          gi.idleUserK = false;
+        }
+      };
+      if (instant || reducedMotion()) {
+        step(1);
+        done();
+        return;
+      }
+      const anim = d3.timer((elapsed) => {
+        const tt = Math.min(1, elapsed / IDLE_MS);
+        step(d3.easeCubicInOut(tt));
+        if (tt >= 1) {
+          anim.stop();
+          done();
+        }
+      });
+      g.idleAnim = anim;
+    };
+
+    // A press or wheel while idle (or gliding back) acts on the normal view, so
+    // that is put back at once, before the gesture reaches d3.zoom or a button.
+    // The press itself only wakes: what was under it has just moved.
+    const settleIdle = (ev: Event) => {
+      const g = inst.current;
+      if (!g?.idleRest) return;
+      setIdle(false, true);
+      // Only a primary press is followed by a click to swallow.
+      if (ev.type !== 'pointerdown' || (ev as PointerEvent).button !== 0 || !host.contains(ev.target as Node)) return;
+      g.noClickUntil = Number.POSITIVE_INFINITY;
+      const release = () => {
+        window.removeEventListener('pointerup', release, true);
+        window.removeEventListener('pointercancel', release, true);
+        g.noClickUntil = Date.now() + 400;
+      };
+      window.addEventListener('pointerup', release, true);
+      window.addEventListener('pointercancel', release, true);
     };
 
     const onResize = () => layout();
@@ -426,6 +647,8 @@ export function Globe() {
             gi.moves.push({ t: now, lon: dx * s, lat: -dy * s });
             while (gi.moves.length > 2 && now - gi.moves[0].t > FLING_WINDOW_MS * 2) gi.moves.shift();
           }
+          // Wheel or pinch while idle or gliding back: the zoom is the user's now.
+          if (se && t.k !== prev.k && gi.idleRest) gi.idleUserK = true;
           gi.k = t.k;
           prev = t;
           gi.proj.scale(gi.baseR * gi.k);
@@ -468,8 +691,10 @@ export function Globe() {
         }
         let v: [number, number] = [lon / span, lat / span];
         const speed = Math.hypot(v[0], v[1]);
-        if (speed < FLING_MIN / gi.k) return null;
-        const max = FLING_MAX / gi.k;
+        // Zoomed out below 1 the limits stay as at 1 (no faster flings on a small globe).
+        const kk = Math.max(1, gi.k);
+        if (speed < FLING_MIN / kk) return null;
+        const max = FLING_MAX / kk;
         if (speed > max) v = [(v[0] * max) / speed, (v[1] * max) / speed];
         return v;
       };
@@ -486,6 +711,7 @@ export function Globe() {
         rotation: startRotation,
         baseR: 200,
         k: 1,
+        homeK: 1,
         zoom,
         timer: null,
         dragging: false,
@@ -496,6 +722,11 @@ export function Globe() {
         coast: null,
         moves: [],
         noClickUntil: 0,
+        idleMix: 0,
+        idleAnim: null,
+        idleRest: null,
+        idleUserK: false,
+        setIdle,
         render: renderGlobe,
       };
 
@@ -510,6 +741,10 @@ export function Globe() {
         .style('touch-action', 'none')
         .on('mousedown.cur', () => svg.style('cursor', 'grabbing'))
         .on('mouseup.cur', () => svg.style('cursor', 'grab'));
+      // Start at the fitted zoom (layout() above measured it); this also tells
+      // d3.zoom the current scale so wheel and buttons continue from it.
+      svg.call(zoom.transform as any, d3.zoomIdentity.scale(inst.current.homeK));
+      inst.current.lastInteract = 0; // not user input: the idle auto-spin may carry on
 
       // Coasting after a fling, then a gentle auto-spin when idle and zoomed out.
       // Both advance by elapsed time, so 60 Hz and 144 Hz screens move alike.
@@ -537,7 +772,7 @@ export function Globe() {
           const decay = Math.pow(0.5, dt / COAST_HALF_LIFE);
           v[0] *= decay;
           v[1] *= decay;
-          if (Math.hypot(v[0], v[1]) < COAST_STOP / g2.k) {
+          if (Math.hypot(v[0], v[1]) < COAST_STOP / Math.max(1, g2.k)) {
             g2.coast = null;
             // The idle wait before auto-spin counts from when the globe comes to rest.
             g2.lastInteract = Date.now();
@@ -545,7 +780,8 @@ export function Globe() {
           renderGlobe();
           return;
         }
-        if (g2.dragging || g2.hover || g2.fly || panelRef.current) return;
+        // While the UI is idle a pointer left resting on a country doesn't stop it.
+        if (g2.dragging || (g2.hover && !g2.idleRest) || g2.fly || panelRef.current) return;
         if (g2.k > 1.15 || Date.now() - g2.lastInteract < 8000) return;
         if (reducedMotion()) return;
         g2.rotation[0] += SPIN_DEG_PER_S * dt;
@@ -556,6 +792,8 @@ export function Globe() {
       applyOpacity(inst.current, filterRef.current);
       applySelection(inst.current);
       window.addEventListener('resize', onResize);
+      window.addEventListener('pointerdown', settleIdle, true);
+      window.addEventListener('wheel', settleIdle, { capture: true, passive: true });
 
       // Live-layer points: click (capture phase, before the country under it) and hover.
       const view = () => {
@@ -636,12 +874,16 @@ export function Globe() {
 
     return () => {
       cancelled = true;
+      window.clearTimeout(fineTimer);
+      window.removeEventListener('pointerdown', settleIdle, true);
+      window.removeEventListener('wheel', settleIdle, true);
       cleanupPoints?.();
       window.removeEventListener('resize', onResize);
       const g = inst.current;
       if (g) {
         g.timer?.stop();
         g.fly?.stop();
+        g.idleAnim?.stop();
         g.svg.remove();
       }
       inst.current = null;
@@ -739,7 +981,9 @@ export function Globe() {
     const feat = (g.cg.selectAll('path').data() as any[]).find((d) => isoOf(d) === panelIso3);
     if (!feat) return;
     focused.current = panelIso3;
-    if (preFocus.current == null) preFocus.current = { k: g.k, rotation: [g.rotation[0], g.rotation[1]] };
+    // Opened from the idle view: return to the zoom from before it, not the idle one.
+    const backK = g.idleRest && !g.idleUserK ? g.idleRest.k : g.k;
+    if (preFocus.current == null) preFocus.current = { k: backK, rotation: [g.rotation[0], g.rotation[1]] };
     // Angular radius of the country: furthest bounding-box corner from its centre.
     const [[x0, y0], [x1, y1]] = d3.geoBounds(feat);
     const c = feat.__centroid as [number, number];
@@ -765,17 +1009,26 @@ export function Globe() {
   const zoomBy = (factor: number) => {
     const g = inst.current;
     if (!g) return;
+    if (g.idleRest) g.setIdle(false, true); // pressed by keyboard while gliding back
     g.svg.transition().duration(280).call(g.zoom.scaleBy as any, factor);
   };
   const resetView = () => {
     const g = inst.current;
     if (!g) return;
-    g.svg.transition().duration(350).call(g.zoom.scaleTo as any, 1);
+    if (g.idleRest) g.setIdle(false, true);
+    g.svg.transition().duration(350).call(g.zoom.scaleTo as any, g.homeK);
   };
 
   useEffect(() => {
     drawLayersRef.current();
   }, [layers.on, layers.data, layers.picked, lang]);
+
+  // UI idle (useIdleFade): the globe glides to the middle of the window and back.
+  useEffect(() => {
+    const on = (e: Event) => inst.current?.setIdle(!!(e as CustomEvent<boolean>).detail);
+    window.addEventListener(IDLE_EVENT, on);
+    return () => window.removeEventListener(IDLE_EVENT, on);
+  }, []);
 
   return (
     <div className="stage">

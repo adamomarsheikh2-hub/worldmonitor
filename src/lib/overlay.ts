@@ -6,6 +6,7 @@ import type * as d3 from 'd3';
 import { LAYER_COLORS, SHIP_COLORS, SHIP_LEGEND, type LayerData, type LayerKey, type ShipKind, type ShipRow } from '../services/layers';
 import { THREAT_COLORS, type ThreatLevel } from '../services/world';
 import type { Picked } from '../state/LayersContext';
+import { PLANE_SCALE, SMALL_SHIP, planeKind, planeModel, shipModel, tracePolys, type Model, type PlaneKind } from './models';
 
 const RAD = Math.PI / 180;
 
@@ -47,52 +48,7 @@ function projector(v: View) {
   };
 }
 
-// Silhouettes in unit coordinates, nose / bow at (0, -1), y pointing down the screen.
-// Ship: top view of a hull with a pointed bow and square stern.
-export const HULL: [number, number][] = [
-  [0, -1],
-  [0.36, -0.35],
-  [0.36, 1],
-  [-0.36, 1],
-  [-0.36, -0.35],
-];
-// Aircraft: fuselage, swept wings and tailplane.
-export const PLANE: [number, number][] = [
-  [0, -1],
-  [0.11, -0.78],
-  [0.11, -0.22],
-  [0.95, 0.2],
-  [0.95, 0.34],
-  [0.11, 0.14],
-  [0.08, 0.62],
-  [0.38, 0.84],
-  [0.38, 0.96],
-  [0, 0.88],
-  [-0.38, 0.96],
-  [-0.38, 0.84],
-  [-0.08, 0.62],
-  [-0.11, 0.14],
-  [-0.95, 0.34],
-  [-0.95, 0.2],
-  [-0.11, -0.22],
-  [-0.11, -0.78],
-];
-
-/** Adds `shape`, scaled by `size` (half-length in px) and turned `ang` radians clockwise, at x, y. */
-function addShape(path: Path2D, shape: [number, number][], x: number, y: number, ang: number, size: number) {
-  const c = Math.cos(ang) * size;
-  const s = Math.sin(ang) * size;
-  for (let i = 0; i < shape.length; i++) {
-    const [px, py] = shape[i];
-    const sx = x + px * c - py * s;
-    const sy = y + px * s + py * c;
-    if (i === 0) path.moveTo(sx, sy);
-    else path.lineTo(sx, sy);
-  }
-  path.closePath();
-}
-
-function addDot(path: Path2D, x: number, y: number, r: number) {
+function addDot(path: CanvasPath, x: number, y: number, r: number) {
   path.moveTo(x + r, y);
   path.arc(x, y, r, 0, Math.PI * 2);
 }
@@ -112,9 +68,11 @@ function screenBearing(p: ReturnType<typeof projector>, lon: number, lat: number
 
 // Icon half-lengths (px) grow with zoom but more slowly than the map, so a
 // world view stays uncluttered and a close view stays readable. hitTest uses
-// the same sizes, so the clickable area follows the drawn icon.
-const shipSize = (k: number) => Math.min(8, 3 * Math.pow(k, 0.4));
-const planeSize = (k: number) => Math.min(11, 5.5 * Math.pow(k, 0.4));
+// the same sizes, so the clickable area follows the drawn icon. Zoomed out
+// below 0.8 (globe smaller than the stage) they stop shrinking.
+const iconK = (k: number) => Math.pow(Math.max(0.8, k), 0.4);
+const shipSize = (k: number) => Math.min(8, 3 * iconK(k));
+const planeSize = (k: number) => Math.min(11, 5.5 * iconK(k));
 const BIG_SHIP = 1.3; // military and coast-guard hulls are drawn larger
 
 /**
@@ -126,6 +84,67 @@ export const shipDir = (s: ShipRow): number | null => s[8] ?? (s[3] != null && (
 // Drawing order: the categories later in SHIP_LEGEND are drawn first, so military is on top.
 const SHIP_ORDER: ShipKind[] = [...SHIP_LEGEND].reverse();
 const legendKind = (k: ShipKind): ShipKind => (SHIP_LEGEND.includes(k) ? k : 'other');
+const PLANE_KINDS: PlaneKind[] = ['large', 'prop', 'fast', 'heli'];
+
+// Dark outline round every icon so it reads on land and sea alike; deck and
+// detail shades are drawn over the body colour from 5 px half-length up
+// (smaller, they would only blur the silhouette).
+const OUTLINE = 'rgba(5,10,20,0.85)';
+const OUTLINE_PX = 1.4; // stroked under the fill, so ~0.7 px shows outside the shape
+const DECK_SHADE = 'rgba(255,255,255,0.22)';
+const DETAIL_SHADE = 'rgba(5,10,20,0.5)';
+const ROTOR_FILL = 'rgba(255,214,102,0.16)';
+const ROTOR_LINE = 'rgba(255,214,102,0.75)';
+const DETAIL_MIN_PX = 5;
+
+// Screen position, angle (NaN = no heading), half-length and category per
+// icon, reused from frame to frame (grown when a feed gets longer).
+interface Scratch {
+  x: Float32Array;
+  y: Float32Array;
+  a: Float32Array;
+  s: Float32Array;
+  k: Int8Array;
+}
+let SCRATCH: Scratch | null = null;
+function scratch(n: number): Scratch {
+  if (!SCRATCH || SCRATCH.x.length < n) {
+    const len = Math.max(n, 1024) * 1.5;
+    SCRATCH = { x: new Float32Array(len), y: new Float32Array(len), a: new Float32Array(len), s: new Float32Array(len), k: new Int8Array(len) };
+  }
+  return SCRATCH;
+}
+
+/**
+ * Traces one part of `model` for every icon of category `ki` into the canvas
+ * path; icons with no heading get a round mark of radius `dot` × size in the
+ * body pass. Starts a new path unless `fresh` is false. Returns whether
+ * anything was traced.
+ */
+function tracePass(
+  ctx: CanvasRenderingContext2D,
+  b: Scratch,
+  m: number,
+  ki: number,
+  model: Model,
+  part: 'body' | 'deck' | 'detail',
+  dot = 0,
+  fresh = true,
+): boolean {
+  const polys = model[part];
+  if (!polys.length) return false;
+  if (fresh) ctx.beginPath();
+  let any = false;
+  for (let i = 0; i < m; i++) {
+    if (b.k[i] !== ki) continue;
+    if (Number.isNaN(b.a[i])) {
+      if (part !== 'body') continue;
+      addDot(ctx, b.x[i], b.y[i], b.s[i] * dot);
+    } else tracePolys(ctx, polys, b.x[i], b.y[i], b.a[i], b.s[i]);
+    any = true;
+  }
+  return any;
+}
 
 export function drawOverlay(
   ctx: CanvasRenderingContext2D,
@@ -137,31 +156,58 @@ export function drawOverlay(
 ) {
   const p = projector(v);
 
+  // Icons wholly off the canvas are skipped (most of them, zoomed in).
+  const cw = ctx.canvas.clientWidth || ctx.canvas.width;
+  const ch = ctx.canvas.clientHeight || ctx.canvas.height;
+  const M = 24;
+  const onCanvas = (pt: [number, number]) => pt[0] > -M && pt[1] > -M && pt[0] < cw + M && pt[1] < ch + M;
+
   if (on.ships && data.ships) {
-    // Thousands of ships: one path per category, filled and outlined once,
-    // instead of a style change and fill per ship.
+    // Thousands of ships: screen position, angle and size go into reused
+    // arrays once, then each category is traced into the canvas path and
+    // filled and outlined once (a few fills a frame, not one per ship).
+    const items = data.ships.items;
     const size = shipSize(v.k);
-    const paths = new Map<ShipKind, Path2D>();
-    for (const sh of data.ships.items) {
+    const n = items.length;
+    const buf = scratch(n);
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      const sh = items[i];
       const pt = p(sh[2], sh[1]);
-      if (!pt) continue;
+      if (!pt || !onCanvas(pt)) continue;
       const kind = legendKind(sh[6]);
-      let path = paths.get(kind);
-      if (!path) paths.set(kind, (path = new Path2D()));
-      const sz = kind === 'military' || kind === 'lawenf' ? size * BIG_SHIP : size;
+      const ki = SHIP_ORDER.indexOf(kind);
       const dir = shipDir(sh);
-      if (dir == null) addDot(path, pt[0], pt[1], sz * 0.42);
-      else addShape(path, HULL, pt[0], pt[1], screenBearing(p, sh[2], sh[1], pt, dir), sz);
+      buf.x[m] = pt[0];
+      buf.y[m] = pt[1];
+      buf.a[m] = dir == null ? NaN : screenBearing(p, sh[2], sh[1], pt, dir);
+      buf.s[m] = kind === 'military' || kind === 'lawenf' ? size * BIG_SHIP : size;
+      buf.k[m] = ki;
+      m++;
     }
-    ctx.lineWidth = 0.7;
-    ctx.strokeStyle = 'rgba(5,10,20,0.75)';
-    for (const kind of SHIP_ORDER) {
-      const path = paths.get(kind);
-      if (!path) continue;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = OUTLINE_PX;
+    ctx.strokeStyle = OUTLINE;
+    const details = size >= DETAIL_MIN_PX;
+    for (let ki = 0; ki < SHIP_ORDER.length; ki++) {
+      const kind = SHIP_ORDER[ki];
+      const model = details ? shipModel(kind) : SMALL_SHIP;
+      if (!tracePass(ctx, buf, m, ki, model, 'body', 0.42)) continue;
       ctx.fillStyle = SHIP_COLORS[kind];
-      ctx.fill(path);
-      ctx.stroke(path);
+      ctx.stroke(); // under the fill: only the outer half shows, slim hulls keep their colour
+      ctx.fill();
+      if (!details) continue;
+      if (tracePass(ctx, buf, m, ki, model, 'deck')) {
+        ctx.fillStyle = DECK_SHADE;
+        ctx.fill();
+      }
+      if (tracePass(ctx, buf, m, ki, model, 'detail')) {
+        ctx.fillStyle = DETAIL_SHADE;
+        ctx.fill();
+      }
     }
+    ctx.restore();
   }
 
   if (on.cyber && data.cyber) {
@@ -180,20 +226,65 @@ export function drawOverlay(
   }
 
   if (on.aircraft && data.aircraft) {
+    const items = data.aircraft.items;
     const size = planeSize(v.k);
-    const path = new Path2D();
-    for (const a of data.aircraft.items) {
+    const buf = scratch(items.length);
+    let m = 0;
+    for (let i = 0; i < items.length; i++) {
+      const a = items[i];
       const pt = p(a[2], a[1]);
-      if (!pt) continue;
+      if (!pt || !onCanvas(pt)) continue;
+      const pk = planeKind(a[7] ?? '');
+      buf.x[m] = pt[0];
+      buf.y[m] = pt[1];
       // No track reported: a round mark rather than a plane pointing north.
-      if (a[3] == null) addDot(path, pt[0], pt[1], size * 0.32);
-      else addShape(path, PLANE, pt[0], pt[1], screenBearing(p, a[2], a[1], pt, a[3]), size);
+      buf.a[m] = a[3] == null ? NaN : screenBearing(p, a[2], a[1], pt, a[3]);
+      buf.s[m] = size * PLANE_SCALE[pk];
+      buf.k[m] = PLANE_KINDS.indexOf(pk);
+      m++;
     }
-    ctx.fillStyle = LAYER_COLORS.aircraft;
-    ctx.strokeStyle = 'rgba(5,10,20,0.8)';
-    ctx.lineWidth = 0.8;
-    ctx.fill(path);
-    ctx.stroke(path);
+    ctx.save();
+    ctx.lineJoin = 'round';
+    // Helicopter rotor discs first, under every airframe.
+    ctx.beginPath();
+    let rotors = 0;
+    const hi = PLANE_KINDS.indexOf('heli');
+    const rotor = planeModel('heli').rotor!;
+    for (let i = 0; i < m; i++) {
+      if (buf.k[i] !== hi || Number.isNaN(buf.a[i])) continue;
+      const ang = buf.a[i];
+      const s = buf.s[i];
+      addDot(ctx, buf.x[i] - Math.sin(ang) * rotor[0] * s, buf.y[i] + Math.cos(ang) * rotor[0] * s, rotor[1] * s);
+      rotors++;
+    }
+    if (rotors) {
+      ctx.fillStyle = ROTOR_FILL;
+      ctx.fill();
+      ctx.lineWidth = 0.6;
+      ctx.strokeStyle = ROTOR_LINE;
+      ctx.stroke();
+    }
+    // Every airframe is the same colour: one fill and one outline for all.
+    ctx.beginPath();
+    let any = false;
+    for (let ki = 0; ki < PLANE_KINDS.length; ki++) any = tracePass(ctx, buf, m, ki, planeModel(PLANE_KINDS[ki]), 'body', 0.32, false) || any;
+    if (any) {
+      ctx.fillStyle = LAYER_COLORS.aircraft;
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = OUTLINE_PX;
+      ctx.stroke();
+      ctx.fill();
+      if (size >= DETAIL_MIN_PX) {
+        ctx.beginPath();
+        let d = false;
+        for (let ki = 0; ki < PLANE_KINDS.length; ki++) d = tracePass(ctx, buf, m, ki, planeModel(PLANE_KINDS[ki]), 'detail', 0, false) || d;
+        if (d) {
+          ctx.fillStyle = DETAIL_SHADE;
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
   }
 
   if (on.chokepoints && data.chokepoints) {
