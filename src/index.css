@@ -5409,38 +5409,12 @@ svg.focus .country:not(.sel) {
   gap: 8px;
 }
 .topmid .search {
-  min-width: 120px;
+  min-width: 160px;
 }
-@media (max-width: 1680px) {
-  .wms {
-    display: none;
-  }
-}
-/* The GST clock fits from 1440 px (checked in German, the longer labels). */
-@media (max-width: 1439px) {
-  .clockmeta,
-  .tdiv {
-    display: none;
-  }
-}
+/* What is hidden when space runs out: see "Top bar fit" below. */
 @media (max-width: 1500px) {
-  .rsel {
-    display: none;
-  }
-  .tension-k {
-    display: none;
-  }
   .topbar {
     padding: 0 12px 0 16px;
-  }
-}
-/* Narrower laptops: the theme switch stays, as an icon-only toggle. */
-@media (max-width: 1320px) {
-  .themetxt {
-    display: none;
-  }
-  .themebtn {
-    padding: 8px 9px;
   }
 }
 
@@ -6826,6 +6800,79 @@ a.sb-ev-t:hover {
 }
 @media (prefers-reduced-motion: reduce) {
   .app .chatw {
+    transition: none;
+  }
+}
+
+/* Top bar fit: useBarFit lists the steps in force in data-fit ("1 2 3"),
+   adding one at a time until nothing overlaps. The last ones are only reached
+   on phones and just above a change of row layout. */
+.topbar[data-fit~='1'] .wms {
+  display: none;
+}
+.topbar[data-fit~='2'] :is(.clockmeta, .tdiv) {
+  display: none;
+}
+.topbar[data-fit~='3'] .tension-k {
+  display: none;
+}
+.topbar[data-fit~='4'] .themetxt {
+  display: none;
+}
+.topbar .themebtn {
+  /* No padding transition: useBarFit measures right after a step. */
+  transition-property: color, background-color, border-color, transform;
+}
+.topbar[data-fit~='4'] .themebtn {
+  padding: 8px 9px;
+}
+.topbar[data-fit~='5'] .rsel {
+  display: none;
+}
+.topbar[data-fit~='6'] .listtxt {
+  display: none;
+}
+.topbar[data-fit~='7'] .termtxt {
+  display: none;
+}
+.topbar[data-fit~='8'] .inteltxt {
+  display: none;
+}
+.topbar[data-fit~='8'] .intelic {
+  display: inline;
+  font-size: 14px;
+  line-height: 1;
+}
+.topbar[data-fit~='9'] .chgtxt {
+  display: none;
+}
+.topbar[data-fit~='10'] :is(.chgcount, .listcount) {
+  display: none;
+}
+/* One button that switches to the other language. */
+.topbar[data-fit~='11'] .langsw button.on {
+  display: none;
+}
+.topbar[data-fit~='12'] .tension-txt {
+  display: none;
+}
+/* As on phones, where the Terminal link is never shown. */
+.topbar[data-fit~='13'] .termbtn {
+  display: none;
+}
+
+/* With the news rail minimised its column is free: the globe takes the middle
+   of the window (Globe.tsx follows the stage's size). */
+@media (min-width: 1181px) {
+  .stage {
+    transition: right 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .app:not(.has-country):has(.newsrail.rail-min) .stage {
+    right: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stage {
     transition: none;
   }
 }

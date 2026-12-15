@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useIntroGlobe } from './useIntroGlobe';
 import styles from './Intro.module.css';
 import { LS_THEME } from '../lib/constants';
-import { globeFitK } from '../lib/globeHandoff';
+import { LS_RAIL_MIN, globeFitK } from '../lib/globeHandoff';
 
 const LS_INTRO_THEME = 'asteriaIntroTheme';
 
@@ -33,7 +33,14 @@ export function Intro() {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       // Dashboard globe geometry (mirrors the .stage layout + D3 sizing).
-      const stageRight = vw >= 1180 ? 392 : 0;
+      let railMin = false;
+      try {
+        // The Markets rail can't be minimised.
+        railMin = localStorage.getItem(LS_RAIL_MIN) === '1' && localStorage.getItem('wmMode') !== 'markets';
+      } catch {
+        /* ignore */
+      }
+      const stageRight = vw > 1180 && !railMin ? 392 : 0;
       const stageW = vw - stageRight;
       const dashCx = stageW / 2;
       const dashCy = vh / 2;

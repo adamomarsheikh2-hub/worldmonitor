@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
 import { useClock } from '../hooks/useClock';
+import { useBarFit } from '../hooks/useBarFit';
 import { ALL_REGIONS, REGIONS } from '../lib/filters';
 import { TensionBadge } from './TensionBadge';
 import { useWorld } from '../state/WorldContext';
@@ -22,6 +23,10 @@ export function TopBar() {
   // Phones: the search box hides behind a button and opens over the second row.
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  const barRef = useRef<HTMLElement>(null);
+  const midRef = useRef<HTMLDivElement>(null);
+  useBarFit(barRef, midRef, [lang, theme, searchOpen]);
 
   // Enter in the search box opens the best-matching country (English or German name).
   const openBestMatch = () => {
@@ -44,7 +49,7 @@ export function TopBar() {
   );
 
   return (
-    <header className={`topbar glass${searchOpen ? ' search-open' : ''}`}>
+    <header ref={barRef} className={`topbar glass${searchOpen ? ' search-open' : ''}`}>
       <div
         className="wm"
         onClick={() => navigate('/')}
@@ -69,7 +74,7 @@ export function TopBar() {
         ))}
       </div>
 
-      <div className="topmid">
+      <div className="topmid" ref={midRef}>
         <button
           type="button"
           className="searchbtn"
@@ -143,9 +148,9 @@ export function TopBar() {
       </div>
 
       <div className="topr">
-        <a className="termbtn" href="/terminal" target="_blank" rel="noreferrer" title={t('term.title')}>
+        <a className="termbtn" href="/terminal" target="_blank" rel="noreferrer" title={t('term.title')} aria-label={t('term.title')}>
           <span className="term-live-dot" />
-          {t('top.terminal')} ↗
+          <span className="termtxt">{t('top.terminal')} </span>↗
         </a>
         <ChangesButton />
         <button className="intelbtn" onClick={openIntel} title={t('top.intel')}

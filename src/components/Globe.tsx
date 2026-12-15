@@ -495,6 +495,7 @@ export function Globe() {
     };
 
     const onResize = () => layout();
+    const stageObs = new ResizeObserver(onResize);
 
     const enter = (d: CountryFeature) => {
       const g = inst.current;
@@ -792,6 +793,8 @@ export function Globe() {
       applyOpacity(inst.current, filterRef.current);
       applySelection(inst.current);
       window.addEventListener('resize', onResize);
+      // The stage also changes width by itself (news rail minimised).
+      stageObs.observe(host);
       window.addEventListener('pointerdown', settleIdle, true);
       window.addEventListener('wheel', settleIdle, { capture: true, passive: true });
 
@@ -879,6 +882,7 @@ export function Globe() {
       window.removeEventListener('wheel', settleIdle, true);
       cleanupPoints?.();
       window.removeEventListener('resize', onResize);
+      stageObs.disconnect();
       const g = inst.current;
       if (g) {
         g.timer?.stop();

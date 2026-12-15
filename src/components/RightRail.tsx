@@ -1,3 +1,4 @@
+import { LS_RAIL_MIN } from '../lib/globeHandoff';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
@@ -11,7 +12,6 @@ import { BriefCard } from './BriefCard';
 import { CyberRail } from './CyberRail';
 
 const SIGNALS_SHOWN = 18;
-const LS_MIN = 'wmRailMin';
 
 export function RightRail({ drawerOpen = false }: { drawerOpen?: boolean } = {}) {
   const { query, region, filters, openNews, openPanel } = useApp();
@@ -23,7 +23,7 @@ export function RightRail({ drawerOpen = false }: { drawerOpen?: boolean } = {})
   // drawer has its own open/close button and ignores this.
   const [min, setMin] = useState(() => {
     try {
-      return localStorage.getItem(LS_MIN) === '1';
+      return localStorage.getItem(LS_RAIL_MIN) === '1';
     } catch {
       return false;
     }
@@ -31,7 +31,7 @@ export function RightRail({ drawerOpen = false }: { drawerOpen?: boolean } = {})
   const toggleMin = () =>
     setMin((m) => {
       try {
-        localStorage.setItem(LS_MIN, m ? '0' : '1');
+        localStorage.setItem(LS_RAIL_MIN, m ? '0' : '1');
       } catch {
         /* ignore */
       }

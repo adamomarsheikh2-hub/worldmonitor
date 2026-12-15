@@ -2,6 +2,9 @@
 // two line up exactly at the handoff (no rotation jump / flash).
 export const globeHandoff: { rotation: [number, number] | null } = { rotation: null };
 
+/** localStorage key: '1' while the news rail is minimised (the globe is then centred in the window). */
+export const LS_RAIL_MIN = 'wmRailMin';
+
 /** Furthest the dashboard globe zooms out (1 = the globe fills the stage's height). */
 export const GLOBE_MIN_K = 0.5;
 /** Room kept between the globe's top edge and the chrome above it. */
