@@ -1,8 +1,12 @@
-// Ships from AIS. Two sources:
-//  - Digitraffic (Finnish Transport Infrastructure Agency): keyless, Baltic Sea only.
-//  - aisstream.io: global, needs a free key (AISSTREAM_API_KEY). Subscribed to
-//    boxes around the strategic chokepoints so traffic there is visible.
+// Ships from AIS. Three sources (terms and limits: docs/providers/ais.md):
+//  - Digitraffic (Fintraffic, Finland): keyless, Baltic Sea only, CC BY 4.0.
+//  - Open Waters AIS (openwaters.ts): keyless REST, polled per chokepoint box;
+//    worldwide terrestrial AIS via AISHub (~1–5 min behind). Primary for the
+//    chokepoints. Optional OPENWATERS_AIS_TOKEN raises its limits.
+//  - aisstream.io: global live stream, needs AISSTREAM_API_KEY. Shuts down on
+//    2026-12-31; kept until then, not started after that date.
 import { CHOKEPOINTS } from './chokepoints';
+import { pollOw, type OwShip } from './openwaters';
 import { idle, onWake, whileActive } from '../activity';
 
 export type ShipKind = 'cargo' | 'tanker' | 'passenger' | 'military' | 'fishing' | 'other';
@@ -19,7 +23,7 @@ interface Ship {
   kind: ShipKind;
   dest: string;
   seen: number;
-  src: 'digitraffic' | 'aisstream';
+  src: 'digitraffic' | 'aisstream' | 'openwaters';
 }
 
 const ships = new Map<number, Ship>();
@@ -30,6 +34,13 @@ const META_TTL_MS = 24 * 3600 * 1000;
 let digitrafficAt: number | null = null;
 let aisstreamAt: number | null = null;
 let aisstreamState: 'off' | 'connecting' | 'live' | 'error' = 'off';
+// aisstream.io is shut down from this instant (UTC).
+const AISSTREAM_END = Date.UTC(2027, 0, 1);
+let openwatersAt: number | null = null;
+let openwatersState: 'connecting' | 'live' | 'partial' | 'error' = 'connecting';
+let openwatersBoxes = { ok: 0, total: 0 };
+let openwatersBusy = false;
+let openwatersPauseUntil = 0;
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -217,12 +228,56 @@ function startAisstream(key: string): void {
       if (ws !== current) return; // replaced by the liveness check
       current = null;
       if (paused) return;
+      if (Date.now() >= AISSTREAM_END) {
+        aisstreamState = 'off'; // service shut down: stop reconnecting
+        return;
+      }
       if (aisstreamState !== 'error') aisstreamState = 'connecting';
       setTimeout(connect, retry);
       retry = Math.min(retry * 2, 5 * 60 * 1000);
     };
   };
   connect();
+}
+
+// ---- Open Waters AIS (keyless, worldwide via AISHub) -----------------------------
+function mergeOw(rows: OwShip[]): void {
+  const now = Date.now();
+  for (const r of rows) {
+    const kind = kindOf(r.type);
+    const m = meta.get(r.mmsi);
+    const name = r.name || m?.name || '';
+    const dest = r.dest || m?.dest || '';
+    const k = r.type != null ? kind : (m?.kind ?? 'other');
+    meta.set(r.mmsi, { name, kind: k, dest, at: now });
+    const cur = ships.get(r.mmsi);
+    // Never replace a fresher fix from another source (Digitraffic, aisstream).
+    if (cur && cur.seen > r.seen) {
+      if (!cur.name) cur.name = name;
+      if (cur.kind === 'other') cur.kind = k;
+      if (!cur.dest) cur.dest = dest;
+      continue;
+    }
+    ships.set(r.mmsi, { mmsi: r.mmsi, lat: r.lat, lon: r.lon, cog: cogOf(r.cog), sog: sogOf(r.sog), name, kind: k, dest, seen: r.seen, src: 'openwaters' });
+  }
+}
+
+async function refreshOpenWaters(): Promise<void> {
+  if (openwatersBusy || Date.now() < openwatersPauseUntil) return;
+  openwatersBusy = true;
+  try {
+    const r = await pollOw(mergeOw);
+    openwatersBoxes = { ok: r.ok, total: r.total };
+    if (r.ok > 0) openwatersAt = Date.now();
+    openwatersState = r.ok === r.total ? 'live' : r.ok > 0 ? 'partial' : 'error';
+    if (r.retryAfterMs) openwatersPauseUntil = Date.now() + Math.max(r.retryAfterMs, 60 * 1000);
+    if (r.lastError) console.warn(`[layers] openwaters ${r.ok}/${r.total} boxes, last error ${r.lastError}`);
+  } catch (err) {
+    openwatersState = 'error';
+    console.warn('[layers] openwaters failed', (err as Error).message);
+  } finally {
+    openwatersBusy = false;
+  }
 }
 
 function prune(): void {
@@ -238,19 +293,33 @@ export function startShips(): void {
   whileActive(refreshDigitrafficMeta, 6 * 3600 * 1000);
   onWake(refreshDigitraffic);
   setInterval(prune, 5 * 60 * 1000);
+  // A full pass is 12 boxes ~4 s apart (~45 s); every 4 min keeps it gentle.
+  setTimeout(refreshOpenWaters, 5000);
+  whileActive(refreshOpenWaters, 4 * 60 * 1000);
   const key = process.env.AISSTREAM_API_KEY;
-  if (key) startAisstream(key);
+  if (key && Date.now() < AISSTREAM_END) startAisstream(key);
 }
 
 export function shipsLayer() {
   const items: ShipRow[] = [];
   for (const s of ships.values())
     items.push([s.mmsi, r3(s.lat), r3(s.lon), s.cog == null ? null : Math.round(s.cog), s.sog == null ? null : Math.round(s.sog * 10) / 10, s.name, s.kind, s.dest]);
+  // Not live when the last good pass is older than three poll intervals.
+  const owFresh = openwatersAt != null && Date.now() - openwatersAt < 15 * 60 * 1000;
+  const ow = owFresh ? openwatersState : openwatersAt == null ? openwatersState : 'stale';
+  const aisLive = aisstreamState === 'live' && Date.now() < AISSTREAM_END;
   return {
     items,
-    updatedAt: Math.max(digitrafficAt ?? 0, aisstreamAt ?? 0) || null,
-    sources: { digitraffic: digitrafficAt, aisstream: process.env.AISSTREAM_API_KEY ? aisstreamState : 'off' },
-    global: aisstreamState === 'live',
+    updatedAt: Math.max(digitrafficAt ?? 0, aisstreamAt ?? 0, openwatersAt ?? 0) || null,
+    sources: {
+      digitraffic: digitrafficAt,
+      openwaters: ow,
+      openwatersAt,
+      openwatersBoxes,
+      aisstream: process.env.AISSTREAM_API_KEY && Date.now() < AISSTREAM_END ? aisstreamState : 'off',
+    },
+    // true = chokepoint coverage beyond the Baltic is live (Open Waters or aisstream).
+    global: aisLive || (owFresh && (openwatersState === 'live' || openwatersState === 'partial')),
   };
 }
 

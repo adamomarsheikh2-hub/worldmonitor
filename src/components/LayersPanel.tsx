@@ -47,6 +47,7 @@ export function LayersPanel() {
             </label>
           ))}
           {on.ships && data.ships && !data.ships.global && <div className="lyr-note">{t('layers.shipsBaltic')}</div>}
+          {on.ships && <div className="lyr-note">{t('layer.ships.src')}</div>}
           {on.flights && data.flights && !data.flights.items.length && (
             <div className="lyr-note">{t('layers.flightsBlocked')}</div>
           )}

@@ -1,22 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import * as api from '../services/api';
-import { useLang } from '../i18n';
+import { useLang, type StringKey } from '../i18n';
 
 type Tone = 'ok' | 'warn' | 'down' | 'off';
 
-function ago(ts: number | null): string {
-  if (!ts) return '—';
-  const m = Math.round((Date.now() - ts) / 60000);
-  if (m < 1) return 'just now';
-  if (m < 60) return `${m}m ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.round(h / 24)}d ago`;
-}
-
 /** Top-bar source-health indicator, reflecting the last real ingest cycle. */
 export function HealthStatus() {
-  const { t } = useLang();
+  const { t, ago } = useLang();
+  const st = (label: string) => t(`hs.${label}` as StringKey);
   const [status, setStatus] = useState<api.StatusResponse | null>(null);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -57,38 +48,38 @@ export function HealthStatus() {
   const rows: { name: string; tone: Tone; label: string; ts: number | null }[] = status
     ? [
         {
-          name: 'News · Publisher RSS',
+          name: `${t('hs.news')} · Publisher RSS`,
           tone: status.publishers?.ok ? 'ok' : 'warn',
           label: status.publishers?.ok ? 'Operational' : 'Limited',
           ts: status.publishers?.lastOk ?? null,
         },
         {
-          name: 'News · Google News',
+          name: `${t('hs.news')} · Google News`,
           tone: status.news.ok ? 'ok' : 'down',
           label: status.news.ok ? 'Operational' : 'Unavailable',
           ts: status.news.lastOk,
         },
         {
-          name: 'Policy · Legislative feeds',
+          name: `${t('hs.policy')} · ${t('hs.policySrc')}`,
           tone: status.policy?.ok ? 'ok' : 'warn',
           label: status.policy?.ok ? 'Operational' : 'Limited',
           ts: status.policy?.lastOk ?? null,
         },
         {
-          name: 'Instability · GDELT',
+          name: `${t('hs.instability')} · GDELT`,
           tone: status.gdelt?.ok ? 'ok' : 'warn',
           label: status.gdelt?.ok ? 'Operational' : 'Fallback',
           ts: status.gdelt?.lastOk ?? null,
         },
         {
-          name: 'Economics · World Bank',
+          name: `${t('hs.economics')} · World Bank`,
           tone: status.economics.ok ? 'ok' : 'down',
           label: status.economics.ok ? 'Operational' : 'Unavailable',
           ts: status.economics.lastOk,
         },
         {
           // Model id without its provider prefix (deepseek/…) so it fits the row.
-          name: status.llm.model ? `AI Analysis · ${status.llm.model.split('/').pop()}` : 'AI Analysis · OpenRouter',
+          name: `${t('hs.ai')} · ${status.llm.model ? status.llm.model.split('/').pop() : 'OpenRouter'}`,
           tone: !status.llm.enabled ? 'off' : status.llm.ok ? 'ok' : 'warn',
           label: !status.llm.enabled ? 'Disabled' : status.llm.ok ? 'Operational' : 'Limited',
           ts: status.llm.lastOk,
@@ -96,19 +87,19 @@ export function HealthStatus() {
         ...(status.scoring
           ? ([
               {
-                name: 'Hazards · GDACS alerts',
+                name: `${t('hs.hazards')} · ${t('hs.gdacs')}`,
                 tone: status.scoring.gdacs?.ok ? 'ok' : 'warn',
                 label: status.scoring.gdacs?.ok ? 'Operational' : 'Limited',
                 ts: status.scoring.gdacs?.lastOk ?? null,
               },
               {
-                name: 'Conflict history · UCDP',
+                name: `${t('hs.ucdp')} · UCDP`,
                 tone: status.scoring.ucdp ? 'ok' : 'warn',
                 label: status.scoring.ucdp ? 'Loaded' : 'Unavailable',
                 ts: status.scoring.ucdp?.builtAt ?? null,
               },
               {
-                name: `Threat score · ${status.scoring.methodVersion}`,
+                name: `${t('hs.threat')} · ${status.scoring.methodVersion}`,
                 tone: status.scoring.lastRun ? 'ok' : 'warn',
                 label: status.scoring.lastRun ? 'Operational' : 'Starting',
                 ts: status.scoring.lastRun,
@@ -132,12 +123,12 @@ export function HealthStatus() {
   }
   const overallLabel =
     overall === 'ok'
-      ? 'All systems live'
+      ? t('hs.allLive')
       : overall === 'down'
-        ? 'Sources down'
+        ? t('hs.down')
         : status?.updatedAt
-          ? `${degraded} of ${live} sources degraded`
-          : 'Checking…';
+          ? t('hs.degraded', { n: degraded, total: live })
+          : t('hs.checking');
 
   return (
     <div className="health" ref={ref}>
@@ -145,7 +136,7 @@ export function HealthStatus() {
         className={`healthbtn ${overall}`}
         onClick={() => setOpen((v) => !v)}
         title={overallLabel}
-        aria-label={`Source health: ${overallLabel}`}
+        aria-label={t('hs.aria', { label: overallLabel })}
       >
         {t('top.sources')}
       </button>
@@ -159,13 +150,13 @@ export function HealthStatus() {
                 <span className="healthgrp">{r.name.split(' · ')[0]}</span>
                 <span className="healthsrc">{r.name.split(' · ').slice(1).join(' · ')}</span>
               </span>
-              <span className={`healthstate ${r.tone}`}>{r.label}</span>
+              <span className={`healthstate ${r.tone}`}>{st(r.label)}</span>
               <span className="healthago">{ago(r.ts)}</span>
             </div>
           ))}
           <div className="healthfoot">
-            Updated {ago(status?.updatedAt ?? null)}
-            {status?.refreshing ? ' · refreshing…' : ''}
+            {t('hs.updated', { ago: ago(status?.updatedAt ?? null) })}
+            {status?.refreshing ? ` · ${t('hs.refreshing')}` : ''}
           </div>
         </div>
       )}

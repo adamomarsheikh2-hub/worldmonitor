@@ -59,6 +59,9 @@ The backend ingests **real data** from free/keyless sources and serves it to the
 - **Economics** — World Bank Open Data for real GDP, GDP growth and FDI, overlaid on the Market
   Snapshot. Wealth stats with no free API (UHNWIs, billionaires, family offices) stay curated. So do
   Opportunities (target company lists) and Relationship history — those are curated/first-party.
+- **Ships (AIS)** — Digitraffic (Baltic) and Open Waters AIS (keyless, chokepoints worldwide via
+  AISHub); aisstream.io until it shuts down on 2026-12-31. Terms, limits, attribution and coverage:
+  [docs/providers/ais.md](docs/providers/ais.md).
 
 Ingestion runs on server boot and every 30 min, cached in memory (no DB persistence yet — on restart
 it re-fetches). It **publishes real headlines immediately**, then upgrades them with the LLM pass in
@@ -147,8 +150,8 @@ alerts and policy-passage predictions. Open it from the top-bar **Intelligence**
   affected wealth segment / passage probability).
 - **Target-market tiers** (`server/src/data/countries.ts`) — Tier 1 primary
   outflow markets, Tier 2 competitor hubs, Tier 3 SPV/foundation jurisdictions,
-  each with the spec's wealth-concentration figures (UHNWI/HNWI populations, net
-  millionaire flow, key wealth structures).
+  with key wealth structures. The spec's UHNWI/HNWI and millionaire-flow figures
+  are unsourced, so they are neither shown nor used in the WFVI score.
 - **Prediction layer** (`server/src/lib/predict.ts`) — heuristic **Policy
   Passage** (odds a pending policy is enacted).
 - **Alerts + live push** — active alerts (Medium and above) surface in a

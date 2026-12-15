@@ -17,7 +17,7 @@ function fmtPct(v: number): string {
   return `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
 }
 
-async function fetchIndicator(iso3: string, indicator: string): Promise<number | null> {
+async function fetchIndicator(iso3: string, indicator: string): Promise<{ value: number; year: string } | null> {
   const code = iso3 === 'UNK' ? 'XKX' : iso3; // Kosovo: the World Bank uses XKX
   const url = `https://api.worldbank.org/v2/country/${code}/indicator/${indicator}?format=json&mrv=1`;
   const controller = new AbortController();
@@ -28,8 +28,8 @@ async function fetchIndicator(iso3: string, indicator: string): Promise<number |
     const json = (await res.json()) as unknown;
     // Shape: [meta, [{ value, date }, ...]]
     if (!Array.isArray(json) || !Array.isArray(json[1])) return null;
-    const row = json[1][0] as { value: number | null } | undefined;
-    return row && typeof row.value === 'number' ? row.value : null;
+    const row = json[1][0] as { value: number | null; date?: string } | undefined;
+    return row && typeof row.value === 'number' ? { value: row.value, year: String(row.date ?? '') } : null;
   } catch {
     return null;
   } finally {
@@ -37,7 +37,10 @@ async function fetchIndicator(iso3: string, indicator: string): Promise<number |
   }
 }
 
-/** Fetch the real, formatted econ stat overrides for one country. */
+/**
+ * Fetch the real, formatted econ stats for one country. Each stat `K` comes with
+ * `K year` (the World Bank data year) so the UI can show source and vintage.
+ */
 export async function fetchEconomics(iso3: string): Promise<EconStats> {
   const [gdp, growth, fdi] = await Promise.all([
     fetchIndicator(iso3, INDICATORS.GDP),
@@ -46,8 +49,17 @@ export async function fetchEconomics(iso3: string): Promise<EconStats> {
   ]);
 
   const out: EconStats = {};
-  if (gdp != null) out.GDP = fmtUsd(gdp);
-  if (growth != null) out['GDP Growth'] = fmtPct(growth);
-  if (fdi != null && fdi > 0) out['FDI Inflow'] = fmtUsd(fdi);
+  if (gdp != null) {
+    out.GDP = fmtUsd(gdp.value);
+    out['GDP year'] = gdp.year;
+  }
+  if (growth != null) {
+    out['GDP Growth'] = fmtPct(growth.value);
+    out['GDP Growth year'] = growth.year;
+  }
+  if (fdi != null && fdi.value > 0) {
+    out['FDI Inflow'] = fmtUsd(fdi.value);
+    out['FDI Inflow year'] = fdi.year;
+  }
   return out;
 }

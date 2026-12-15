@@ -6,8 +6,11 @@
 //        + 0.15·MacroStability
 //
 // Plus the spec's alert thresholds and velocity detection (rate-of-change).
-// State (previous score + rolling history) is held per country in memory so we
-// can compute Δ and render the 12-month trend line.
+// State (previous score + recorded daily history) is held per country in memory
+// so we can compute Δ and draw the trend line. The history holds only readings
+// this app actually computed (one per UTC day); ingest saves it with the
+// snapshot so it survives restarts. No points are invented: a new country
+// starts with a one-point history and its trend builds up day by day.
 import type { CountryConfig } from '../data/countries';
 import type { NewsItem } from '../types';
 import type { PolicyEvent } from '../providers/policy';
@@ -97,25 +100,31 @@ interface CountryState {
 }
 const state = new Map<string, CountryState>();
 
-/** Deterministic seed trend (11 monthly points) converging on the current score. */
-function seedTrend(country: string, current: number): number[] {
-  let h = 2166136261;
-  for (let i = 0; i < country.length; i++) h = (h ^ country.charCodeAt(i)) * 16777619;
-  const rand = () => {
-    h ^= h << 13;
-    h ^= h >> 17;
-    h ^= h << 5;
-    return ((h >>> 0) % 1000) / 1000;
-  };
-  const pts: number[] = [];
-  let v = clamp(current - 12 + rand() * 8);
-  for (let i = 0; i < 11; i++) {
-    v = clamp(v + (rand() - 0.45) * 9);
-    pts.push(Math.round(v));
+const DAY_MS = 86_400_000;
+const HISTORY_DAYS = 365;
+/** Restored previous readings older than this are not used for Δ / velocity. */
+const PREV_MAX_AGE_MS = 90 * 60 * 1000;
+
+/** Recorded history, for the ingest snapshot. */
+export function wfviHistorySnapshot(): Record<string, { history: { t: number; wfvi: number }[]; last: number | null; lastT: number | null }> {
+  return Object.fromEntries(state);
+}
+
+/** Load recorded history saved by `wfviHistorySnapshot` (call once at boot). */
+export function restoreWfviHistory(saved: ReturnType<typeof wfviHistorySnapshot> | undefined): void {
+  for (const [name, st] of Object.entries(saved ?? {})) {
+    if (!Array.isArray(st?.history)) continue;
+    state.set(name, {
+      history: st.history.filter((p) => Number.isFinite(p?.t) && Number.isFinite(p?.wfvi)).slice(-HISTORY_DAYS),
+      last: st.last ?? null,
+      lastT: st.lastT ?? null,
+    });
   }
-  // Pull the tail toward the true current value.
-  pts.push(Math.round(current));
-  return pts;
+}
+
+/** Recorded daily readings for a country (oldest first); empty if none. */
+export function wfviTrend(country: string): number[] {
+  return (state.get(country)?.history ?? []).map((p) => p.wfvi);
 }
 
 // ---- Sub-score computations --------------------------------------------
@@ -138,8 +147,9 @@ function computeSocialSentiment(country: CountryConfig, news: NewsItem[]): numbe
     if (n.tags.includes('risk') || has(h, FLIGHT_TERMS)) neg += 1;
   }
   const negRatio = neg / news.length;
-  const flowBias = country.wealth.flowDir === 'outflow' ? 12 : country.wealth.flowDir === 'inflow' ? -12 : 0;
-  return clamp(Math.round(38 + negRatio * 55 + flowBias));
+  // No wealth-flow bias: the flow directions in data/countries.ts are
+  // unsourced, so the score rests on the news only.
+  return clamp(Math.round(38 + negRatio * 55));
 }
 
 function computeCorporate(country: CountryConfig, news: NewsItem[]): number {
@@ -148,9 +158,8 @@ function computeCorporate(country: CountryConfig, news: NewsItem[]): number {
     const h = ` ${n.headline.toLowerCase()} `;
     if (has(h, CORP_TERMS)) signals += 1;
   }
-  const flowBias = country.wealth.flowDir === 'outflow' ? 10 : country.wealth.flowDir === 'inflow' ? -8 : 0;
   const structureBias = country.tier === 3 ? 10 : 0; // SPV hubs run hotter here
-  return clamp(Math.round(34 + signals * 8 + flowBias + structureBias));
+  return clamp(Math.round(34 + signals * 8 + structureBias));
 }
 
 function computeMacro(country: CountryConfig, gdelt: GdeltSignal | null): number {
@@ -224,23 +233,24 @@ export function computeWfvi(
   );
 
   const st = state.get(country.name) ?? { history: [], last: null, lastT: null };
-  const previous = st.last;
+  // A previous reading restored from a snapshot taken long ago is not a
+  // cycle-to-cycle change, so it does not count for Δ / velocity.
+  const previous = st.last != null && st.lastT != null && now - st.lastT <= PREV_MAX_AGE_MS ? st.last : null;
   const delta = previous == null ? 0 : wfvi - previous;
   const { level, velocity } = alertFor(wfvi, delta);
   const { justification, drivers } = buildJustification(country, sub, events, level);
 
-  // Trend: seed on first observation, then append live points.
-  if (st.history.length === 0) {
-    st.history = seedTrend(country.name, wfvi).map((v, i) => ({ t: now - (11 - i) * 2.63e9, wfvi: v }));
-  } else {
-    st.history.push({ t: now, wfvi });
-    if (st.history.length > 60) st.history = st.history.slice(-60);
-  }
+  // Trend: one recorded reading per UTC day (the day's latest value).
+  const day = Math.floor(now / DAY_MS);
+  const tail = st.history[st.history.length - 1];
+  if (tail && Math.floor(tail.t / DAY_MS) === day) st.history[st.history.length - 1] = { t: now, wfvi };
+  else st.history.push({ t: now, wfvi });
+  if (st.history.length > HISTORY_DAYS) st.history = st.history.slice(-HISTORY_DAYS);
   st.last = wfvi;
   st.lastT = now;
   state.set(country.name, st);
 
-  const trend = st.history.slice(-24).map((p) => p.wfvi);
+  const trend = st.history.map((p) => p.wfvi);
 
   return {
     country: country.name,

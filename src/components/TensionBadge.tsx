@@ -40,7 +40,7 @@ export function TensionBadge() {
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-label={
-          tension ? `World tension ${tension.score} of 100, ${tension.label}. Open the breakdown.` : 'World tension loading'
+          tension ? t('tension.aria', { score: tension.score, label: label(tension.label) }) : t('tension.ariaLoading')
         }
       >
         <span className="tension-lvl" style={{ background: color }}>

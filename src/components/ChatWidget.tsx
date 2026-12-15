@@ -103,7 +103,7 @@ export function ChatWidget({ iso3, focusName, className = '' }: { iso3: string |
                 {t('chat.clear')}
               </button>
             )}
-            <button className="chat-x" onClick={() => setOpen(false)} aria-label="Close">
+            <button className="chat-x" onClick={() => setOpen(false)} aria-label={t('ui.close')}>
               ×
             </button>
           </div>

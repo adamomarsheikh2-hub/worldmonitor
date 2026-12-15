@@ -157,34 +157,6 @@ export const COUNTRIES: Countries = {
         e('Anghami', 'MENA streaming, Nasdaq-listed'),
       ],
     ),
-    signals: [
-      { date: 'Jun 2026', type: 'HQ Relocation', title: 'Global macro fund opens Abu Dhabi HQ', detail: '$12B AUM manager establishes ADGM base, relocating 40 PMs from London.' },
-      { date: 'Jun 2026', type: 'Fund Launch', title: 'Lunate launches $4B private-credit vehicle', detail: 'Targeting Gulf & EM direct lending; first close oversubscribed.' },
-      { date: 'May 2026', type: 'Family Office', title: 'European billionaire relocates SFO to DIFC', detail: 'Industrial-fortune family moves principal office and 25 staff to Dubai.' },
-      { date: 'May 2026', type: 'M&A', title: 'ADQ acquires logistics platform for $3.1B', detail: 'Bolt-on to regional supply-chain consolidation strategy.' },
-      { date: 'Apr 2026', type: 'IPO', title: 'Healthcare group files for $2B DFM listing', detail: 'Largest UAE IPO of the year; sovereign cornerstone secured.' },
-      { date: 'Apr 2026', type: 'Expansion', title: 'US AI lab opens Abu Dhabi research centre', detail: 'Compute partnership with sovereign infrastructure provider.' },
-    ],
-    intelligence: [
-      { date: 'Jun 2026', category: 'Family Office', title: 'DIFC raises family-wealth threshold incentives', detail: 'New structuring relief for offices >$150M; foundation regime expanded.' },
-      { date: 'May 2026', category: 'Digital Assets', title: 'VARA finalises stablecoin licensing framework', detail: 'Dirham-backed issuance now permitted under reserve rules.' },
-      { date: 'Apr 2026', category: 'Tax', title: 'Corporate-tax free-zone clarity issued', detail: 'Qualifying ADGM/DIFC income confirmed at 0% under new guidance.' },
-      { date: 'Mar 2026', category: 'Fund Management', title: 'ADGM launches expedited fund-manager licence', detail: '30-day approval track for managers >$1B AUM.' },
-      { date: 'Feb 2026', category: 'Initiative', title: 'Federal golden-visa expanded to fund principals', detail: '10-year residency for qualifying investment-firm partners.' },
-    ],
-    snapshot: {
-      stats: [
-        { k: 'GDP', v: '$545B' },
-        { k: 'GDP Growth', v: '+4.2%' },
-        { k: 'UHNWIs', v: '116,500' },
-        { k: 'Billionaires', v: '22' },
-        { k: 'Family Offices', v: '~600' },
-        { k: 'FDI Inflow', v: '$30.7B' },
-        { k: 'Stock Market (YTD)', v: '+9.1%' },
-      ],
-      chartLabel: 'DFM General Index — trailing 12 mo',
-      chart: [100, 103, 101, 106, 110, 108, 113, 117, 115, 120, 124, 127],
-    },
     relationships: {
       status: 'Active',
       relationships: [
@@ -290,34 +262,6 @@ export const COUNTRIES: Countries = {
         e('Floward', 'Gifting & flowers, regional roll-up'),
       ],
     ),
-    signals: [
-      { date: 'Jun 2026', type: 'Investment', title: 'PIF commits $40B to domestic AI & compute', detail: 'Humain to anchor sovereign data-centre and chip programme.' },
-      { date: 'Jun 2026', type: 'Regional HQ', title: 'Three global banks confirm Riyadh RHQ', detail: 'Driven by government-contract HQ mandate; senior staff relocating.' },
-      { date: 'May 2026', type: 'Fund Launch', title: 'Sanabil expands global LP commitments', detail: 'New allocations to US & European growth funds disclosed.' },
-      { date: 'Apr 2026', type: 'IPO', title: 'NEOM subsidiary explores 2027 listing', detail: 'Advisers appointed for potential Tadawul flotation.' },
-      { date: 'Apr 2026', type: 'Expansion', title: 'US PE firm opens permanent Riyadh office', detail: 'Local Premium Residency secured for deal team.' },
-      { date: 'Mar 2026', type: 'M&A', title: 'ACWA Power acquires Central Asia renewables portfolio', detail: '$2.4B cross-border clean-energy expansion.' },
-    ],
-    intelligence: [
-      { date: 'Jun 2026', category: 'Initiative', title: 'Regional HQ programme tightens eligibility', detail: 'Government tenders now require in-Kingdom senior leadership.' },
-      { date: 'May 2026', category: 'Tax', title: '30-year tax relief for RHQ entities confirmed', detail: '0% corporate & withholding tax for qualifying regional HQs.' },
-      { date: 'Apr 2026', category: 'Fund Management', title: 'CMA streamlines foreign-manager licensing', detail: 'Faster QFI onboarding and fund-passporting pilot.' },
-      { date: 'Mar 2026', category: 'Digital Assets', title: 'SAMA advances CBDC & tokenisation pilots', detail: 'Wholesale settlement trials with domestic banks.' },
-      { date: 'Feb 2026', category: 'Family Office', title: 'New family-office framework under review', detail: 'Dedicated licensing track expected to launch H2 2026.' },
-    ],
-    snapshot: {
-      stats: [
-        { k: 'GDP', v: '$1.07T' },
-        { k: 'GDP Growth', v: '+3.4%' },
-        { k: 'UHNWIs', v: '21,400' },
-        { k: 'Billionaires', v: '18' },
-        { k: 'Family Offices', v: '~180' },
-        { k: 'FDI Inflow', v: '$26.0B' },
-        { k: 'Stock Market (YTD)', v: '+5.7%' },
-      ],
-      chartLabel: 'Tadawul All Share — trailing 12 mo',
-      chart: [100, 99, 102, 104, 103, 107, 106, 109, 112, 110, 114, 116],
-    },
     relationships: {
       status: 'Active',
       relationships: [
@@ -423,34 +367,6 @@ export const COUNTRIES: Countries = {
         e('Advance Intelligence', 'AI-driven credit & commerce'),
       ],
     ),
-    signals: [
-      { date: 'Jun 2026', type: 'Family Office', title: 'MAS reports family-office count tops 2,400', detail: 'Net inflows continue from Greater China and Europe.' },
-      { date: 'May 2026', type: 'HQ Relocation', title: 'European industrial family moves principal office to SG', detail: 'Variable Capital Company structure adopted for global holdings.' },
-      { date: 'May 2026', type: 'Fund Launch', title: 'Temasek-backed climate fund holds $2B first close', detail: 'Targeting Asia energy-transition infrastructure.' },
-      { date: 'Apr 2026', type: 'Expansion', title: 'US hedge fund opens Singapore research hub', detail: 'Building 30-person Asia desk in Marina Bay.' },
-      { date: 'Apr 2026', type: 'M&A', title: 'Regional bank acquires digital-wealth platform', detail: '$600M bolt-on to mass-affluent strategy.' },
-      { date: 'Mar 2026', type: 'Investment', title: 'GIC raises private-credit allocation', detail: 'Signals appetite for direct lending co-investment.' },
-    ],
-    intelligence: [
-      { date: 'Jun 2026', category: 'Family Office', title: 'MAS tightens 13O/13U fund incentive criteria', detail: 'Higher AUM and local-spend thresholds for tax-exempt status.' },
-      { date: 'May 2026', category: 'Fund Management', title: 'Variable Capital Company regime enhanced', detail: 'Re-domiciliation pathway simplified for foreign funds.' },
-      { date: 'Apr 2026', category: 'Digital Assets', title: 'MAS finalises stablecoin regulatory framework', detail: 'Single-currency stablecoin issuance now licensed.' },
-      { date: 'Mar 2026', category: 'Tax', title: 'Refundable investment credit launched', detail: 'Targeting high-value activities under BEPS Pillar Two.' },
-      { date: 'Feb 2026', category: 'Initiative', title: 'Wealth-management talent scheme expanded', detail: 'Faster passes for senior private-banking hires.' },
-    ],
-    snapshot: {
-      stats: [
-        { k: 'GDP', v: '$501B' },
-        { k: 'GDP Growth', v: '+2.6%' },
-        { k: 'UHNWIs', v: '4,500' },
-        { k: 'Billionaires', v: '35' },
-        { k: 'Family Offices', v: '~2,400' },
-        { k: 'FDI Inflow', v: '$159B' },
-        { k: 'Stock Market (YTD)', v: '+6.8%' },
-      ],
-      chartLabel: 'Straits Times Index — trailing 12 mo',
-      chart: [100, 102, 104, 103, 107, 109, 108, 112, 114, 113, 117, 119],
-    },
     relationships: {
       status: 'Active',
       relationships: [
@@ -556,34 +472,6 @@ export const COUNTRIES: Countries = {
         e('Anthropic', 'AI lab, rapid revenue growth'),
       ],
     ),
-    signals: [
-      { date: 'Jun 2026', type: 'Funding', title: 'Frontier AI lab raises $15B at record valuation', detail: 'Sovereign and strategic investors anchor the round.' },
-      { date: 'Jun 2026', type: 'IPO', title: 'Late-stage data platform files confidentially', detail: 'Targeting H2 2026 listing; bankers mandated.' },
-      { date: 'May 2026', type: 'M&A', title: 'Mega-cap acquires cybersecurity leader for $28B', detail: 'Largest software deal of the year announced.' },
-      { date: 'May 2026', type: 'Fund Launch', title: 'Blackstone closes $25B flagship buyout fund', detail: 'Among the largest private-equity vehicles ever raised.' },
-      { date: 'Apr 2026', type: 'Expansion', title: 'Gulf sovereign opens New York direct-investing office', detail: 'Building US deal team for tech and infrastructure.' },
-      { date: 'Apr 2026', type: 'Investment', title: 'Pension consortium commits $10B to AI infrastructure', detail: 'Data-centre and power partnership disclosed.' },
-    ],
-    intelligence: [
-      { date: 'Jun 2026', category: 'Digital Assets', title: 'Federal stablecoin framework enacted', detail: 'Clear reserve and licensing rules accelerate institutional entry.' },
-      { date: 'May 2026', category: 'Initiative', title: 'AI infrastructure permitting fast-tracked', detail: 'Federal-state coordination on data-centre & grid build-out.' },
-      { date: 'Apr 2026', category: 'Tax', title: 'Bonus depreciation extension passes', detail: 'Full expensing for qualifying capital investment restored.' },
-      { date: 'Mar 2026', category: 'Fund Management', title: 'SEC private-fund rules partially rolled back', detail: 'Reduced reporting burden for emerging managers.' },
-      { date: 'Feb 2026', category: 'Licensing', title: 'OCC clarifies crypto-custody guidance', detail: 'National banks permitted to custody digital assets.' },
-    ],
-    snapshot: {
-      stats: [
-        { k: 'GDP', v: '$29.2T' },
-        { k: 'GDP Growth', v: '+2.4%' },
-        { k: 'UHNWIs', v: '905,000' },
-        { k: 'Billionaires', v: '813' },
-        { k: 'Family Offices', v: '~4,500' },
-        { k: 'FDI Inflow', v: '$348B' },
-        { k: 'Stock Market (YTD)', v: '+8.4%' },
-      ],
-      chartLabel: 'S&P 500 — trailing 12 mo',
-      chart: [100, 104, 102, 107, 111, 109, 114, 118, 116, 121, 125, 129],
-    },
     relationships: {
       status: 'Active',
       relationships: [
@@ -686,33 +574,6 @@ export const COUNTRIES: Countries = {
         e('GetYourGuide', 'Experiences marketplace'),
       ],
     ),
-    signals: [
-      { date: 'Jun 2026', type: 'Family Office', title: 'Two EU industrial families establish Geneva offices', detail: 'Citing stability and structuring certainty post-relocation.' },
-      { date: 'May 2026', type: 'M&A', title: 'Partners Group acquires infrastructure portfolio', detail: '$3B+ cross-border energy-transition deal.' },
-      { date: 'Apr 2026', type: 'Fund Launch', title: 'Pictet launches thematic private-equity vehicle', detail: 'Targeting healthcare and longevity assets.' },
-      { date: 'Apr 2026', type: 'Regional HQ', title: 'US biotech sites European HQ in Basel', detail: 'Anchoring R&D and commercial leadership.' },
-      { date: 'Mar 2026', type: 'Expansion', title: 'Middle East bank opens Zurich wealth desk', detail: 'Serving Gulf principals with Swiss booking centre.' },
-    ],
-    intelligence: [
-      { date: 'Jun 2026', category: 'Initiative', title: 'FINMA streamlines wealth-manager authorisation', detail: 'Reducing onboarding friction for independent managers.' },
-      { date: 'May 2026', category: 'Digital Assets', title: 'DLT Act enhancements take effect', detail: 'Tokenised-securities settlement broadened.' },
-      { date: 'Apr 2026', category: 'Tax', title: 'Cantonal incentives reviewed under OECD rules', detail: 'Pillar-Two top-up offset via R&D and innovation credits.' },
-      { date: 'Mar 2026', category: 'Fund Management', title: 'L-QIF regime gains traction', detail: 'Faster, lighter-touch fund structure attracts launches.' },
-      { date: 'Feb 2026', category: 'Family Office', title: 'Lump-sum taxation regime reaffirmed', detail: 'Retained as draw for relocating UHNW principals.' },
-    ],
-    snapshot: {
-      stats: [
-        { k: 'GDP', v: '$885B' },
-        { k: 'GDP Growth', v: '+1.4%' },
-        { k: 'UHNWIs', v: '19,800' },
-        { k: 'Billionaires', v: '41' },
-        { k: 'Family Offices', v: '~350' },
-        { k: 'FDI Inflow', v: '$18.3B' },
-        { k: 'Stock Market (YTD)', v: '+3.2%' },
-      ],
-      chartLabel: 'SMI — trailing 12 mo',
-      chart: [100, 101, 103, 102, 104, 103, 105, 107, 106, 108, 109, 111],
-    },
     relationships: {
       status: 'Developing',
       relationships: [
@@ -811,33 +672,6 @@ export const COUNTRIES: Countries = {
         e('Quantexa', 'Decision-intelligence unicorn'),
       ],
     ),
-    signals: [
-      { date: 'Jun 2026', type: 'Family Office', title: 'Several non-dom principals relocate offices abroad', detail: 'Tax-regime change drives partial wealth-mobility shift.' },
-      { date: 'May 2026', type: 'IPO', title: 'Fintech unicorn revives London-listing talks', detail: 'Reforms aim to deepen the domestic IPO pipeline.' },
-      { date: 'May 2026', type: 'M&A', title: 'US PE firm takes UK industrial private for £4B', detail: 'Continued take-private activity on valuation discount.' },
-      { date: 'Apr 2026', type: 'Fund Launch', title: 'Man Group launches systematic credit fund', detail: 'Expanding into private-credit adjacencies.' },
-      { date: 'Apr 2026', type: 'Regional HQ', title: 'Asian bank expands London markets hub', detail: 'Adding capacity in rates and FX trading.' },
-    ],
-    intelligence: [
-      { date: 'Jun 2026', category: 'Tax', title: 'Non-dom regime replaced by residence-based system', detail: 'New four-year FIG relief; transitional provisions in force.' },
-      { date: 'May 2026', category: 'Initiative', title: 'Listing-rules overhaul takes effect', detail: 'Single-segment regime to attract growth issuers.' },
-      { date: 'Apr 2026', category: 'Digital Assets', title: 'FCA finalises cryptoasset regime', detail: 'Stablecoin and custody rules brought into perimeter.' },
-      { date: 'Mar 2026', category: 'Fund Management', title: 'Reserved Investor Fund launched', detail: 'New unauthorised, tax-efficient fund vehicle live.' },
-      { date: 'Feb 2026', category: 'Licensing', title: "Pension 'Mansion House' reforms advance", detail: 'Encouraging DC allocation to private markets.' },
-    ],
-    snapshot: {
-      stats: [
-        { k: 'GDP', v: '$3.59T' },
-        { k: 'GDP Growth', v: '+1.2%' },
-        { k: 'UHNWIs', v: '77,500' },
-        { k: 'Billionaires', v: '165' },
-        { k: 'Family Offices', v: '~1,000' },
-        { k: 'FDI Inflow', v: '$58B' },
-        { k: 'Stock Market (YTD)', v: '+4.1%' },
-      ],
-      chartLabel: 'FTSE 100 — trailing 12 mo',
-      chart: [100, 102, 101, 103, 105, 104, 106, 105, 107, 108, 110, 109],
-    },
     relationships: {
       status: 'Developing',
       relationships: [
@@ -939,34 +773,6 @@ export const COUNTRIES: Countries = {
         e('PhonePe', 'Fintech super-app scale'),
       ],
     ),
-    signals: [
-      { date: 'Jun 2026', type: 'IPO', title: 'Fintech major files for $1.5B Mumbai listing', detail: 'Adds to a record domestic IPO pipeline.' },
-      { date: 'Jun 2026', type: 'Funding', title: 'Quick-commerce leader raises $1B growth round', detail: 'Sovereign and crossover funds participate.' },
-      { date: 'May 2026', type: 'Family Office', title: 'Tech-founder liquidity spawns new family offices', detail: 'GIFT City emerging as preferred domicile.' },
-      { date: 'May 2026', type: 'M&A', title: 'Global PE acquires healthcare platform for $2B', detail: 'Largest India healthcare buyout of the year.' },
-      { date: 'Apr 2026', type: 'Expansion', title: 'Gulf sovereign expands India direct-investing', detail: 'New commitments to infrastructure and renewables.' },
-      { date: 'Apr 2026', type: 'Fund Launch', title: 'Domestic manager launches $750M growth fund', detail: 'Targeting consumer and digital champions.' },
-    ],
-    intelligence: [
-      { date: 'Jun 2026', category: 'Initiative', title: 'GIFT City IFSC incentives broadened', detail: 'Tax holidays extended to family offices and funds.' },
-      { date: 'May 2026', category: 'Fund Management', title: 'SEBI eases AIF and FPI onboarding', detail: 'Simplified routes for foreign capital into private markets.' },
-      { date: 'Apr 2026', category: 'Tax', title: 'Capital-gains regime clarified for funds', detail: 'Greater certainty for pooled-investment structures.' },
-      { date: 'Mar 2026', category: 'Digital Assets', title: 'IFSCA advances tokenisation framework', detail: 'Regulated digital-asset activity centred in GIFT City.' },
-      { date: 'Feb 2026', category: 'Family Office', title: 'Variable Capital Company-style vehicle proposed', detail: 'Consultation on a flexible domestic fund structure.' },
-    ],
-    snapshot: {
-      stats: [
-        { k: 'GDP', v: '$4.19T' },
-        { k: 'GDP Growth', v: '+6.5%' },
-        { k: 'UHNWIs', v: '13,600' },
-        { k: 'Billionaires', v: '185' },
-        { k: 'Family Offices', v: '~300' },
-        { k: 'FDI Inflow', v: '$71B' },
-        { k: 'Stock Market (YTD)', v: '+7.9%' },
-      ],
-      chartLabel: 'NIFTY 50 — trailing 12 mo',
-      chart: [100, 103, 106, 104, 109, 112, 110, 115, 118, 116, 122, 126],
-    },
     relationships: {
       status: 'Developing',
       relationships: [

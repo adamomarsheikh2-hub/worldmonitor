@@ -56,12 +56,6 @@ export interface Stat {
   v: string;
 }
 
-export interface Snapshot {
-  stats: Stat[];
-  chartLabel: string;
-  chart: number[];
-}
-
 export interface RelationEntry {
   name: string;
   detail: string;
@@ -83,9 +77,6 @@ export interface Country {
   value: number;
   tagline: string;
   opportunities: Opportunities;
-  signals: Signal[];
-  intelligence: IntelItem[];
-  snapshot: Snapshot;
   relationships: Relationships;
 }
 
@@ -128,7 +119,6 @@ export interface Brief {
   action: string;
   relevanceLevel: string;
   sectors: SectorNote[];
-  agreements: Agreement[];
   tags: string[];
 }
 

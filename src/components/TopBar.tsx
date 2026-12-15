@@ -49,7 +49,7 @@ export function TopBar() {
         onClick={() => navigate('/')}
         role="button"
         tabIndex={0}
-        title="Back to intro"
+        title={t('top.intro')}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') navigate('/');
         }}
@@ -60,7 +60,7 @@ export function TopBar() {
 
       <TensionBadge />
 
-      <div className="modesw" role="tablist" aria-label="Mode">
+      <div className="modesw" role="tablist" aria-label={t('top.mode')}>
         {(['world', 'markets'] as const).map((m) => (
           <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>
             {t(`mode.${m}`)}
@@ -132,7 +132,7 @@ export function TopBar() {
           <span className="themesw" />
           <span className="themetxt">{theme === 'navy' ? t('top.dark') : t('top.light')}</span>
         </button>
-        <div className="langsw" role="group" aria-label="Language">
+        <div className="langsw" role="group" aria-label={t('top.lang')}>
           {(['en', 'de'] as const).map((l) => (
             <button key={l} className={lang === l ? 'on' : ''} onClick={() => setLang(l)}>
               {l.toUpperCase()}

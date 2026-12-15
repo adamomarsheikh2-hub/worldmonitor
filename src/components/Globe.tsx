@@ -695,13 +695,13 @@ export function Globe() {
       {zoomSlot &&
         createPortal(
           <div className="gctl glass">
-            <button onClick={() => zoomBy(1.6)} aria-label="Zoom in">
+            <button onClick={() => zoomBy(1.6)} aria-label={t('globe.zoomIn')}>
               +
             </button>
-            <button onClick={() => zoomBy(1 / 1.6)} aria-label="Zoom out">
+            <button onClick={() => zoomBy(1 / 1.6)} aria-label={t('globe.zoomOut')}>
               −
             </button>
-            <button onClick={resetView} aria-label="Reset zoom" className="gctl-reset">
+            <button onClick={resetView} aria-label={t('globe.zoomReset')} className="gctl-reset">
               ⟲
             </button>
           </div>,

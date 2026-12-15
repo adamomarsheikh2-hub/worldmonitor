@@ -58,7 +58,7 @@ export function StockDetail() {
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
       >
-        <button className="cp-close" onClick={closeStock} aria-label="Close">
+        <button className="cp-close" onClick={closeStock} aria-label={t('ui.close')}>
           ×
         </button>
         {err && <div className="cp-empty">{t('mk.notFound')}</div>}
@@ -75,7 +75,7 @@ export function StockDetail() {
               <div className="sd-price">
                 <strong>{fmt(d.price)}</strong>
                 <span className={`chg ${upDown(d.changePct)}`}>
-                  {d.change != null ? `${d.change > 0 ? '+' : ''}${d.change.toFixed(2)}` : ''} ({fmtPct(d.changePct)})
+                  {d.change != null ? `${d.change > 0 ? '+' : ''}${fmtPrice(d.change, '', 2)}` : ''} ({fmtPct(d.changePct)})
                 </span>
                 <span className="sd-time">
                   {d.stale ? `${t('mk.stale')} · ` : ''}
@@ -105,7 +105,7 @@ export function StockDetail() {
                   </div>
                   <div>
                     <span>{t('mk.volume')}</span>
-                    {d.volume != null ? d.volume.toLocaleString() : '—'}
+                    {d.volume != null ? d.volume.toLocaleString(lang === 'de' ? 'de-DE' : 'en-GB') : '—'}
                   </div>
                   <div>
                     <span>{t('mk.currency')}</span>

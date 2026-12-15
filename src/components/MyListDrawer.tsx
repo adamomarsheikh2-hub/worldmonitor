@@ -5,10 +5,24 @@ import { useData } from '../state/DataContext';
 import { actClass, tierFromScore, tintHex } from '../lib/scoring';
 import { BookmarkIcon, StarIcon } from './icons';
 import type { NewsItem } from '../types';
+import { useLang } from '../i18n';
+
+/** `text` with its `{b}` placeholder filled by `b` in bold. */
+function withBold(text: string, b: string) {
+  const [before, after = ''] = text.split('{b}');
+  return (
+    <>
+      {before}
+      <b>{b}</b>
+      {after}
+    </>
+  );
+}
 
 export function MyListDrawer() {
   const { listOpen, closeList, saved, prio, openFromList } = useApp();
   const { news } = useData();
+  const { t } = useLang();
   useEscape(listOpen, ESC_LAYER.list, closeList);
   const dlg = useRef<HTMLDivElement>(null);
   useDialogFocus(listOpen, dlg);
@@ -42,16 +56,16 @@ export function MyListDrawer() {
         ref={dlg}
         role="dialog"
         aria-modal="true"
-        aria-label="My List"
+        aria-label={t('top.list')}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="drawerhd">
           <div>
-            <div className="drawertitle">My List</div>
-            <div className="drawersub">Saved bookmarks &amp; high-priority intelligence</div>
+            <div className="drawertitle">{t('top.list')}</div>
+            <div className="drawersub">{t('ml.sub')}</div>
           </div>
-          <button className="mclose" aria-label="Close" onClick={closeList}>
+          <button className="mclose" aria-label={t('ui.close')} onClick={closeList}>
             ✕
           </button>
         </div>
@@ -59,7 +73,7 @@ export function MyListDrawer() {
           <div className="drawersec">
             <div className="drawerseclbl">
               <StarIcon />
-              High Priority
+              {t('ml.prio')}
               <span className="drawerseccount">{prioItems.length}</span>
             </div>
             {prioItems.map((n) => (
@@ -67,14 +81,14 @@ export function MyListDrawer() {
             ))}
             {prioItems.length === 0 && (
               <div className="lempty">
-                Nothing flagged yet. Open an item and tap <b>Mark High Priority</b>.
+                {withBold(t('ml.noPrio'), t('nm.flag').slice(2))}
               </div>
             )}
           </div>
           <div className="drawersec">
             <div className="drawerseclbl">
               <BookmarkIcon />
-              Bookmarks
+              {t('ml.bookmarks')}
               <span className="drawerseccount">{savedItems.length}</span>
             </div>
             {savedItems.map((n) => (
@@ -82,7 +96,7 @@ export function MyListDrawer() {
             ))}
             {savedItems.length === 0 && (
               <div className="lempty">
-                No bookmarks yet. Open an item and tap <b>Save / Bookmark</b>.
+                {withBold(t('ml.noSaved'), t('nm.save').slice(2))}
               </div>
             )}
           </div>

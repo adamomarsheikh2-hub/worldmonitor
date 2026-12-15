@@ -2,6 +2,7 @@ import { useApp } from "../state/AppContext";
 import { useData } from "../state/DataContext";
 import { COUNTRIES, SCORE_TIERS } from "../data/countries";
 import { useRef } from "react";
+import { useLang } from "../i18n";
 import { ESC_LAYER, useDialogFocus, useEscape } from "../lib/useEscape";
 import {
   actClass,
@@ -22,10 +23,12 @@ export function NewsModal() {
     openCountryFromNews,
   } = useApp();
   const { newsById } = useData();
+  const { t, lang } = useLang();
   useEscape(!!newsId, ESC_LAYER.news, closeNews);
   const dlg = useRef<HTMLDivElement>(null);
   useDialogFocus(!!newsId && !!newsById(newsId), dlg);
 
+  const locale = lang === "de" ? "de-DE" : "en-GB";
   if (!newsId) return null;
   const n = newsById(newsId);
   if (!n) return null;
@@ -36,7 +39,7 @@ export function NewsModal() {
 
   const related = n.related.map((name) => ({
     name,
-    sub: COUNTRIES[name] ? SCORE_TIERS[COUNTRIES[name].score].label : "Tracked",
+    sub: COUNTRIES[name] ? SCORE_TIERS[COUNTRIES[name].score].label : t("nm.tracked"),
     profiled: !!COUNTRIES[name],
   }));
 
@@ -52,7 +55,7 @@ export function NewsModal() {
         onClick={(e) => e.stopPropagation()}
       >
         <div className={`mhead t-${tier}`}>
-          <button className="mclose" aria-label="Close" onClick={closeNews}>
+          <button className="mclose" aria-label={t("ui.close")} onClick={closeNews}>
             ✕
           </button>
           <div className="mtop">
@@ -73,23 +76,23 @@ export function NewsModal() {
           <div className="mscores">
             <div className="mscore">
               <div className="mscorev">{n.score}</div>
-              <div className="mscorek">Strategic</div>
+              <div className="mscorek">{t("nm.strategic")}</div>
             </div>
             <div className="mscore">
               <div className="mscorev">{levelScore(n.relevance)}</div>
-              <div className="mscorek">Relevance</div>
+              <div className="mscorek">{t("nm.relevance")}</div>
             </div>
             <div className="mscore">
               <div className="mscorev">{levelScore(n.deal)}</div>
-              <div className="mscorek">Deal</div>
+              <div className="mscorek">{t("nm.deal")}</div>
             </div>
             <div className="mscore">
               <div className="mscorev">{levelScore(n.riskLevel)}</div>
-              <div className="mscorek">Risk</div>
+              <div className="mscorek">{t("nm.risk")}</div>
             </div>
             <div className="mscore">
               <div className="mscorev">{levelScore(n.marketImpact)}</div>
-              <div className="mscorek">Market</div>
+              <div className="mscorek">{t("nm.market")}</div>
             </div>
           </div>
         </div>
@@ -104,28 +107,26 @@ export function NewsModal() {
               target="_blank"
               rel="noopener noreferrer"
             >
-              Read at source ↗
+              {t("nm.readSource")}
             </a>
           )}
 
           <div className="mprov">
             {n.source}
             {n.publishedMs
-              ? ` · published ${new Date(n.publishedMs).toLocaleString()}`
+              ? ` · ${t("nm.published", { d: new Date(n.publishedMs).toLocaleString(locale) })}`
               : ""}
             {n.retrievedMs
-              ? ` · retrieved ${new Date(n.retrievedMs).toLocaleString()}`
+              ? ` · ${t("nm.retrieved", { d: new Date(n.retrievedMs).toLocaleString(locale) })}`
               : ""}
-            {n.provider ? ` · via ${n.provider}` : ""}
+            {n.provider ? ` · ${t("nm.via", { p: n.provider })}` : ""}
           </div>
           {n.ai && (
             <div className="mprov mprov-ai">
-              AI-generated summary and analysis, from{" "}
-              {n.ai.basis === "article"
-                ? "the article text"
-                : "the publisher’s summary"}
-              {n.ai.model ? ` · ${n.ai.model}` : ""}. It can be wrong — check
-              the source.
+              {t("nm.ai", {
+                basis: t(n.ai.basis === "article" ? "nm.basisArticle" : "nm.basisSummary"),
+                model: n.ai.model ? ` · ${n.ai.model}` : "",
+              })}
             </div>
           )}
 
@@ -133,7 +134,7 @@ export function NewsModal() {
             <div className="mblock">
               <div className="mblabel">
                 <span className="mbi" />
-                Full Detail
+                {t("nm.detail")}
               </div>
               <div className="mbtext">{n.detail}</div>
             </div>
@@ -143,7 +144,7 @@ export function NewsModal() {
             <div className="mblock">
               <div className="mblabel">
                 <span className="mbi" />
-                Why This Matters
+                {t("nm.why")}
               </div>
               <div className="mbtext">{n.why}</div>
             </div>
@@ -153,13 +154,13 @@ export function NewsModal() {
             <div className="mtwo">
               {n.opportunity?.trim() && (
                 <div className="mcard2 opp">
-                  <div className="mc2k">Possible Opportunity</div>
+                  <div className="mc2k">{t("nm.opp")}</div>
                   <div className="mc2t">{n.opportunity}</div>
                 </div>
               )}
               {n.risk?.trim() && (
                 <div className="mcard2 rsk">
-                  <div className="mc2k">Possible Risk</div>
+                  <div className="mc2k">{t("nm.risk2")}</div>
                   <div className="mc2t">{n.risk}</div>
                 </div>
               )}
@@ -173,7 +174,7 @@ export function NewsModal() {
             </span>
             {n.actionLine?.trim() && (
               <div>
-                <div className="mabk">Recommended Action</div>
+                <div className="mabk">{t("nm.action")}</div>
                 <div className="mabv">{n.actionLine}</div>
               </div>
             )}
@@ -183,7 +184,7 @@ export function NewsModal() {
             <div className="mblock">
               <div className="mblabel">
                 <span className="mbi" />
-                Related Sectors
+                {t("nm.sectors")}
               </div>
               <div className="mtags">
                 {n.sectors.map((s) => (
@@ -199,7 +200,7 @@ export function NewsModal() {
             <div className="mblock">
               <div className="mblabel">
                 <span className="mbi" />
-                Related Countries &amp; Intelligence
+                {t("nm.related")}
               </div>
               <div className="related">
                 {related.map((r) => (
@@ -226,13 +227,13 @@ export function NewsModal() {
               className={`mbtn ${isSaved ? "on" : ""}`}
               onClick={toggleSave}
             >
-              {isSaved ? "★ Saved" : "☆ Save / Bookmark"}
+              {isSaved ? t("nm.saved") : t("nm.save")}
             </button>
             <button
               className={`mbtn prio ${isPrio ? "on" : ""}`}
               onClick={togglePrio}
             >
-              {isPrio ? "● Flagged High Priority" : "○ Mark High Priority"}
+              {isPrio ? t("nm.flagged") : t("nm.flag")}
             </button>
           </div>
         </div>

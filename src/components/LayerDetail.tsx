@@ -4,19 +4,22 @@ import { useApp } from '../state/AppContext';
 import { ESC_LAYER, useEscape } from '../lib/useEscape';
 import { useLayers, type Picked } from '../state/LayersContext';
 import { useWorld } from '../state/WorldContext';
-import { useLang, type StringKey } from '../i18n';
+import { translate, useLang, type Lang, type StringKey } from '../i18n';
 import { LAYER_COLORS, SHIP_COLORS, type LayerData } from '../services/layers';
 import { findPicked, riskColor, riskLevel } from '../lib/overlay';
 import { Flag } from './Flag';
 
-const ft = (m: number | null) => (m == null ? '—' : `${Math.round(m).toLocaleString()} ft`);
+const ft = (m: number | null, lang: string) =>
+  m == null ? '—' : `${Math.round(m).toLocaleString(lang === 'de' ? 'de-DE' : 'en-GB')} ft`;
+/** Altitude, with the on-ground text for 0 (ADS-B reports parked / taxiing aircraft at 0). */
+const alt = (m: number | null, lang: string) => (m === 0 ? translate(lang as Lang, 'ld.ground') : ft(m, lang));
 
 // eslint-disable-next-line react-refresh/only-export-components
 export function overlayLabel(p: Picked, data: Partial<LayerData>, lang: string): string {
   switch (p.layer) {
     case 'aircraft': {
       const a = findPicked(p, data);
-      return a ? `✈ ${a[6] || a[8] || a[0]} · ${a[7] || '?'}${a[4] != null ? ` · ${ft(a[4])}` : ''}` : '';
+      return a ? `✈ ${a[6] || a[8] || a[0]} · ${a[7] || '?'}${a[4] != null ? ` · ${alt(a[4], lang)}` : ''}` : '';
     }
     case 'flights': {
       const f = findPicked(p, data);
@@ -67,7 +70,7 @@ export function LayerDetail() {
           <div className="ld-kicker">{kicker}</div>
           <div className="ld-title">{title}</div>
         </div>
-        <button className="ld-x" onClick={() => pick(null)} aria-label="Close">
+        <button className="ld-x" onClick={() => pick(null)} aria-label={t('ui.close')}>
           ×
         </button>
       </div>
@@ -87,7 +90,7 @@ export function LayerDetail() {
       <>
         <Row k={t('ld.type')} v={a[7] || '—'} />
         <Row k={t('ld.reg')} v={a[8] || '—'} />
-        <Row k={t('ld.alt')} v={a[4] === 0 ? t('ld.ground') : a[4] == null ? '—' : ft(a[4])} />
+        <Row k={t('ld.alt')} v={alt(a[4], lang)} />
         <Row k={t('ld.speed')} v={a[5] == null ? '—' : `${a[5]} kt`} />
         <Row k={t('ld.heading')} v={a[3] == null ? '—' : `${a[3]}°`} />
         <a className="ld-link" href={`https://globe.adsb.lol/?icao=${a[0]}`} target="_blank" rel="noreferrer">
@@ -103,7 +106,7 @@ export function LayerDetail() {
     body = (
       <>
         <Row k={t('ld.origin')} v={f[5] || '—'} />
-        <Row k={t('ld.alt')} v={f[3] == null ? '—' : ft(f[3] * 3.281)} />
+        <Row k={t('ld.alt')} v={f[3] == null ? '—' : ft(f[3] * 3.281, lang)} />
         <Row k={t('ld.heading')} v={f[2] == null ? '—' : `${f[2]}°`} />
         {data.flights?.updatedAt && <Row k={t('ld.asOf')} v={ago(data.flights.updatedAt)} />}
       </>

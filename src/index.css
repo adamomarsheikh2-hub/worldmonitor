@@ -3051,6 +3051,11 @@ body {
   width: 90px;
   height: 26px;
 }
+.ig-spark-empty {
+  display: block;
+  font-size: 10px;
+  opacity: 0.55;
+}
 
 /* Tier board */
 .ig-tiers {
@@ -5405,7 +5410,12 @@ svg.focus .country:not(.sel) {
   min-width: 120px;
 }
 @media (max-width: 1680px) {
-  .wms,
+  .wms {
+    display: none;
+  }
+}
+/* The GST clock fits from 1440 px (checked in German, the longer labels). */
+@media (max-width: 1439px) {
   .clockmeta,
   .tdiv {
     display: none;

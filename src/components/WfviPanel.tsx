@@ -103,18 +103,8 @@ export function WfviPanel({ country }: { country: string }) {
 
         {p && (
           <div className="wf-wealth">
-            <div className="wf-wealth-row">
-              <span>UHNWI ($30M+)</span>
-              <strong>{p.wealth.uhnwi}</strong>
-            </div>
-            <div className="wf-wealth-row">
-              <span>HNWI ($1M+)</span>
-              <strong>{p.wealth.hnwi}</strong>
-            </div>
-            <div className="wf-wealth-row">
-              <span>2025 net flow</span>
-              <strong className={`wf-flow-${p.wealth.flowDir}`}>{p.wealth.netFlow}</strong>
-            </div>
+            {/* UHNWI / HNWI / net-flow counts are not shown: they were hand-typed,
+                unsourced and disagree with published Henley 2025 figures. */}
             <div className="wf-wealth-row">
               <span>Structures</span>
               <strong>{p.wealth.structures.join(', ')}</strong>

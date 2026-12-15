@@ -5,7 +5,7 @@ import { COUNTRIES, SCORE_TIERS } from '../data/countries';
 import { MONITORED, wfviTierKey } from '../data/monitored';
 import { BRIEF } from '../data/uaeData';
 import { OPP_ORDER, SECTIONS } from '../lib/constants';
-import { chartGeometry } from '../lib/scoring';
+import { useLang } from '../i18n';
 import { WfviPanel } from './WfviPanel';
 
 export function CountryView() {
@@ -54,11 +54,12 @@ export function CountryView() {
 
   const b = hasStatic ? BRIEF[selected] : undefined;
 
-  // Prefer live per-country feeds when present, else the static fixtures.
+  // Live per-country feeds only; with none, each section shows an empty state
+  // (the old invented sample items were removed).
   const cData = countryData(selected);
-  const signalsList = cData?.signals.length ? cData.signals : (c?.signals ?? []);
-  const intelList = cData?.intelligence.length ? cData.intelligence : (c?.intelligence ?? []);
-  const agreementsList = cData?.agreements.length ? cData.agreements : (b?.agreements ?? []);
+  const signalsList = cData?.signals ?? [];
+  const intelList = cData?.intelligence ?? [];
+  const agreementsList = cData?.agreements ?? [];
 
   return (
     <div className={`cview t-${tierClass}`}>
@@ -193,7 +194,6 @@ export function CountryView() {
 
         {hasStatic && activeSection === 'snapshot' && (
           <SnapshotSection
-            country={c!}
             sectors={b?.sectors ?? []}
             countryName={selected}
             statOverride={statOverride}
@@ -232,12 +232,16 @@ export function CountryView() {
               <div className="recblock">
                 <div className="relhd">Recent Agreements &amp; Diplomatic Activity</div>
                 <div style={{ marginTop: 4 }}>
-                  {agreementsList.map((a, i) => (
-                    <div className="agree" key={a.text + i}>
-                      <span className="agreed">{a.date}</span>
-                      <span className="agreet">{a.text}</span>
-                    </div>
-                  ))}
+                  {agreementsList.length ? (
+                    agreementsList.map((a, i) => (
+                      <div className="agree" key={a.text + i}>
+                        <span className="agreed">{a.date}</span>
+                        <span className="agreet">{a.text}</span>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="secempty">No agreements reported in the current news window.</div>
+                  )}
                 </div>
               </div>
             </div>
@@ -271,50 +275,42 @@ function RelBlock({
   );
 }
 
+// World Bank indicators fetched live by the server (server/src/providers/worldbank.ts).
+// No hand-typed fallback: a missing value shows a dash, not a stale guess.
+const WB_STATS = ['GDP', 'GDP Growth', 'FDI Inflow'] as const;
+
 function SnapshotSection({
-  country,
   sectors,
   countryName,
   statOverride,
 }: {
-  country: (typeof COUNTRIES)[string];
   sectors: { k: string; v: string; note: string }[];
   countryName: string;
   statOverride: (country: string, key: string) => string | undefined;
 }) {
-  const ch = chartGeometry(country.snapshot.chart);
+  const { t } = useLang();
   return (
     <div className="section">
       <div className="sechd">Market Snapshot</div>
-      <div className="secsub">Headline indicators and wealth concentration</div>
+      <div className="secsub">{t('cv.snapSub')}</div>
       <div className="stats">
-        {country.snapshot.stats.map((st) => (
-          <div className="stat" key={st.k}>
-            <div className="statk">{st.k}</div>
-            <div className="statv">{statOverride(countryName, st.k) ?? st.v}</div>
-          </div>
-        ))}
-        <div className="chartcard">
-          <div className="chartlabel">{country.snapshot.chartLabel}</div>
-          <svg className="chart" viewBox="0 0 600 168" preserveAspectRatio="xMidYMid meet">
-            {ch.gridlines.map((g, i) => (
-              <line className="gridline" key={i} x1="8" x2="592" y1={g.y} y2={g.y} />
-            ))}
-            <polyline className="cline" points={ch.points} />
-            <circle className="cdot" cx={ch.dotStart.x} cy={ch.dotStart.y} r="3.6" />
-            <circle className="cdot" cx={ch.dotEnd.x} cy={ch.dotEnd.y} r="3.6" />
-          </svg>
-          <div className="chartfoot">
-            <span>12 MONTHS AGO</span>
-            <span>NOW</span>
-          </div>
-        </div>
+        {WB_STATS.map((k) => {
+          const year = statOverride(countryName, `${k} year`);
+          return (
+            <div className="stat" key={k}>
+              <div className="statk">{k}</div>
+              <div className="statv">{statOverride(countryName, k) ?? '—'}</div>
+              <div className="statk">{year ? t('cv.wbYear', { year }) : t('cv.wb')}</div>
+            </div>
+          );
+        })}
       </div>
       <div className="sectorwrap">
         <div className="sechd">Key Sectors</div>
         <div className="secsub">
           Energy, AI, logistics, tourism, real estate, defense, finance and food security
         </div>
+        <div className="secsub">{t('cv.illustrative')}</div>
         <div className="sectorgrid">
           {sectors.map((s) => (
             <div className="sectorcard" key={s.k}>

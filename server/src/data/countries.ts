@@ -9,6 +9,10 @@
 // populations, 2025 net millionaire flow, key wealth structures) plus the
 // ISO3 (World Bank), a Google-News query, and a compact matcher term reused to
 // build the policy / social / corporate signal queries.
+//
+// The UHNWI / HNWI / netFlow counts are hand-typed and unsourced (they disagree
+// with Henley 2025), so the client no longer displays them and the WFVI score
+// no longer uses flowDir. They stay here only as reference; flowMagnitude is unused.
 export type Tier = 0 | 1 | 2 | 3;
 
 export interface WealthProfile {

@@ -33,8 +33,8 @@ const STRINGS = {
     de: 'Ein Wert von 0–100, wie nah die Welt an einem größeren Konflikt ist – aus der Berichterstattung über {swept} von {total} Ländern. Aktualisierung alle 45 Minuten.',
   },
   'tension.Low': { en: 'Low', de: 'Niedrig' },
-  'tension.Guarded': { en: 'Guarded', de: 'Erhöht' },
-  'tension.Elevated': { en: 'Elevated', de: 'Angespannt' },
+  'tension.Guarded': { en: 'Guarded', de: 'Leicht erhöht' },
+  'tension.Elevated': { en: 'Elevated', de: 'Erhöht' },
   'tension.High': { en: 'High', de: 'Hoch' },
   'tension.Critical': { en: 'Critical', de: 'Kritisch' },
   'tension.conflict': { en: 'Conflict load', de: 'Konfliktlast' },
@@ -42,10 +42,10 @@ const STRINGS = {
   'tension.breadth': { en: 'Breadth of instability', de: 'Breite der Instabilität' },
   // threat levels
   'lvl.Stable': { en: 'Stable', de: 'Stabil' },
-  'lvl.Guarded': { en: 'Guarded', de: 'Erhöht' },
-  'lvl.Elevated': { en: 'Elevated', de: 'Angespannt' },
+  'lvl.Guarded': { en: 'Guarded', de: 'Leicht erhöht' },
+  'lvl.Elevated': { en: 'Elevated', de: 'Erhöht' },
   'lvl.High': { en: 'High', de: 'Hoch' },
-  'lvl.Severe': { en: 'Severe', de: 'Schwer' },
+  'lvl.Severe': { en: 'Severe', de: 'Kritisch' },
   'legend.title': { en: 'Threat level · from live news', de: 'Bedrohungslage · Live-News' },
   'legend.Severe': { en: 'Active war / mass violence', de: 'Krieg / Massengewalt' },
   'legend.High': { en: 'Serious conflict or unrest', de: 'Schwerer Konflikt / Unruhen' },
@@ -59,7 +59,7 @@ const STRINGS = {
   'cat.crisis': { en: 'Humanitarian', de: 'Humanitär' },
   'cat.escalation': { en: 'Escalation', de: 'Eskalation' },
   // globe
-  'globe.hint': { en: 'Drag to rotate · Scroll / pinch to zoom · Click any country', de: 'Ziehen zum Drehen · Scrollen / Zoomen · Land anklicken' },
+  'globe.hint': { en: 'Drag to rotate · Scroll / pinch to zoom · Click any country', de: 'Ziehen zum Drehen · Scrollen / Pinch zum Zoomen · Land anklicken' },
   'globe.open': { en: 'Click to open', de: 'Klicken zum Öffnen' },
   'globe.threat': { en: 'Threat', de: 'Bedrohung' },
   'globe.loading': { en: 'Loading the globe…', de: 'Globus wird geladen…' },
@@ -134,7 +134,7 @@ const STRINGS = {
     de: 'Keine politischen Parteien: Mitglieder werden ernannt oder treten als Einzelpersonen an.',
   },
   'cp.noGov': { en: 'No government data available for this country.', de: 'Keine Regierungsdaten für dieses Land.' },
-  'cp.last3': { en: 'Last 3 days · {n} stories', de: 'Letzte 3 Tage · {n} Meldungen' },
+  'cp.last3': { en: 'Last 3 days · {n} {n:story|stories}', de: 'Letzte 3 Tage · {n} {n:Meldung|Meldungen}' },
   'cp.updated': { en: 'updated', de: 'aktualisiert' },
   'cp.noNews': { en: 'No recent coverage found.', de: 'Keine aktuelle Berichterstattung.' },
   'cp.picture': { en: 'Threat picture', de: 'Bedrohungslage' },
@@ -193,7 +193,7 @@ const STRINGS = {
   'sc.quietLine': { en: 'Nothing from {list}', de: 'Nichts aus {list}' },
   'sc.unknownLine': { en: 'Too little data: {list}', de: 'Zu wenig Daten: {list}' },
   'sc.and': { en: 'and', de: 'und' },
-  'sc.showN': { en: 'Show {n} reports', de: '{n} Meldungen zeigen' },
+  'sc.showN': { en: 'Show {n} {n:report|reports}', de: '{n} {n:Meldung|Meldungen} zeigen' },
   'sc.show1': { en: 'Show 1 report', de: '1 Meldung zeigen' },
   'sc.hideN': { en: 'Hide reports', de: 'Meldungen ausblenden' },
   'sc.floorTitle': { en: 'Verified war · floor {floor}', de: 'Belegter Krieg · Untergrenze {floor}' },
@@ -209,29 +209,35 @@ const STRINGS = {
   'sc.stackLabel': { en: 'Score {score} made of: {parts}', de: 'Wert {score} besteht aus: {parts}' },
   'sc.net': { en: 'Score', de: 'Wert' },
   // contract messages (server `lines` / `noteMsgs`)
-  'sc.m.unknown': { en: 'Too little coverage to tell ({n} stories in 7 days)', de: 'Zu wenig Berichterstattung für eine Aussage ({n} Meldungen in 7 Tagen)' },
-  'sc.m.fight': { en: '{n} fighting stories in 7 days, {attacks} direct attacks', de: '{n} Meldungen über Kämpfe in 7 Tagen, {attacks} direkte Angriffe' },
+  'sc.m.unknown': { en: 'Too little coverage to tell ({n} {n:story|stories} in 7 days)', de: 'Zu wenig Berichterstattung für eine Aussage ({n} {n:Meldung|Meldungen} in 7 Tagen)' },
+  'sc.m.fight': {
+    en: '{n} fighting {n:story|stories} in 7 days, {attacks} direct {attacks:attack|attacks}',
+    de: '{n} {n:Meldung|Meldungen} über Kämpfe in 7 Tagen, {attacks} {attacks:direkter Angriff|direkte Angriffe}',
+  },
   'sc.m.fightAttacker': { en: '{n} as the attacker', de: '{n} als Angreifer' },
   'sc.m.fightCorrob': { en: 'counted ×{x} until UCDP verifies violence here', de: '×{x} gewichtet, bis UCDP hier Gewalt belegt' },
   'sc.m.fightCapped': { en: 'scaled to keep the total at 100', de: 'skaliert, damit die Summe bei 100 bleibt' },
-  'sc.m.fightGated': { en: 'scaled to stop at {cap}: Severe needs UCDP war-level violence', de: 'bei {cap} begrenzt: „Schwer“ setzt von UCDP belegte Kriegsgewalt voraus' },
+  'sc.m.fightGated': { en: 'scaled to stop at {cap}: Severe needs UCDP war-level violence', de: 'bei {cap} begrenzt: „Kritisch“ setzt von UCDP belegte Kriegsgewalt voraus' },
   'sc.m.quiet': { en: 'No fighting reported in 7 days', de: 'Keine Kämpfe in 7 Tagen gemeldet' },
   'sc.m.recent': { en: 'Weighted fighting reports in the last 24 h: {v}', de: 'Gewichtete Kampfmeldungen in den letzten 24 Std.: {v}' },
   'sc.m.recent.quiet': { en: 'No fighting reported in the last 24 h', de: 'Keine Kämpfe in den letzten 24 Std. gemeldet' },
-  'sc.m.hazard': { en: '{n} incidents in 7 days, {pct}% of coverage', de: '{n} Ereignisse in 7 Tagen, {pct} % der Berichterstattung' },
-  'sc.m.unrest': { en: '{n} stories in 7 days, {pct}% of coverage', de: '{n} Meldungen in 7 Tagen, {pct} % der Berichterstattung' },
+  'sc.m.hazard': { en: '{n} {n:incident|incidents} in 7 days, {pct}% of coverage', de: '{n} {n:Ereignis|Ereignisse} in 7 Tagen, {pct} % der Berichterstattung' },
+  'sc.m.unrest': { en: '{n} {n:story|stories} in 7 days, {pct}% of coverage', de: '{n} {n:Meldung|Meldungen} in 7 Tagen, {pct} % der Berichterstattung' },
   'sc.m.vsUsual': { en: 'last 24 h {today} vs usual {usual}', de: 'letzte 24 Std. {today} ggü. üblich {usual}' },
   'sc.m.gdacs': { en: 'GDACS {level} alert: {type} {name}', de: 'GDACS-Warnung {level}: {type} {name}' },
   'sc.m.quietHazard': { en: 'No hazards reported in 7 days', de: 'Keine Gefahren in 7 Tagen gemeldet' },
   'sc.m.quietUnrest': { en: 'No unrest reported in 7 days', de: 'Keine Unruhen in 7 Tagen gemeldet' },
   'sc.m.newsNeeds': { en: 'Needs {need} days of history (has {have})', de: 'Braucht {need} Tage Verlauf (hat {have})' },
-  'sc.m.news': { en: '{today} weighted stories in 24 h vs usual {usual}', de: '{today} gewichtete Meldungen in 24 Std. ggü. üblich {usual}' },
-  'sc.m.deesc': { en: '{n} stories of ceasefires or talks in 7 days', de: '{n} Meldungen über Waffenruhen oder Gespräche in 7 Tagen' },
-  'sc.m.deescNoFight': { en: '{n} stories of ceasefires or talks, but no fighting to offset', de: '{n} Meldungen über Waffenruhen oder Gespräche, aber keine Kämpfe zum Ausgleichen' },
+  'sc.m.news': {
+    en: '{today} weighted {today:story|stories} in 24 h vs usual {usual}',
+    de: '{today} {today:gewichtete Meldung|gewichtete Meldungen} in 24 Std. ggü. üblich {usual}',
+  },
+  'sc.m.deesc': { en: '{n} {n:story|stories} of ceasefires or talks in 7 days', de: '{n} {n:Meldung|Meldungen} über Waffenruhen oder Gespräche in 7 Tagen' },
+  'sc.m.deescNoFight': { en: '{n} {n:story|stories} of ceasefires or talks, but no fighting to offset', de: '{n} {n:Meldung|Meldungen} über Waffenruhen oder Gespräche, aber keine Kämpfe zum Ausgleichen' },
   'sc.m.deescNone': { en: 'No ceasefire or truce reporting in 7 days', de: 'Keine Meldungen über Waffenruhen in 7 Tagen' },
   'sc.m.floorWar': {
-    en: 'UCDP war: ≈ {deaths} state-based deaths/yr ({from} – {to}) and {attacks} direct-attack reports this week → at least {floor}',
-    de: 'UCDP-Krieg: ≈ {deaths} Tote/Jahr in staatlichen Konflikten ({from} – {to}) und {attacks} Meldungen direkter Angriffe diese Woche → mindestens {floor}',
+    en: 'UCDP war: ≈ {deaths} state-based deaths/yr ({from} – {to}) and {attacks} direct-attack {attacks:report|reports} this week → at least {floor}',
+    de: 'UCDP-Krieg: ≈ {deaths} Tote/Jahr in staatlichen Konflikten ({from} – {to}) und {attacks} {attacks:Meldung|Meldungen} direkter Angriffe diese Woche → mindestens {floor}',
   },
   'sc.m.floorActive': {
     en: 'UCDP active conflict: ≈ {deaths} deaths/yr in the country and a direct attack this week → at least {floor}',
@@ -257,7 +263,7 @@ const STRINGS = {
   'sc.m.noSources': { en: 'no sources yet', de: 'noch keine Quellen' },
   'sc.m.notFetched': { en: 'news not fetched yet', de: 'Nachrichten noch nicht abgerufen' },
   'sc.m.stale': { en: 'news more than 3 h old', de: 'Nachrichten älter als 3 Std.' },
-  'sc.m.partsUnknown': { en: '{n} part(s) unknown', de: '{n} Teil(e) unbekannt' },
+  'sc.m.partsUnknown': { en: '{n} {n:part|parts} unknown', de: '{n} {n:Teil|Teile} unbekannt' },
   'sc.m.noWgi': { en: 'no World Bank stability figure (median used)', de: 'kein Weltbank-Stabilitätswert (Median verwendet)' },
   'sc.m.noUcdpWindow': { en: 'no recent UCDP window (annual history used)', de: 'kein aktuelles UCDP-Fenster (Jahresdaten verwendet)' },
   // misc chrome
@@ -268,7 +274,7 @@ const STRINGS = {
   'top.liveAlertsOpen': { en: 'Open the Intelligence dashboard', de: 'Lagebild-Dashboard öffnen' },
   'lens.title': { en: 'Signal Lens', de: 'Signal-Linse' },
   'lens.note': { en: 'Filters the Business & Markets news list', de: 'Filtert die Liste „Wirtschaft & Märkte“' },
-  'lens.match': { en: '{m} of {n} stories match', de: '{m} von {n} Meldungen passen' },
+  'lens.match': { en: '{m} of {n} {n:story|stories} {m:matches|match}', de: '{m} von {n} {n:Meldung|Meldungen} {m:passt|passen}' },
   'lens.clear': { en: 'Clear', de: 'Zurücksetzen' },
   'lens.gain': { en: 'Gain', de: 'Erkenntnis' },
   'lens.deal': { en: 'Deal', de: 'Deal' },
@@ -279,9 +285,10 @@ const STRINGS = {
   'lens.diplo': { en: 'Diplomatic', de: 'Diplomatie' },
   'lens.strategic': { en: 'Strategic', de: 'Strategisch' },
   'lens.high': { en: 'High Priority', de: 'Hohe Priorität' },
-  'cp.acting': { en: 'Acting {office}', de: 'Kommissarisch: {office}' },
-  'cp.share': { en: 'Share of the last 3 days’ coverage flagged per category ({f} of {t} stories flagged).', de: 'Anteil der markierten Meldungen der letzten 3 Tage ({f} von {t}).' },
-  'cp.driving': { en: 'What’s driving it', de: 'Was sie treibt' },
+  // Wikidata office labels arrive in English only, so the German marker trails the label.
+  'cp.acting': { en: 'Acting {office}', de: '{office} (kommissarisch)' },
+  'cp.share': { en: 'Share of the last 3 days’ coverage flagged per category ({f} of {t} {t:story|stories} flagged).', de: 'Anteil der markierten Meldungen der letzten 3 Tage ({f} von {t}).' },
+  'cp.driving': { en: 'What’s driving it', de: 'Was dahintersteckt' },
   'cp.noFlagged': { en: 'No conflict, unrest or crisis coverage in the current window.', de: 'Keine Konflikt-, Unruhe- oder Krisenmeldungen im Zeitraum.' },
   'cp.noThreat': { en: 'No threat reading yet — the sweep hasn’t reached this country.', de: 'Noch kein Wert – die Erfassung hat dieses Land noch nicht erreicht.' },
   'cp.economy': { en: 'Economy', de: 'Wirtschaft' },
@@ -304,7 +311,7 @@ const STRINGS = {
   'term.flagged': { en: 'Flagged', de: 'Markiert' },
   'term.live': { en: 'Live', de: 'Live' },
   'term.paused': { en: 'Paused', de: 'Pausiert' },
-  'term.items': { en: '{n} items', de: '{n} Einträge' },
+  'term.items': { en: '{n} {n:item|items}', de: '{n} {n:Eintrag|Einträge}' },
   'term.empty': { en: 'Nothing matches yet — sources refresh every few minutes.', de: 'Noch nichts – Quellen werden alle paar Minuten aktualisiert.' },
   'term.back': { en: '← Globe', de: '← Globus' },
   'term.filter': { en: 'Filter text…', de: 'Text filtern…' },
@@ -325,7 +332,7 @@ const STRINGS = {
   'chat.s2': { en: 'Summarise the situation in {name}', de: 'Fasse die Lage in {name} zusammen' },
   'chat.s3': { en: 'Which conflicts escalated in the last 24h?', de: 'Welche Konflikte sind in den letzten 24h eskaliert?' },
   'chat.clear': { en: 'Clear', de: 'Leeren' },
-  'chat.error': { en: 'Something went wrong — try again.', de: 'Etwas ist schiefgelaufen – bitte erneut.' },
+  'chat.error': { en: 'Something went wrong — try again.', de: 'Etwas ist schiefgelaufen – bitte noch einmal versuchen.' },
   'chat.disclaimer': { en: 'AI can be wrong. Check sources.', de: 'KI kann irren. Quellen prüfen.' },
   // markets
   'mode.world': { en: 'World', de: 'Welt' },
@@ -367,7 +374,7 @@ const STRINGS = {
   'mk.ownChart': { en: 'TradingView has no chart for this listing — showing the 1-year price instead.', de: 'TradingView hat keinen Chart – stattdessen der 1-Jahres-Kurs.' },
   // layers
   'layers.title': { en: 'Live layers', de: 'Live-Ebenen' },
-  'layers.shipsBaltic': { en: 'Ships: Baltic Sea live (free feed). Worldwide coverage needs an aisstream.io key on the server.', de: 'Schiffe: Ostsee live (freier Feed). Weltweit braucht einen aisstream.io-Schlüssel.' },
+  'layers.shipsBaltic': { en: 'Ships: only the Baltic Sea feed is live — the worldwide chokepoint feed (Open Waters AIS) is not responding.', de: 'Schiffe: Nur der Ostsee-Feed ist live – der weltweite Meerengen-Feed (Open Waters AIS) antwortet nicht.' },
   'layers.flightsBlocked': { en: 'All flights: OpenSky blocks anonymous requests from cloud servers. It needs a free OpenSky account set on the server.', de: 'Alle Flüge: OpenSky sperrt anonyme Anfragen von Cloud-Servern – braucht ein kostenloses OpenSky-Konto auf dem Server.' },
   'layer.aircraft': { en: 'Military aircraft', de: 'Militärflugzeuge' },
   'layer.flights': { en: 'All flights', de: 'Alle Flüge' },
@@ -376,7 +383,7 @@ const STRINGS = {
   'layer.cyber': { en: 'Ransomware victims', de: 'Ransomware-Opfer' },
   'layer.aircraft.src': { en: 'adsb.lol · aircraft broadcasting ADS-B, refreshed every minute', de: 'adsb.lol · ADS-B-Sender, minütlich' },
   'layer.flights.src': { en: 'OpenSky Network · about 15 minutes old', de: 'OpenSky Network · ca. 15 Minuten alt' },
-  'layer.ships.src': { en: 'AIS · Digitraffic (Baltic) + aisstream.io (chokepoints, if configured)', de: 'AIS · Digitraffic (Ostsee) + aisstream.io (Meerengen)' },
+  'layer.ships.src': { en: 'AIS: Open Waters AIS (openwaters.io/ais) · AISHub contributors · Fintraffic/digitraffic.fi (CC BY 4.0) · Kystverket (NLOD 2.0). Chokepoints worldwide, ~1–5 min behind; none at Bab el-Mandeb or Kerch.', de: 'AIS: Open Waters AIS (openwaters.io/ais) · AISHub-Beitragende · Fintraffic/digitraffic.fi (CC BY 4.0) · Kystverket (NLOD 2.0). Meerengen weltweit, ~1–5 Min. Verzögerung; keine Daten für Bab al-Mandab und Kertsch.' },
   'layer.chokepoints.src': { en: 'Risk = highest threat score of the bordering countries', de: 'Risiko = höchster Bedrohungswert der Anrainer' },
   'layer.cyber.src': { en: 'ransomware.live · leak-site posts, last 30 days', de: 'ransomware.live · Leak-Seiten, 30 Tage' },
   'ld.type': { en: 'Type', de: 'Typ' },
@@ -414,17 +421,161 @@ const STRINGS = {
   'cy.none': { en: 'No victims posted for this country in the last 30 days.', de: 'Keine Opfer in den letzten 30 Tagen.' },
   'cy.news': { en: 'Cyber news', de: 'Cyber-News' },
   'cy.sources': { en: 'Sources: ransomware.live, Google News', de: 'Quellen: ransomware.live, Google News' },
-  'cy.victims30': { en: '{n} victims · 30d', de: '{n} Opfer · 30 T.' },
+  'cy.victims30': { en: '{n} {n:victim|victims} · 30d', de: '{n} Opfer · 30 T.' },
   'cy.ransomUse': { en: 'used by ransomware', de: 'von Ransomware genutzt' },
   'cy.groups': { en: 'Most active gangs', de: 'Aktivste Gruppen' },
   'cy.kevNote': { en: 'Newest flaws CISA confirms are exploited in the wild.', de: 'Neueste Lücken, die laut CISA aktiv ausgenutzt werden.' },
+  // alerts, source health, chrome
+  'al.Critical': { en: 'Critical', de: 'Kritisch' },
+  'al.High': { en: 'High', de: 'Hoch' },
+  'al.Medium': { en: 'Medium', de: 'Mittel' },
+  'al.Low': { en: 'Low', de: 'Niedrig' },
+  'al.focus': { en: 'Focus {name}', de: '{name} zeigen' },
+  'tension.aria': { en: 'World tension {score} of 100, {label}. Open the breakdown.', de: 'Weltspannung {score} von 100, {label}. Aufschlüsselung öffnen.' },
+  'tension.ariaLoading': { en: 'World tension loading', de: 'Weltspannung wird geladen' },
+  'hs.aria': { en: 'Source health: {label}', de: 'Quellenstatus: {label}' },
+  'hs.allLive': { en: 'All systems live', de: 'Alle Systeme live' },
+  'hs.down': { en: 'Sources down', de: 'Quellen ausgefallen' },
+  'hs.degraded': { en: '{n} of {total} {total:source|sources} degraded', de: '{n} von {total} {total:Quelle|Quellen} eingeschränkt' },
+  'hs.checking': { en: 'Checking…', de: 'Wird geprüft…' },
+  'hs.updated': { en: 'Updated {ago}', de: 'Aktualisiert {ago}' },
+  'hs.refreshing': { en: 'refreshing…', de: 'wird aktualisiert…' },
+  'hs.Operational': { en: 'Operational', de: 'In Betrieb' },
+  'hs.Limited': { en: 'Limited', de: 'Eingeschränkt' },
+  'hs.Unavailable': { en: 'Unavailable', de: 'Nicht verfügbar' },
+  'hs.Fallback': { en: 'Fallback', de: 'Ersatzquelle' },
+  'hs.Disabled': { en: 'Disabled', de: 'Deaktiviert' },
+  'hs.Loaded': { en: 'Loaded', de: 'Geladen' },
+  'hs.Starting': { en: 'Starting', de: 'Startet' },
+  'hs.news': { en: 'News', de: 'Nachrichten' },
+  'hs.policy': { en: 'Policy', de: 'Politik' },
+  'hs.policySrc': { en: 'Legislative feeds', de: 'Gesetzgebungs-Feeds' },
+  'hs.instability': { en: 'Instability', de: 'Instabilität' },
+  'hs.economics': { en: 'Economics', de: 'Wirtschaft' },
+  'hs.ai': { en: 'AI Analysis', de: 'KI-Analyse' },
+  'hs.hazards': { en: 'Hazards', de: 'Gefahren' },
+  'hs.gdacs': { en: 'GDACS alerts', de: 'GDACS-Warnungen' },
+  'hs.ucdp': { en: 'Conflict history', de: 'Konfliktverlauf' },
+  'hs.threat': { en: 'Threat score', de: 'Bedrohungswert' },
+  'top.intro': { en: 'Back to intro', de: 'Zurück zur Startseite' },
+  'top.mode': { en: 'Mode', de: 'Modus' },
+  'top.lang': { en: 'Language', de: 'Sprache' },
+  'ui.close': { en: 'Close', de: 'Schließen' },
+  'globe.zoomIn': { en: 'Zoom in', de: 'Vergrößern' },
+  'globe.zoomOut': { en: 'Zoom out', de: 'Verkleinern' },
+  'globe.zoomReset': { en: 'Reset zoom', de: 'Zoom zurücksetzen' },
+  'cp.panelAria': { en: '{name} country panel', de: 'Länderbereich {name}' },
+  'cp.noChambers': { en: 'No chamber data.', de: 'Keine Kammerdaten.' },
+  'cp.srcWikidata': { en: 'Source: Wikidata', de: 'Quelle: Wikidata' },
+  'cp.srcEconomy': { en: 'Sources: World Bank, open.er-api.com', de: 'Quellen: Weltbank, open.er-api.com' },
+  'cp.live': { en: 'LIVE', de: 'LIVE' },
+  'toast.noProfile': { en: 'No detailed profile yet — limited intelligence', de: 'Noch kein ausführliches Profil – begrenzte Informationen' },
+  // my list + news detail
+  'ml.sub': { en: 'Saved bookmarks & high-priority intelligence', de: 'Gespeicherte Lesezeichen & Meldungen mit hoher Priorität' },
+  'ml.prio': { en: 'High Priority', de: 'Hohe Priorität' },
+  'ml.bookmarks': { en: 'Bookmarks', de: 'Lesezeichen' },
+  'ml.noPrio': { en: 'Nothing flagged yet. Open an item and tap {b}.', de: 'Noch nichts markiert. Meldung öffnen und {b} antippen.' },
+  'ml.noSaved': { en: 'No bookmarks yet. Open an item and tap {b}.', de: 'Noch keine Lesezeichen. Meldung öffnen und {b} antippen.' },
+  'nm.strategic': { en: 'Strategic', de: 'Strategisch' },
+  'nm.relevance': { en: 'Relevance', de: 'Relevanz' },
+  'nm.deal': { en: 'Deal', de: 'Deal' },
+  'nm.risk': { en: 'Risk', de: 'Risiko' },
+  'nm.market': { en: 'Market', de: 'Markt' },
+  'nm.readSource': { en: 'Read at source ↗', de: 'Bei der Quelle lesen ↗' },
+  'nm.published': { en: 'published {d}', de: 'veröffentlicht {d}' },
+  'nm.retrieved': { en: 'retrieved {d}', de: 'abgerufen {d}' },
+  'nm.via': { en: 'via {p}', de: 'über {p}' },
+  'nm.ai': { en: 'AI-generated summary and analysis, from {basis}{model}. It can be wrong — check the source.', de: 'KI-erstellte Zusammenfassung und Analyse, aus {basis}{model}. Sie kann falsch sein – Quelle prüfen.' },
+  'nm.basisArticle': { en: 'the article text', de: 'dem Artikeltext' },
+  'nm.basisSummary': { en: 'the publisher’s summary', de: 'der Zusammenfassung des Verlags' },
+  'nm.detail': { en: 'Full Detail', de: 'Details' },
+  'nm.why': { en: 'Why This Matters', de: 'Warum das wichtig ist' },
+  'nm.opp': { en: 'Possible Opportunity', de: 'Mögliche Chance' },
+  'nm.risk2': { en: 'Possible Risk', de: 'Mögliches Risiko' },
+  'nm.action': { en: 'Recommended Action', de: 'Empfohlene Maßnahme' },
+  'nm.sectors': { en: 'Related Sectors', de: 'Betroffene Branchen' },
+  'nm.related': { en: 'Related Countries & Intelligence', de: 'Verwandte Länder & Meldungen' },
+  'nm.tracked': { en: 'Tracked', de: 'Beobachtet' },
+  'nm.saved': { en: '★ Saved', de: '★ Gespeichert' },
+  'nm.save': { en: '☆ Save / Bookmark', de: '☆ Speichern / Merken' },
+  'nm.flagged': { en: '● Flagged High Priority', de: '● Hohe Priorität markiert' },
+  'nm.flag': { en: '○ Mark High Priority', de: '○ Hohe Priorität markieren' },
   'time.justNow': { en: 'just now', de: 'gerade eben' },
   'time.m': { en: '{n}m ago', de: 'vor {n} Min.' },
   'time.h': { en: '{n}h ago', de: 'vor {n} Std.' },
   'time.d': { en: '{n}d ago', de: 'vor {n} T.' },
+  // country dossier (CountryView)
+  'cv.snapSub': { en: 'Headline indicators · World Bank Open Data', de: 'Kernindikatoren · Weltbank Open Data' },
+  'cv.wb': { en: 'World Bank', de: 'Weltbank' },
+  'cv.wbYear': { en: 'World Bank · {year}', de: 'Weltbank · {year}' },
+  'cv.illustrative': { en: 'Illustrative — editorial notes, not sourced data', de: 'Illustrativ — redaktionelle Notizen, keine belegten Daten' },
+  // what changed today (ChangesDigest)
+  'chg.btn': { en: 'Today', de: 'Heute' },
+  'chg.btnAria': { en: 'What changed today: {n} {n:change|changes} in threat level', de: 'Was sich heute geändert hat: {n} {n:Änderung|Änderungen} der Bedrohungsstufe' },
+  'chg.title': { en: 'What changed today', de: 'Was sich heute geändert hat' },
+  'chg.sub': { en: 'Compared with {ago} · from the app’s threat scores and events', de: 'Verglichen mit {ago} · aus den Bedrohungswerten und Ereignissen der App' },
+  'chg.subToday': { en: 'Last 24 hours · from the app’s threat scores and events', de: 'Letzte 24 Stunden · aus den Bedrohungswerten und Ereignissen der App' },
+  'chg.loading': { en: 'Loading the digest…', de: 'Übersicht wird geladen…' },
+  'chg.error': { en: 'Couldn’t load the digest. Try again in a moment.', de: 'Übersicht konnte nicht geladen werden. Bitte gleich erneut versuchen.' },
+  'chg.building': { en: 'The score baseline builds up over the first day: score changes appear once an hourly snapshot is old enough. New events are listed already.', de: 'Die Vergleichsbasis baut sich über den ersten Tag auf: Wertänderungen erscheinen, sobald ein stündlicher Schnappschuss alt genug ist. Neue Ereignisse stehen schon hier.' },
+  'chg.partial': { en: 'Baseline still building over the first day: score changes are against {ago}, not a full 24 hours.', de: 'Die Vergleichsbasis baut sich noch auf: Wertänderungen beziehen sich auf {ago}, nicht auf volle 24 Stunden.' },
+  'chg.newlyHigh': { en: 'Now High or Severe', de: 'Jetzt Hoch oder Kritisch' },
+  'chg.bandUp': { en: 'Up a level', de: 'Eine Stufe höher' },
+  'chg.bandDown': { en: 'Down a level', de: 'Eine Stufe niedriger' },
+  'chg.movers': { en: 'Biggest score changes', de: 'Größte Wertänderungen' },
+  'chg.floors': { en: 'New war floors', de: 'Neue Kriegsuntergrenzen' },
+  'chg.floorLine': { en: 'UCDP war-level violence and a direct attack this week: score at least {floor}', de: 'UCDP-Gewalt auf Kriegsniveau und ein direkter Angriff diese Woche: Wert mindestens {floor}' },
+  'chg.events': { en: 'Notable new events', de: 'Wichtige neue Ereignisse' },
+  'chg.deesc': { en: 'Ceasefires & de-escalation', de: 'Waffenruhen & Deeskalation' },
+  'chg.ch.conflict': { en: 'Attack / fighting', de: 'Angriff / Kämpfe' },
+  'chg.ch.hazard': { en: 'Disaster', de: 'Katastrophe' },
+  'chg.ch.unrest': { en: 'Unrest', de: 'Unruhen' },
+  'chg.ch.deescalation': { en: 'De-escalation', de: 'Deeskalation' },
+  'chg.deaths': { en: '{nf} {n:death|deaths} reported', de: '{nf} {n:Toter|Tote} gemeldet' },
+  'chg.driver': { en: 'mostly {part} {pts}', de: 'vor allem {part} {pts}' },
+  'chg.ariaUp': { en: 'up {n} {n:point|points}', de: '{n} {n:Punkt|Punkte} höher' },
+  'chg.ariaDown': { en: 'down {n} {n:point|points}', de: '{n} {n:Punkt|Punkte} niedriger' },
+  'chg.openCountry': { en: 'Open {name}', de: '{name} öffnen' },
+  'chg.published': { en: 'Published', de: 'Veröffentlicht' },
+  'chg.retrieved': { en: 'retrieved', de: 'abgerufen' },
+  'chg.quiet': { en: 'No country changed level and no major new event in the last day.', de: 'Kein Land hat die Stufe gewechselt, kein großes neues Ereignis am letzten Tag.' },
+  'chg.noEvents': { en: 'No major new events yet.', de: 'Noch keine großen neuen Ereignisse.' },
+  'chg.ai': { en: 'AI-generated', de: 'KI-generiert' },
+  'chg.aiAria': { en: 'AI-generated summary of the items below', de: 'KI-generierte Zusammenfassung der Einträge unten' },
+  'chg.aiWriting': { en: 'Writing a short summary of the items below…', de: 'Kurze Zusammenfassung der Einträge unten wird geschrieben…' },
+  'chg.aiFrom': { en: 'Based on:', de: 'Grundlage:' },
+  'chg.aiNote': { en: 'Written by an AI only from the items listed below; check the linked sources.', de: 'Von einer KI nur aus den unten gelisteten Einträgen geschrieben; bitte die verlinkten Quellen prüfen.' },
+  'chg.foot': {
+    en: 'Score changes compare the current threat scores ({method}) with an hourly snapshot from about 24 hours ago. Events are stories first reported in the last 24 hours, grouped per incident; tolls are as reported in headlines.',
+    de: 'Wertänderungen vergleichen die aktuellen Bedrohungswerte ({method}) mit einem stündlichen Schnappschuss von vor etwa 24 Stunden. Ereignisse sind Meldungen der letzten 24 Stunden, je Vorfall gebündelt; Opferzahlen wie in den Schlagzeilen gemeldet.',
+  },
 } as const;
 
 export type StringKey = keyof typeof STRINGS;
+
+type Vars = Record<string, string | number>;
+/** `{n:one|other}` picks the singular when the variable `n` is exactly 1. */
+const PLURAL = /\{(\w+):([^|{}]*)\|([^{}]*)\}/g;
+
+function fill(s: string, vars: Vars | undefined, fmt: (v: string | number) => string = String): string {
+  if (!vars) return s;
+  s = s.replace(PLURAL, (m, k: string, one: string, other: string) => (k in vars ? (Number(vars[k]) === 1 ? one : other) : m));
+  for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(fmt(v));
+  return s;
+}
+
+/** A string in the given language, for code outside React (e.g. the globe's canvas labels). */
+// eslint-disable-next-line react-refresh/only-export-components
+export function translate(lang: Lang, key: StringKey, vars?: Vars): string {
+  return fill(STRINGS[key]?.[lang] ?? STRINGS[key]?.en ?? key, vars);
+}
+
+// The active language, kept in step with LangProvider so plain helpers
+// (price formatting in services/markets) follow it without a hook.
+let activeLang: Lang = 'en';
+/** BCP 47 locale for number/date formatting in the active language. */
+// eslint-disable-next-line react-refresh/only-export-components
+export const appLocale = () => (activeLang === 'de' ? 'de-DE' : 'en-GB');
 
 /** A translatable server message (see the API contract: score `lines` / `noteMsgs`). */
 export interface Msg {
@@ -435,7 +586,7 @@ export interface Msg {
 interface LangValue {
   lang: Lang;
   setLang: (l: Lang) => void;
-  t: (key: StringKey, vars?: Record<string, string | number>) => string;
+  t: (key: StringKey, vars?: Vars) => string;
   ago: (ms: number | null | undefined) => string;
   /** A server score message (`sc.m.<k>`, channel-specific `sc.m.<ch>.<k>` first), numbers and dates in the locale; null when untranslated. */
   tm: (msg: Msg, ch?: string) => string | null;
@@ -474,12 +625,9 @@ export function LangProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<LangValue>(() => {
-    const t = (key: StringKey, vars?: Record<string, string | number>) => {
-      let s: string = STRINGS[key]?.[lang] ?? STRINGS[key]?.en ?? key;
-      if (vars) for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
-      return s;
-    };
-    const locale = lang === 'de' ? 'de-DE' : 'en-GB';
+    activeLang = lang;
+    const t = (key: StringKey, vars?: Vars) => translate(lang, key, vars);
+    const locale = appLocale();
     const ago = (ms: number | null | undefined) => {
       // Missing or bogus stamps (undefined → NaN, 0 → 1970) get a dash, not "NaNd" / "20,000d ago".
       if (ms == null || !Number.isFinite(ms) || ms <= 0) return '—';
@@ -514,9 +662,7 @@ export function LangProvider({ children }: { children: ReactNode }) {
       const table = STRINGS as Record<string, { en: string; de: string }>;
       const entry = (ch && table[`sc.m.${ch}.${msg.k}`]) || table[`sc.m.${msg.k}`];
       if (!entry) return null;
-      let s: string = entry[lang] ?? entry.en;
-      for (const [k, v] of Object.entries(msg.v ?? {})) s = s.split(`{${k}}`).join(fmtVal(v));
-      return s;
+      return fill(entry[lang] ?? entry.en, msg.v ?? {}, fmtVal);
     };
     const cname = (entry: { name: string; nameDe?: string } | undefined, fallback = '') =>
       entry ? (lang === 'de' && entry.nameDe ? entry.nameDe : entry.name) : fallback;

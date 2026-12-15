@@ -19,7 +19,7 @@ import { CountryBriefView } from './CountryBrief';
 import { CountryMarkets } from './CountryMarkets';
 import { CountryCyber } from './CountryCyber';
 import { ScoreBreakdown } from './ScoreBreakdown';
-import { useLang, type StringKey } from '../i18n';
+import { appLocale, useLang, type StringKey } from '../i18n';
 import { getFeed, type FeedItem } from '../services/world';
 
 type Tab = 'overview' | 'markets' | 'cyber' | 'briefing' | 'government' | 'news' | 'situation' | 'economy' | 'deals';
@@ -27,16 +27,18 @@ type Tab = 'overview' | 'markets' | 'cyber' | 'briefing' | 'government' | 'news'
 const profileCache = new Map<string, { at: number; p: CountryProfile }>();
 
 // ---- formatting ------------------------------------------------------------
+/** Fixed decimals in the app language ("2,5" in German). */
+const dec = (v: number, d: number) => v.toLocaleString(appLocale(), { minimumFractionDigits: d, maximumFractionDigits: d });
 const fmtBig = (v?: number, prefix = '') => {
   if (v == null) return '—';
-  if (v >= 1e12) return `${prefix}${(v / 1e12).toFixed(2)} T`;
-  if (v >= 1e9) return `${prefix}${(v / 1e9).toFixed(1)} B`;
-  if (v >= 1e6) return `${prefix}${(v / 1e6).toFixed(1)} M`;
-  if (v >= 1e3) return `${prefix}${(v / 1e3).toFixed(0)} K`;
+  if (v >= 1e12) return `${prefix}${dec(v / 1e12, 2)} T`;
+  if (v >= 1e9) return `${prefix}${dec(v / 1e9, 1)} B`;
+  if (v >= 1e6) return `${prefix}${dec(v / 1e6, 1)} M`;
+  if (v >= 1e3) return `${prefix}${dec(v / 1e3, 0)} K`;
   return `${prefix}${Math.round(v)}`;
 };
-const fmtPct = (v?: number) => (v == null ? '—' : `${v >= 0 ? '' : ''}${v.toFixed(1)}%`);
-const fmtArea = (v: number) => `${v >= 1e6 ? `${(v / 1e6).toFixed(2)} M` : v >= 1e3 ? `${Math.round(v / 1e3)} K` : v} km²`;
+const fmtPct = (v?: number) => (v == null ? '—' : `${dec(v, 1)}%`);
+const fmtArea = (v: number) => `${v >= 1e6 ? `${dec(v / 1e6, 2)} M` : v >= 1e3 ? `${Math.round(v / 1e3)} K` : v} km²`;
 
 // WMO weather codes → label + glyph.
 const WX_DE: Record<string, string> = {
@@ -178,7 +180,7 @@ export function CountryPanel() {
   if (showDeals) tabs.push(['deals', tr('tab.deals')]);
 
   return (
-    <aside className="cpanel glass" aria-label={`${name} country panel`}>
+    <aside className="cpanel glass" aria-label={tr('cp.panelAria', { name })}>
       <div className="cp-head">
         <div className="cp-kicker">
           {tr('cp.country').toUpperCase()} · {panelIso3}
@@ -333,11 +335,11 @@ function Overview({ p, onBorder }: { p: CountryProfile; onBorder: (iso3: string)
         <Row k={tr('cp.population')} v={fmtBig(ind.population?.value)} note={ind.population?.year} />
         <Row k={tr('cp.area')} v={fmtArea(p.meta.area)} />
         <Row k={tr('cp.gdp')} v={fmtBig(ind.gdp?.value, '$')} note={ind.gdp?.year} />
-        <Row k={tr('cp.debt')} v={ind.debt ? `${ind.debt.value.toFixed(0)}% ${ofGdp}` : '—'} note={ind.debt?.year} />
+        <Row k={tr('cp.debt')} v={ind.debt ? `${dec(ind.debt.value, 0)}% ${ofGdp}` : '—'} note={ind.debt?.year} />
         <Row k={tr('cp.currency')} v={p.meta.currencies.map((c) => `${c.code}`).join(', ') || '—'} />
         <Row
           k={tr('cp.usdRate')}
-          v={p.fx ? (p.fx.code === 'USD' ? '—' : `1 ${p.fx.code} = $${p.fx.usd < 0.01 ? p.fx.usd.toPrecision(2) : p.fx.usd.toFixed(3)}`) : '—'}
+          v={p.fx ? (p.fx.code === 'USD' ? '—' : `1 ${p.fx.code} = $${p.fx.usd < 0.01 ? p.fx.usd.toLocaleString(appLocale(), { maximumSignificantDigits: 2 }) : dec(p.fx.usd, 3)}`) : '—'}
           note={p.fx && p.fx.code !== 'USD' ? 'LIVE' : undefined}
         />
         <Row k={tr('cp.languages')} v={p.meta.languages.join(', ') || '—'} />
@@ -351,7 +353,7 @@ function Overview({ p, onBorder }: { p: CountryProfile; onBorder: (iso3: string)
           </div>
           <div className="cp-wx">
             <span className="cp-wx-i">{wx(w.code).icon}</span>
-            <span className="cp-wx-t">{w.tempC.toFixed(1)}°C</span>
+            <span className="cp-wx-t">{dec(w.tempC, 1)}°C</span>
             <span className="cp-wx-l">{wxl(w.code)}</span>
           </div>
           <div className="cp-wxgrid">
@@ -422,7 +424,7 @@ function Government({ p, pending }: { p: CountryProfile; pending: boolean }) {
           <div className="cp-sechd">
             {tr('cp.legislature')} · {g.legislature.name}
           </div>
-          {g.legislature.chambers.length === 0 && <div className="cp-note">No chamber data.</div>}
+          {g.legislature.chambers.length === 0 && <div className="cp-note">{tr('cp.noChambers')}</div>}
           {g.legislature.chambers.map((c) => (
             <div className="cp-chamber" key={c.wikidata}>
               <div className="cp-chamber-hd">
@@ -437,7 +439,7 @@ function Government({ p, pending }: { p: CountryProfile; pending: boolean }) {
           ))}
         </div>
       )}
-      <div className="cp-src">Source: Wikidata</div>
+      <div className="cp-src">{tr('cp.srcWikidata')}</div>
     </>
   );
 }
@@ -557,25 +559,25 @@ function Situation({ p }: { p: CountryProfile }) {
 }
 
 function Economy({ p }: { p: CountryProfile }) {
-  const { t: tr } = useLang();
+  const { t: tr, num } = useLang();
   const i = p.indicators ?? {};
   const ofGdp = tr('cp.ofGdp');
   return (
     <div className="cp-sec">
       <div className="cp-sechd">{tr('cp.economy')}</div>
       <Row k={tr('cp.gdp')} v={fmtBig(i.gdp?.value, '$')} note={i.gdp?.year} />
-      <Row k={tr('cp.gdpPc')} v={i.gdpPerCapita ? `$${Math.round(i.gdpPerCapita.value).toLocaleString()}` : '—'} note={i.gdpPerCapita?.year} />
+      <Row k={tr('cp.gdpPc')} v={i.gdpPerCapita ? `$${num(Math.round(i.gdpPerCapita.value), 0)}` : '—'} note={i.gdpPerCapita?.year} />
       <Row k={tr('cp.growth')} v={fmtPct(i.gdpGrowth?.value)} note={i.gdpGrowth?.year} />
       <Row k={tr('cp.inflation')} v={fmtPct(i.inflation?.value)} note={i.inflation?.year} />
       <Row k={tr('cp.unemployment')} v={fmtPct(i.unemployment?.value)} note={i.unemployment?.year} />
-      <Row k={tr('cp.debt')} v={i.debt ? `${i.debt.value.toFixed(0)}% ${ofGdp}` : '—'} note={i.debt?.year} />
-      <Row k={tr('cp.military')} v={i.military ? `${i.military.value.toFixed(1)}% ${ofGdp}` : '—'} note={i.military?.year} />
+      <Row k={tr('cp.debt')} v={i.debt ? `${dec(i.debt.value, 0)}% ${ofGdp}` : '—'} note={i.debt?.year} />
+      <Row k={tr('cp.military')} v={i.military ? `${dec(i.military.value, 1)}% ${ofGdp}` : '—'} note={i.military?.year} />
       <Row
         k={tr('cp.fx')}
-        v={p.fx && p.fx.code !== 'USD' ? `1 USD = ${p.fx.perUsd.toLocaleString(undefined, { maximumFractionDigits: 3 })} ${p.fx.code}` : '—'}
+        v={p.fx && p.fx.code !== 'USD' ? `1 USD = ${num(p.fx.perUsd, 3)} ${p.fx.code}` : '—'}
         note={p.fx && p.fx.code !== 'USD' ? 'LIVE' : undefined}
       />
-      <div className="cp-src">Sources: World Bank, open.er-api.com</div>
+      <div className="cp-src">{tr('cp.srcEconomy')}</div>
     </div>
   );
 }

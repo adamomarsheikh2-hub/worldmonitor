@@ -3,7 +3,8 @@
 // the LIVE ALERTS label opens the Intelligence dashboard.
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
-import { useLang } from '../i18n';
+import { useWorld } from '../state/WorldContext';
+import { useLang, type StringKey } from '../i18n';
 
 const ALERT_COLOR: Record<string, string> = {
   Critical: '#ff2d55',
@@ -14,8 +15,11 @@ const ALERT_COLOR: Record<string, string> = {
 export function AlertTicker() {
   const { alerts } = useData();
   const { openIntel, selectCountry } = useApp();
-  const { t } = useLang();
+  const { t, cname } = useLang();
+  const { index } = useWorld();
   if (alerts.length === 0) return null;
+  // Alerts carry the English country name; show it in the active language.
+  const nameOf = (n: string) => cname(index.find((c) => c.name === n), n);
 
   return (
     <div className="alertticker">
@@ -30,14 +34,14 @@ export function AlertTicker() {
               className="at-item"
               key={a.id + i}
               onClick={() => selectCountry(a.country)}
-              title={`Focus ${a.country}`}
+              title={t('al.focus', { name: nameOf(a.country) })}
               aria-hidden={i >= alerts.length || undefined}
               tabIndex={i >= alerts.length ? -1 : undefined}
             >
               <span className="at-dot" style={{ background: ALERT_COLOR[a.level] }} />
-              <strong>{a.country}</strong>
+              <strong>{nameOf(a.country)}</strong>
               <span className="at-lvl" style={{ color: ALERT_COLOR[a.level] }}>
-                {a.level}
+                {t(`al.${a.level}` as StringKey)}
               </span>
               WFVI {a.wfvi}
               {a.delta > 0 && <span className="at-delta">▲{a.delta}</span>}

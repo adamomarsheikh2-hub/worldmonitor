@@ -1,4 +1,5 @@
 // Client for the Markets API.
+import { appLocale } from '../i18n';
 
 export interface Brief {
   symbol: string;
@@ -69,18 +70,20 @@ export const getStockNote = (symbol: string, lang: string) =>
   get<{ note: StockNote | null; ai: boolean }>(`/api/stock/${encodeURIComponent(symbol)}/ai?lang=${lang}`);
 
 // ---- presentation helpers ------------------------------------------------------
-/** `fixed`: decimals the server asks for (4 for FX rates below 10). */
-export function fmtPrice(v: number | null | undefined, currency = '', fixed?: number): string {
+/** `fixed`: decimals the server asks for (4 for FX rates below 10). `locale`: defaults to the app language. */
+export function fmtPrice(v: number | null | undefined, currency = '', fixed?: number, locale = appLocale()): string {
   if (v == null) return '—';
   const abs = Math.abs(v);
   const digits = fixed ?? (abs >= 1000 ? 0 : abs >= 100 ? 1 : abs >= 1 ? 2 : 4);
-  const s = v.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const s = v.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits });
   return currency && currency !== 'USD' ? `${s} ${currency}` : currency === 'USD' ? `$${s}` : s;
 }
 
-export function fmtPct(v: number | null | undefined): string {
+export function fmtPct(v: number | null | undefined, locale = appLocale()): string {
   if (v == null) return '—';
-  return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`;
+  const s = v.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // German sets the percent sign apart; a narrow no-break space keeps it attached.
+  return `${v > 0 ? '+' : ''}${s}${locale.startsWith('de') ? ' %' : '%'}`;
 }
 
 export const upDown = (v: number | null | undefined) => (v == null ? '' : v > 0.0001 ? 'up' : v < -0.0001 ? 'down' : '');

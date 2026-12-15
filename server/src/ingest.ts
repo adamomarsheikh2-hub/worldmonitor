@@ -28,7 +28,7 @@ import { fetchArticleText } from './providers/article';
 import { relTime, scoreArticle } from './lib/score';
 import { canonicalUrl, isAggregated, sameStory, titleTokens } from './lib/dedupe';
 import { buildAgreements, buildIntelligence, buildSignals } from './lib/feeds';
-import { computeWfvi, deriveAlerts, type Alert, type WfviResult } from './lib/wfvi';
+import { computeWfvi, deriveAlerts, restoreWfviHistory, wfviHistorySnapshot, wfviTrend, type Alert, type WfviResult } from './lib/wfvi';
 import { predictPolicyPassage, type PolicyPassage } from './lib/predict';
 import type { CountryData, EconStats, NewsItem } from './types';
 import { onWake, whileActive } from './activity';
@@ -451,7 +451,10 @@ async function ingestCountry(c: (typeof COUNTRIES)[number], now: number): Promis
   }
 
   // --- WFVI (GDELT reading from the background lane, if it has one yet) ---
-  const wfvi = computeWfvi(c, scoredAll.slice(0, 24), policyEvents, gdeltCache.get(c.name) ?? null, now);
+  // A failed news search reuses the last published reading: computing one from
+  // no news would still advance the recorded trend and the delta baseline.
+  const kept = newsFailed ? cache.wfvi.find((w) => w.country === c.name) : undefined;
+  const wfvi = kept ?? computeWfvi(c, scoredAll.slice(0, 24), policyEvents, gdeltCache.get(c.name) ?? null, now);
 
   // --- Per-country dossier (signals / intelligence / agreements) ---
   let dossier: CountryData | null;
@@ -587,6 +590,7 @@ function schedulePersist(): void {
       ingestNews,
       publisherNews,
       enrich: [...enrichCache.entries()],
+      wfviHistory: wfviHistorySnapshot(),
     }).catch(() => {});
   }, 15000);
 }
@@ -599,10 +603,15 @@ export async function restoreIngest(): Promise<void> {
     ingestNews: NewsItem[];
     publisherNews: NewsItem[];
     enrich: [string, Partial<NewsItem>][];
+    wfviHistory?: Parameters<typeof restoreWfviHistory>[0];
   }>(SNAPSHOT_KEY);
   if (!snap?.value?.cache) return;
   const v = snap.value;
   Object.assign(cache, v.cache);
+  // WFVI trends come only from recorded readings. Older snapshots carry a
+  // generated 12-point history; it is replaced by what was recorded (or none).
+  restoreWfviHistory(v.wfviHistory);
+  cache.wfvi = (cache.wfvi ?? []).map((w) => ({ ...w, trend: wfviTrend(w.country) }));
   // Re-run today's tagger over saved items (older snapshots carry templated
   // prose, default sectors and messy source names), then re-rank.
   const rescore = (n: NewsItem): NewsItem => {

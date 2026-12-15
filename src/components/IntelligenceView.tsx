@@ -21,7 +21,8 @@ function wfviColor(v: number): string {
 }
 
 function Sparkline({ points, color }: { points: number[]; color: string }) {
-  if (!points || points.length < 2) return <span className="ig-spark-empty" />;
+  // Points are recorded daily readings only (no generated history).
+  if (!points || points.length < 2) return <span className="ig-spark-empty">Trend builds up over days</span>;
   const w = 90;
   const h = 26;
   const min = Math.min(...points);
@@ -33,6 +34,7 @@ function Sparkline({ points, color }: { points: number[]; color: string }) {
     .join(' ');
   return (
     <svg className="ig-spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
+      <title>{`WFVI, ${points.length} recorded daily readings`}</title>
       <polyline points={d} fill="none" stroke={color} strokeWidth={1.6} />
     </svg>
   );
@@ -93,11 +95,6 @@ function TierBoard({ tiers, wfvi, onOpen }: { tiers: TierGroup[]; wfvi: WfviResu
                       {c.wfvi}
                     </span>
                   </div>
-                  <div className="ig-tcard-meta">
-                    <span>UHNWI {c.uhnwi}</span>
-                    <span>HNWI {c.hnwi}</span>
-                  </div>
-                  <div className={`ig-flow ig-flow-${c.flowDir}`}>{c.netFlow}</div>
                   <div className="ig-tcard-struct">{c.structures.join(' · ')}</div>
                   {w && <Sparkline points={w.trend} color={wfviColor(c.wfvi)} />}
                 </div>
