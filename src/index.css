@@ -5552,6 +5552,43 @@ svg.focus .country:not(.sel) {
   color: var(--faint);
   padding: 4px 6px 0;
 }
+/* Legend for the ship and aircraft icons */
+.lg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 6px 6px 2px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.lg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.lg-ico {
+  flex-shrink: 0;
+}
+.lg-zones {
+  list-style: none;
+  margin: 3px 0 4px;
+  padding: 0;
+}
+.lg-zones li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0;
+  color: var(--muted);
+}
+.lg-zones .lyr-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.lg-zname {
+  flex: 1;
+}
 .ld {
   position: absolute;
   left: 50%;
@@ -5954,6 +5991,62 @@ a.sigcard {
 }
 .at-item:hover strong {
   text-decoration: underline;
+}
+/* Breaking news entries: dot · country · headline · publisher +n · time. */
+.at-label {
+  text-decoration: none;
+}
+.at-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: atpulse 1.6s ease-in-out infinite;
+}
+@keyframes atpulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .at-pulse {
+    animation: none;
+  }
+}
+.at-cc,
+.at-head {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  color: var(--ink);
+  text-decoration: none;
+}
+.at-cc {
+  font-weight: 700;
+}
+.at-head {
+  max-width: 520px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  opacity: 0.9;
+}
+.at-cc:hover,
+.at-head:hover,
+.at-cc:focus-visible,
+.at-head:focus-visible {
+  text-decoration: underline;
+}
+.at-src {
+  color: var(--faint);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.app .alertticker .at-src {
+  color: var(--muted);
 }
 
 /* Threat score breakdown (Situation tab): hero bar of the parts, structural
@@ -6669,4 +6762,50 @@ a.sb-ev-t:hover {
 .drawer:focus,
 .ig-overlay:focus {
   outline: none;
+}
+
+/* Right rail header: minimizes the rail to this bar on wide screens (like the
+   Signal Lens and Live layers panels). The narrow-screen drawer has its own
+   open/close button, so the header and the minimized state don't apply there. */
+.rail-hd {
+  flex-shrink: 0;
+  padding: 10px 20px 8px;
+}
+@media (min-width: 1181px) {
+  .rail.rail-min {
+    bottom: auto;
+    width: 236px;
+  }
+  .rail.rail-min .railscroll {
+    display: none;
+  }
+}
+@media (max-width: 1180px) {
+  .rail-hd {
+    display: none;
+  }
+}
+
+/* Idle fade: after a spell without input (useIdleFade puts .ui-idle on <body>)
+   everything but the globe and the news ticker fades out; any input brings it
+   back at once. Faded parts are hidden (not clickable, not focusable). */
+@keyframes ui-idle-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+body.ui-idle .app > :not(.stage, .alertticker, .bgwash),
+body.ui-idle .app .stage .hint {
+  animation: ui-idle-out 1.2s ease forwards;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  body.ui-idle .app > :not(.stage, .alertticker, .bgwash),
+  body.ui-idle .app .stage .hint {
+    animation-duration: 0.2s;
+  }
 }

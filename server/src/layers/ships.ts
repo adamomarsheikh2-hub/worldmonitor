@@ -1,17 +1,49 @@
-// Ships from AIS. Three sources (terms and limits: docs/providers/ais.md):
+// Ships from AIS. The layer shows only what matters for security, not every
+// merchant ship (the user asked for this on 2026-12-15):
+//  - military vessels worldwide (AIS type 35, or a name with "WARSHIP"), and
+//    coast-guard / law-enforcement vessels (type 55) of at least 30 m;
+//  - every vessel inside an active conflict or war-risk zone (zones.ts).
+// The store keeps everything fetched (the chokepoint counts use it); the
+// filter is applied in shipsLayer().
+// Three sources (terms and limits: docs/providers/ais.md):
 //  - Digitraffic (Fintraffic, Finland): keyless, Baltic Sea only, CC BY 4.0.
-//  - Open Waters AIS (openwaters.ts): keyless REST, polled per chokepoint box;
-//    worldwide terrestrial AIS via AISHub (~1–5 min behind). Primary for the
-//    chokepoints. Optional OPENWATERS_AIS_TOKEN raises its limits.
+//  - Open Waters AIS (openwaters.ts): keyless. Two pulls:
+//     * REST area queries (complete, every 4 min): one box per chokepoint, for
+//       the chokepoint traffic counts, plus the boxes of the active zones, plus
+//       a name search for "WARSHIP".
+//     * worldwide pass over its vessel vector tiles, filtered to types 35 and
+//       55 (every 5 min while someone is looking at the ships layer, every
+//       30 min otherwise).
+//    Worldwide terrestrial AIS via AISHub (~1–5 min behind), Norway, Finland
+//    and volunteer receivers. Optional OPENWATERS_AIS_TOKEN raises its limits.
 //  - aisstream.io: global live stream, needs AISSTREAM_API_KEY. Shuts down on
 //    2026-12-31; kept until then, not started after that date.
 import { CHOKEPOINTS } from './chokepoints';
-import { pollOw, type OwShip } from './openwaters';
+import { owBoxes, owRestStats, pollOw, pollOwTiles, type OwShip } from './openwaters';
+import { zoneOf, zoneStates } from './zones';
+import { COUNTRY_LIST } from '../world/countryIndex';
 import { idle, onWake, whileActive } from '../activity';
 
-export type ShipKind = 'cargo' | 'tanker' | 'passenger' | 'military' | 'fishing' | 'other';
-// cog / sogKn are null when the AIS "not available" value was sent (360°, 102.3 kn).
-export type ShipRow = [mmsi: number, lat: number, lon: number, cog: number | null, sogKn: number | null, name: string, kind: ShipKind, dest: string];
+export type ShipKind = 'cargo' | 'tanker' | 'passenger' | 'military' | 'lawenf' | 'fishing' | 'other';
+// cog / sogKn / heading are null when the AIS "not available" value was sent
+// (360°, 102.3 kn, 511). heading is the true heading (bow direction). flag is
+// ISO3 from the MMSI country code, '' when unknown.
+export type ShipRow = [
+  mmsi: number,
+  lat: number,
+  lon: number,
+  cog: number | null,
+  sogKn: number | null,
+  name: string,
+  kind: ShipKind,
+  dest: string,
+  heading: number | null,
+  flag: string,
+];
+
+/** Coast-guard / law-enforcement vessels (type 55) outside the zones are shown from this length. */
+const LAWENF_MIN_LEN_M = 30;
+const ISO3_OF = new Map(COUNTRY_LIST.map((c) => [c.iso2, c.iso3]));
 
 interface Ship {
   mmsi: number;
@@ -19,17 +51,21 @@ interface Ship {
   lon: number;
   cog: number | null;
   sog: number | null;
+  heading: number | null;
   name: string;
   kind: ShipKind;
   dest: string;
-  seen: number;
+  len: number | null;
+  flag: string; // ISO2
+  seen: number; // when the position was reported
+  got: number; // when we last received it (a slow source re-sends old fixes)
   src: 'digitraffic' | 'aisstream' | 'openwaters';
 }
 
 const ships = new Map<number, Ship>();
 // Static data (name, type, destination) per MMSI; `at` = last time it was
 // refreshed or used, so vessels gone for a day are evicted.
-const meta = new Map<number, { name: string; kind: ShipKind; dest: string; at: number }>();
+const meta = new Map<number, { name: string; kind: ShipKind; dest: string; len?: number | null; flag?: string; at: number }>();
 const META_TTL_MS = 24 * 3600 * 1000;
 let digitrafficAt: number | null = null;
 let aisstreamAt: number | null = null;
@@ -41,6 +77,21 @@ let openwatersState: 'connecting' | 'live' | 'partial' | 'error' = 'connecting';
 let openwatersBoxes = { ok: 0, total: 0 };
 let openwatersBusy = false;
 let openwatersPauseUntil = 0;
+// Worldwide tile pass.
+const TILES_FAST_MS = 5 * 60 * 1000;
+const TILES_IDLE_MS = 30 * 60 * 1000;
+const DEMAND_MS = 15 * 60 * 1000;
+let lastDemand = 0;
+let tilesBusy = false;
+let tilesAt: number | null = null;
+let tilesStartedAt = 0;
+let tilesPauseUntil = 0;
+let tilesLast: { tiles: number; failed: number; mb: number; ms: number; ships: number } | null = null;
+
+/** The ships route calls this so the worldwide pass runs often while someone is watching. */
+export function shipsDemand(): void {
+  lastDemand = Date.now();
+}
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -48,10 +99,17 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 // tenths). Kept as null rather than drawn as real values.
 const cogOf = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 360 ? v : null);
 const sogOf = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 102.2 ? v : null);
+const hdgOf = cogOf; // 511 = not available
 
-export function kindOf(type: number | undefined): ShipKind {
+// Navies that leave the type at 0 or 90 often broadcast "WARSHIP" plus a hull
+// number (e.g. "WARSHIP 90", a US Navy ship off San Diego on 2026-12-15).
+// "NAVY" is not used: it matches yachts such as "NAVY ROSE".
+const WARSHIP_NAME = /\bWARSHIP\b/i;
+
+export function kindOf(type: number | undefined, name = ''): ShipKind {
+  if (type === 35 || WARSHIP_NAME.test(name)) return 'military';
   if (type == null) return 'other';
-  if (type === 35) return 'military';
+  if (type === 55) return 'lawenf';
   if (type === 30) return 'fishing';
   if (type >= 60 && type <= 69) return 'passenger';
   if (type >= 70 && type <= 79) return 'cargo';
@@ -82,7 +140,10 @@ async function refreshDigitrafficMeta(): Promise<void> {
       destination?: string;
     }[];
     const now = Date.now();
-    for (const v of list) meta.set(v.mmsi, { name: (v.name ?? '').trim(), kind: kindOf(v.shipType), dest: (v.destination ?? '').trim(), at: now });
+    for (const v of list) {
+      const name = (v.name ?? '').trim();
+      meta.set(v.mmsi, { name, kind: kindOf(v.shipType, name), dest: (v.destination ?? '').trim(), at: now });
+    }
   } catch (err) {
     console.warn('[layers] digitraffic vessels failed', (err as Error).message);
   }
@@ -91,7 +152,7 @@ async function refreshDigitrafficMeta(): Promise<void> {
 async function refreshDigitraffic(): Promise<void> {
   try {
     const j = (await fetchJson('https://meri.digitraffic.fi/api/ais/v1/locations')) as {
-      features: { mmsi: number; geometry: { coordinates: [number, number] }; properties: { sog: number; cog: number; timestampExternal: number } }[];
+      features: { mmsi: number; geometry: { coordinates: [number, number] }; properties: { sog: number; cog: number; heading?: number; timestampExternal: number } }[];
     };
     for (const f of j.features ?? []) {
       const [lon, lat] = f.geometry?.coordinates ?? [];
@@ -104,10 +165,14 @@ async function refreshDigitraffic(): Promise<void> {
         lon,
         cog: cogOf(f.properties.cog),
         sog: sogOf(f.properties.sog),
+        heading: hdgOf(f.properties.heading),
         name: m?.name ?? '',
         kind: m?.kind ?? 'other',
         dest: m?.dest ?? '',
+        len: m?.len ?? null,
+        flag: m?.flag ?? '',
         seen: f.properties.timestampExternal ?? Date.now(),
+        got: Date.now(),
         src: 'digitraffic',
       });
     }
@@ -183,7 +248,7 @@ function startAisstream(key: string): void {
           MessageType: string;
           MetaData?: { MMSI: number; ShipName?: string; latitude: number; longitude: number };
           Message?: {
-            PositionReport?: { Cog: number; Sog: number };
+            PositionReport?: { Cog: number; Sog: number; TrueHeading?: number };
             ShipStaticData?: { Type?: number; Destination?: string; Name?: string };
           };
         };
@@ -194,8 +259,9 @@ function startAisstream(key: string): void {
         aisstreamAt = Date.now();
         if (m.MessageType === 'ShipStaticData') {
           const s = m.Message?.ShipStaticData;
-          const sm = { name: (s?.Name ?? md.ShipName ?? '').trim(), kind: kindOf(s?.Type), dest: (s?.Destination ?? '').trim() };
-          meta.set(md.MMSI, { ...sm, at: Date.now() });
+          const nm = (s?.Name ?? md.ShipName ?? '').trim();
+          const sm = { name: nm, kind: kindOf(s?.Type, nm), dest: (s?.Destination ?? '').trim() };
+          meta.set(md.MMSI, { ...meta.get(md.MMSI), ...sm, at: Date.now() });
           const cur = ships.get(md.MMSI);
           if (cur) Object.assign(cur, sm);
           return;
@@ -210,10 +276,14 @@ function startAisstream(key: string): void {
           lon: md.longitude,
           cog: cogOf(p.Cog),
           sog: sogOf(p.Sog),
+          heading: hdgOf(p.TrueHeading),
           name: mm?.name || (md.ShipName ?? '').trim(),
-          kind: mm?.kind ?? 'other',
+          kind: mm?.kind ?? kindOf(undefined, (md.ShipName ?? '').trim()),
           dest: mm?.dest ?? '',
+          len: mm?.len ?? null,
+          flag: mm?.flag ?? '',
           seen: Date.now(),
+          got: Date.now(),
           src: 'aisstream',
         });
       } catch {
@@ -244,21 +314,40 @@ function startAisstream(key: string): void {
 function mergeOw(rows: OwShip[]): void {
   const now = Date.now();
   for (const r of rows) {
-    const kind = kindOf(r.type);
     const m = meta.get(r.mmsi);
     const name = r.name || m?.name || '';
     const dest = r.dest || m?.dest || '';
-    const k = r.type != null ? kind : (m?.kind ?? 'other');
-    meta.set(r.mmsi, { name, kind: k, dest, at: now });
+    const len = r.len ?? m?.len ?? null;
+    const flag = r.flag || m?.flag || '';
+    const k = r.type != null ? kindOf(r.type, name) : m && m.kind !== 'other' ? m.kind : kindOf(undefined, name);
+    meta.set(r.mmsi, { name, kind: k, dest, len, flag, at: now });
     const cur = ships.get(r.mmsi);
     // Never replace a fresher fix from another source (Digitraffic, aisstream).
-    if (cur && cur.seen > r.seen) {
+    if (cur && cur.seen >= r.seen) {
       if (!cur.name) cur.name = name;
       if (cur.kind === 'other') cur.kind = k;
       if (!cur.dest) cur.dest = dest;
+      if (cur.len == null) cur.len = len;
+      if (!cur.flag) cur.flag = flag;
+      if (cur.src === 'openwaters') cur.got = now;
       continue;
     }
-    ships.set(r.mmsi, { mmsi: r.mmsi, lat: r.lat, lon: r.lon, cog: cogOf(r.cog), sog: sogOf(r.sog), name, kind: k, dest, seen: r.seen, src: 'openwaters' });
+    ships.set(r.mmsi, {
+      mmsi: r.mmsi,
+      lat: r.lat,
+      lon: r.lon,
+      cog: cogOf(r.cog),
+      sog: sogOf(r.sog),
+      heading: hdgOf(r.heading),
+      name,
+      kind: k,
+      dest,
+      len,
+      flag,
+      seen: r.seen,
+      got: now,
+      src: 'openwaters',
+    });
   }
 }
 
@@ -266,7 +355,14 @@ async function refreshOpenWaters(): Promise<void> {
   if (openwatersBusy || Date.now() < openwatersPauseUntil) return;
   openwatersBusy = true;
   try {
-    const r = await pollOw(mergeOw);
+    // Chokepoint boxes (traffic counts) + the boxes of the zones shown now.
+    const boxes = [
+      ...owBoxes(),
+      ...zoneStates()
+        .filter((z) => z.active)
+        .flatMap((z) => z.boxes.map((bbox, i) => ({ id: `${z.id}#${i}`, bbox }))),
+    ];
+    const r = await pollOw(boxes, ['WARSHIP'], mergeOw);
     openwatersBoxes = { ok: r.ok, total: r.total };
     if (r.ok > 0) openwatersAt = Date.now();
     openwatersState = r.ok === r.total ? 'live' : r.ok > 0 ? 'partial' : 'error';
@@ -280,9 +376,35 @@ async function refreshOpenWaters(): Promise<void> {
   }
 }
 
+async function refreshOwTiles(): Promise<void> {
+  const now = Date.now();
+  if (tilesBusy || now < tilesPauseUntil) return;
+  const every = now - lastDemand < DEMAND_MS ? TILES_FAST_MS : TILES_IDLE_MS;
+  if (tilesStartedAt && now - tilesStartedAt < every) return;
+  tilesBusy = true;
+  tilesStartedAt = now;
+  const seen = new Set<number>();
+  try {
+    const r = await pollOwTiles((rows) => {
+      mergeOw(rows);
+      for (const s of rows) seen.add(s.mmsi);
+    });
+    tilesLast = { tiles: r.tiles, failed: r.failed, mb: Math.round(r.bytes / 1e5) / 10, ms: Date.now() - now, ships: seen.size };
+    if (r.tiles > 0) tilesAt = Date.now();
+    if (r.retryAfterMs) tilesPauseUntil = Date.now() + Math.max(r.retryAfterMs, 60 * 1000);
+    if (r.lastError) console.warn(`[layers] openwaters tiles ${r.tiles} ok, ${r.failed} failed, last error ${r.lastError}`);
+  } catch (err) {
+    console.warn('[layers] openwaters tiles failed', (err as Error).message);
+  } finally {
+    tilesBusy = false;
+  }
+}
+
 function prune(): void {
-  const cutoff = Date.now() - 45 * 60 * 1000;
-  for (const [k, s] of ships) if (s.seen < cutoff) ships.delete(k);
+  // Dropped when not received for 45 min (a slow worldwide pass re-sends a
+  // ship's fix each time), or when the fix itself is over 75 min old.
+  const now = Date.now();
+  for (const [k, s] of ships) if (s.got < now - 45 * 60 * 1000 || s.seen < now - 75 * 60 * 1000) ships.delete(k);
   const metaCut = Date.now() - META_TTL_MS;
   for (const [k, m] of meta) if (m.at < metaCut && !ships.has(k)) meta.delete(k);
 }
@@ -293,17 +415,45 @@ export function startShips(): void {
   whileActive(refreshDigitrafficMeta, 6 * 3600 * 1000);
   onWake(refreshDigitraffic);
   setInterval(prune, 5 * 60 * 1000);
-  // A full pass is 12 boxes ~4 s apart (~45 s); every 4 min keeps it gentle.
+  // A full pass is ~24 requests 4 s apart (~95 s); every 4 min keeps it gentle.
   setTimeout(refreshOpenWaters, 5000);
   whileActive(refreshOpenWaters, 4 * 60 * 1000);
+  // Worldwide pass: checked every minute, runs when due (see refreshOwTiles).
+  setTimeout(refreshOwTiles, 15 * 1000);
+  whileActive(refreshOwTiles, 60 * 1000);
   const key = process.env.AISSTREAM_API_KEY;
   if (key && Date.now() < AISSTREAM_END) startAisstream(key);
 }
 
+/** What the layer shows: military and larger coast-guard vessels anywhere, everything in an active zone. */
+const worldwide = (s: Ship) => s.kind === 'military' || (s.kind === 'lawenf' && (s.len ?? 0) >= LAWENF_MIN_LEN_M);
+
 export function shipsLayer() {
+  const zs = zoneStates();
+  const active = zs.filter((z) => z.active);
+  const perZone = new Map<string, number>();
   const items: ShipRow[] = [];
-  for (const s of ships.values())
-    items.push([s.mmsi, r3(s.lat), r3(s.lon), s.cog == null ? null : Math.round(s.cog), s.sog == null ? null : Math.round(s.sog * 10) / 10, s.name, s.kind, s.dest]);
+  let military = 0;
+  let lawenf = 0;
+  for (const s of ships.values()) {
+    const zone = zoneOf(s.lat, s.lon, active);
+    if (zone) perZone.set(zone, (perZone.get(zone) ?? 0) + 1);
+    if (!zone && !worldwide(s)) continue;
+    if (s.kind === 'military') military++;
+    else if (s.kind === 'lawenf') lawenf++;
+    items.push([
+      s.mmsi,
+      r3(s.lat),
+      r3(s.lon),
+      s.cog == null ? null : Math.round(s.cog),
+      s.sog == null ? null : Math.round(s.sog * 10) / 10,
+      s.name,
+      s.kind,
+      s.dest,
+      s.heading == null ? null : Math.round(s.heading),
+      ISO3_OF.get(s.flag) ?? '',
+    ]);
+  }
   // Not live when the last good pass is older than three poll intervals.
   const owFresh = openwatersAt != null && Date.now() - openwatersAt < 15 * 60 * 1000;
   const ow = owFresh ? openwatersState : openwatersAt == null ? openwatersState : 'stale';
@@ -311,15 +461,23 @@ export function shipsLayer() {
   return {
     items,
     updatedAt: Math.max(digitrafficAt ?? 0, aisstreamAt ?? 0, openwatersAt ?? 0) || null,
+    zones: zs.map((z) => ({ id: z.id, name: z.name, nameDe: z.nameDe, risk: z.risk, always: z.always, active: z.active, ships: perZone.get(z.id) ?? 0 })),
+    counts: { tracked: ships.size, shown: items.length, military, lawenf },
     sources: {
       digitraffic: digitrafficAt,
       openwaters: ow,
       openwatersAt,
       openwatersBoxes,
+      openwatersTilesAt: tilesAt,
+      openwatersTiles: tilesLast,
+      openwatersRest: { ...owRestStats, mb: Math.round(owRestStats.bytes / 1e5) / 10 },
       aisstream: process.env.AISSTREAM_API_KEY && Date.now() < AISSTREAM_END ? aisstreamState : 'off',
     },
     // true = chokepoint coverage beyond the Baltic is live (Open Waters or aisstream).
-    global: aisLive || (owFresh && (openwatersState === 'live' || openwatersState === 'partial')),
+    global:
+      aisLive ||
+      (owFresh && (openwatersState === 'live' || openwatersState === 'partial')) ||
+      (tilesAt != null && Date.now() - tilesAt < 2 * TILES_IDLE_MS),
   };
 }
 

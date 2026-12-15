@@ -9,6 +9,7 @@ import { useWorld } from '../state/WorldContext';
 import { useLang, type StringKey } from '../i18n';
 import { BookmarkIcon, SearchIcon } from './icons';
 import { HealthStatus } from './HealthStatus';
+import { ChangesButton } from './ChangesDigest';
 
 export function TopBar() {
   const { query, setQuery, region, setRegion, theme, toggleTheme, openList, openIntel, saved, prio, openPanel, mode, setMode } =
@@ -146,6 +147,7 @@ export function TopBar() {
           <span className="term-live-dot" />
           {t('top.terminal')} ↗
         </a>
+        <ChangesButton />
         <button className="intelbtn" onClick={openIntel} title={t('top.intel')}
           aria-label={`${t('top.intel')}${alerts.length ? ` (${alerts.length})` : ''}`}
         >

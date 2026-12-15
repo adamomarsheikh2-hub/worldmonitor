@@ -1,0 +1,366 @@
+/* "What changed today" — top-bar button and drawer (ChangesDigest.tsx).
+   Theme colours come from the .app variables, so light and dark both work. */
+.chgbtn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 13px;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  transition: all 0.16s;
+  flex-shrink: 0;
+}
+.chgbtn:hover {
+  border-color: var(--navyline);
+  color: var(--navy);
+}
+.chgbtn:active {
+  transform: scale(0.96);
+}
+.chgbtn:focus-visible,
+.chgcountry:focus-visible,
+.chgcite:focus-visible,
+.chgsrc:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: 2px;
+}
+.chgic {
+  font-size: 13px;
+  line-height: 1;
+  color: var(--navy);
+}
+.chgcount {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--navy);
+  background: var(--navysoft);
+  border: 1px solid var(--navyline);
+  border-radius: 9px;
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.scrim.chgscrim {
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 0;
+  overflow: hidden;
+}
+.drawer.chgdrawer {
+  width: 460px;
+  height: auto;
+  max-height: 100%;
+}
+.chgdrawer:focus {
+  outline: none;
+}
+.chgbody {
+  padding-top: 16px;
+}
+.chgnote,
+.chgbuild {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.5;
+  margin: 0 0 16px;
+}
+.chgbuild {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--line);
+  background: var(--surface);
+}
+.chgfaint {
+  color: var(--faint);
+  font-weight: 500;
+}
+.chgfoot {
+  font-size: 11px;
+  color: var(--faint);
+  line-height: 1.5;
+  margin: 8px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line2);
+}
+
+/* AI summary */
+.chgai {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--navyline);
+  background: var(--navysoft);
+}
+.chgai-hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+.chgai-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--navy);
+  border: 1px solid var(--navyline);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+.chgai-txt {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.chgcites {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  font-size: 11px;
+}
+.chgcite {
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--navy);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 1px 8px;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chgcite:hover {
+  border-color: var(--navyline);
+}
+.chgai-note {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+}
+
+/* World tension line */
+.chgtension {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0 0 20px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line2);
+  font-size: 13px;
+  color: var(--ink);
+}
+.chgtension:focus,
+.chgrow:focus {
+  outline: 2px solid var(--navyline);
+  outline-offset: 2px;
+}
+.chgtension-k {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.chgtension-band {
+  flex-basis: 100%;
+  font-size: 11.5px;
+}
+
+/* Sections and rows */
+.chgsec h3 {
+  margin-top: 0;
+}
+.chglist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chgrow {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line2);
+  background: var(--surface);
+  scroll-margin: 20px;
+}
+.chgrow-hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.chgcountry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+}
+.chgcountry:hover {
+  color: var(--navy);
+  text-decoration: underline;
+}
+.chgcountry .flag {
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+.chgscore {
+  margin-left: auto;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.chgdelta {
+  font-size: 11px;
+  font-weight: 800;
+  border-radius: 8px;
+  padding: 1px 7px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted);
+  background: var(--line2);
+}
+.chgdelta.up {
+  color: #b5473c;
+  background: rgba(196, 84, 74, 0.14);
+}
+.chgdelta.down {
+  color: #3f7d59;
+  background: rgba(95, 154, 120, 0.16);
+}
+.navy .chgdelta.up {
+  color: #eaa094;
+}
+.navy .chgdelta.down {
+  color: #93d6ab;
+}
+.chgrow-sub {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+
+/* Source headlines */
+.chgsrcs {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 6px 0 0;
+  border-top: 1px dashed var(--line2);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.chgsrc {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-decoration: none;
+  color: var(--ink);
+  border-radius: 4px;
+}
+a.chgsrc:hover .chgsrc-t {
+  color: var(--navy);
+  text-decoration: underline;
+}
+.chgsrc-t {
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.chgsrc-meta {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+/* Events */
+.chgev-hd {
+  gap: 6px;
+}
+.chgev-tag {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+.chgev.ch-conflict .chgev-tag {
+  color: #b5473c;
+  border-color: rgba(196, 84, 74, 0.4);
+}
+.chgev.ch-deescalation .chgev-tag {
+  color: #3f7d59;
+  border-color: rgba(95, 154, 120, 0.45);
+}
+.navy .chgev.ch-conflict .chgev-tag {
+  color: #eaa094;
+}
+.navy .chgev.ch-deescalation .chgev-tag {
+  color: #93d6ab;
+}
+.chgdeaths {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink);
+}
+.chgev-countries {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 4px;
+}
+
+/* Phones: icon-only button; the drawer becomes a full-width sheet. */
+@media (max-width: 560px) {
+  .chgtxt {
+    display: none;
+  }
+  .chgbtn {
+    padding: 8px 10px;
+    gap: 5px;
+  }
+  .drawer.chgdrawer {
+    width: 100%;
+    max-width: 100vw;
+    border-left: 0;
+  }
+  .chgdrawer .drawerhd {
+    padding: 18px 16px 14px;
+  }
+  .chgdrawer .drawerbody {
+    padding: 14px 14px 26px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chgdrawer {
+    animation: none;
+  }
+}

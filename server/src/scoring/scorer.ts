@@ -23,16 +23,19 @@
 //          over 7 days (severity/3 × reliability × duplicate damping × 3-day
 //          half-life) — volume, not share. Attacks also count for the attacker
 //          at 0.6. Corroboration = 0.5 + 0.5·min(1, c / 0.5): news-only
-//          fighting counts half until UCDP verifies violence in the country.
+//          fighting counts half until UCDP verifies violence in the country,
+//          or until 3+ distinct direct attacks are carried by 5+ outlets.
 //   Last 24 h (0–10) = 10·(1 − e^(−t/1.5)), t = conflict stories < 24 h (12 h half-life).
 //   Hazards (0–15) = 0.15 × hazard reading (news incidents, GDACS alerts).
 //   Unrest (0–10) = 0.10 × unrest reading.
 //   News surge (0–5) = 0.05 × attention vs the country's usual (needs history).
 //   De-escalation (−6–0), only with fighting: ceasefire / truce reporting.
-//   War floor: UCDP state-based deaths (located + 0.6 × abroad, the same
-//     credit as the structural part) annualised from the 90-day window ≥ 1,000 (UCDP's war threshold) and a direct-attack story
-//     (conflict, severity ≥ 2) in 7 days → score ≥ 55, rising on a log scale
-//     to ≥ 85 at 30,000/yr. Located deaths ≥ 100/yr with an attack story → ≥ 30.
+//   War floor: UCDP state-based deaths in the country (an attacker is not
+//     floored like the country it fights in) annualised from the 90-day window
+//     ≥ 1,000 (UCDP's war threshold) and a direct-attack story (conflict,
+//     severity ≥ 2) in 7 days → score ≥ 55, rising on a log scale to ≥ 85 at
+//     30,000/yr; with no attack story (news blackout) 0.8 × that. Located
+//     deaths ≥ 100/yr with an attack story → ≥ 30.
 //     The uplift is its own line. Severe (75+) is reserved for UCDP war-level
 //     violence: without it the news-derived parts are scaled to stop at 74.
 //
@@ -89,6 +92,10 @@ const WAR_FLOOR_TOP = 30000;
 // scaled, so a sudden attack on a peaceful country still shows at once.
 const CORROBORATION_MIN = 0.5;
 const CORROBORATION_FULL_C = 0.5;
+// ...or at once when this many distinct direct attacks are carried by this many outlets.
+const CORROBORATION_ATTACKS = 3;
+const CORROBORATION_OUTLETS = 5;
+const BLACKOUT_FLOOR = 0.8; // war floor kept, reduced, when no direct-attack report reached the feeds this week
 const ACTIVE_DEATHS = 100; // per year, located
 const ACTIVE_FLOOR = 30;
 const SEVERE_GATE = 74; // highest score without UCDP war-level violence
@@ -190,6 +197,8 @@ interface Story {
   reliability: number;
   ts: number;
   sourceTypes: Set<string>;
+  /** Outlets that carried it. */
+  sources: Set<string>;
   top: EventRow;
 }
 
@@ -256,10 +265,11 @@ function storiesOf(rows: EventRow[]): Story[] {
     const key = incident.get(r.id) ?? r.eventKey ?? r.clusterId;
     const s = by.get(key);
     if (!s) {
-      by.set(key, { key, mult: 1, channel: r.channel, severity: r.severity, reliability: r.reliability, ts: r.ts, sourceTypes: new Set([r.sourceType]), top: r });
+      by.set(key, { key, mult: 1, channel: r.channel, severity: r.severity, reliability: r.reliability, ts: r.ts, sourceTypes: new Set([r.sourceType]), sources: new Set([r.source]), top: r });
       continue;
     }
     s.sourceTypes.add(r.sourceType);
+    s.sources.add(r.source);
     s.ts = Math.max(s.ts, r.ts); // ages from the newest report: ongoing events stay current
     s.reliability = Math.max(s.reliability, r.reliability);
     if (r.severity > s.severity || (r.severity === s.severity && r.reliability > s.top.reliability)) {
@@ -276,8 +286,10 @@ function storiesOf(rows: EventRow[]): Story[] {
 // at least 13 people in guerrilla-controlled region of Colombia", "Massacre at
 // a private party: 13 dead in Colombia"). Flagged stories in one channel within
 // 48 h are one incident when they state the same death toll (3 or more) and
-// share a distinctive word (or the toll is 10+ and they are within 24 h), or
-// share at least two distinctive words making up half of the shorter headline.
+// share a distinctive word (or the toll is 10+ and they are within 24 h, or the
+// same weapon and victims within 24 h: "Six soldiers killed in drone attacks",
+// "Drone ambush kills 6 soldiers"), or share at least two distinctive words
+// making up half of the shorter headline.
 // Compared with each member, not a growing union, so a war's distinct attacks
 // stay distinct. Copies count ½, ¼ … of the strongest, so 34 copies weigh < 2.
 const DUP_WINDOW_MS = 48 * 3600000;
@@ -292,7 +304,7 @@ const GENERIC = new Set(
     'report say says new latest update least people after amid over near more than' ).split(' ').filter(Boolean),
 );
 const stem = (w: string) => w.replace(/(?:ies)$/, 'y').replace(/(?<=[a-z]{3})(?:es|s)$/, '');
-function sigOf(title: string): Set<string> {
+export function sigOf(title: string): Set<string> {
   let t = title;
   for (const m of tagMentions(title).reverse()) t = t.slice(0, m.index) + ' ' + t.slice(m.index + m.length);
   const out = new Set<string>();
@@ -305,13 +317,31 @@ function sharesWords(a: Set<string>, b: Set<string>): boolean {
   for (const w of a) if (b.has(w)) shared++;
   return shared >= DUP_MIN_SHARED || (shared >= 1 && shared / Math.min(a.size, b.size) >= DUP_OVERLAP);
 }
-type Sig = { sig: Set<string>; toll: number | null; ts: number };
-function sameIncident(a: Sig, b: Sig): boolean {
+// Weapon and victim words: too common to match headlines alone, but with the
+// same toll on the same day two of them in common name one incident.
+const KIND = /^(?:dron|missil|rocket|bomb|blast|explos|airstrik|shell|gunm|soldier|troop|civilian|police|officer|child|student|worker|miner|farmer|villager)/;
+const DUP_MIN_KINDS = 2;
+export const kindsOf = (title: string) => new Set([...tokens(title)].map((w) => KIND.exec(w)?.[0]).filter((k): k is string => k != null));
+export type Sig = { sig: Set<string>; kinds: Set<string>; toll: number | null; ts: number };
+export function sameIncident(a: Sig, b: Sig): boolean {
   let shared = 0;
   for (const w of a.sig) if (b.sig.has(w)) shared++;
   if (a.toll != null && a.toll === b.toll && a.toll >= DUP_MIN_TOLL) {
+    // Same toll (3+) plus a distinctive word in common (a place, group or
+    // name; generic war words and country names are excluded from sig) within
+    // the 48 h group window (DUP_WINDOW_MS): one incident retold. A toll of 10+ within 24 h
+    // is rare enough to be one incident without a shared word. Since f17a5d6.
     if (shared >= 1) return true;
-    if (a.toll >= DUP_TOLL_ALONE && Math.abs(a.ts - b.ts) <= DUP_TOLL_ALONE_MS) return true;
+    const sameDay = Math.abs(a.ts - b.ts) <= DUP_TOLL_ALONE_MS;
+    if (a.toll >= DUP_TOLL_ALONE && sameDay) return true;
+    let kinds = 0;
+    for (const k of a.kinds) if (b.kinds.has(k)) kinds++;
+    // Wire copy of one attack is reworded by every outlet ("Six soldiers
+    // killed in drone attack near the border" / "Drone ambush kills 6
+    // soldiers"), so same country + same toll (3+) + same day + two shared
+    // weapon/victim kinds is one incident. Two distinct attacks matching all
+    // of that are rare, and a merge only damps weight, it never drops one.
+    if (sameDay && a.toll >= 3 && kinds >= DUP_MIN_KINDS) return true;
   }
   return shared >= DUP_MIN_SHARED && shared / Math.min(a.sig.size, b.sig.size) >= DUP_OVERLAP;
 }
@@ -320,7 +350,7 @@ function dampDuplicates(stories: Story[]): void {
   const groups: { ch: Channel; ts: number; members: M[] }[] = [];
   const flagged = stories.filter((s) => s.severity > 0 && !s.key.startsWith('hazard:')).sort((a, b) => a.ts - b.ts);
   for (const s of flagged) {
-    const m: M = { s, sig: sigOf(s.top.title), toll: deathsIn(s.top.title), ts: s.ts };
+    const m: M = { s, sig: sigOf(s.top.title), kinds: kindsOf(s.top.title), toll: deathsIn(s.top.title), ts: s.ts };
     const g = groups.find((g) => g.ch === s.channel && s.ts - g.ts <= DUP_WINDOW_MS && g.members.some((x) => sameIncident(x, m)));
     if (g) g.members.push(m);
     else groups.push({ ch: s.channel, ts: s.ts, members: [m] });
@@ -417,7 +447,14 @@ function scoreCountry(
   const rv = recentViolence(iso3, now);
   const perMonth = rv ? (rv.located + ABROAD_CREDIT * rv.abroad) / 3 : (base.conflict?.deathsPerYear ?? 0) / 12;
   const c = Math.max(0, Math.min(1, Math.log10(1 + perMonth) / Math.log10(1 + UCDP_FULL_PER_MONTH)));
-  const corroboration = CORROBORATION_MIN + (1 - CORROBORATION_MIN) * Math.min(1, c / CORROBORATION_FULL_C);
+  // A new front UCDP can't have recorded yet: several distinct direct attacks,
+  // carried by several outlets, are corroboration enough.
+  const leadAttacks = attacks.filter((s) => s.mult === 1);
+  const outlets = new Set(leadAttacks.flatMap((s) => [...s.sources])).size;
+  const newsCorroborated = leadAttacks.length >= CORROBORATION_ATTACKS && outlets >= CORROBORATION_OUTLETS;
+  const corroboration = newsCorroborated
+    ? 1
+    : CORROBORATION_MIN + (1 - CORROBORATION_MIN) * Math.min(1, c / CORROBORATION_FULL_C);
   const fight = fightRaw * corroboration;
   const recentPts = RECENT_MAX * (1 - Math.exp(-today / RECENT_SCALE));
   const unknownConflict = thinCoverage && conflict.length === 0;
@@ -591,14 +628,27 @@ function scoreCountry(
   // the structural part: an attacker is not floored like the country it fights in.
   const stateAbroad = rv?.stateAbroad ?? 0;
   const statePerYear = rv ? ((rv.stateBased - stateAbroad + ABROAD_CREDIT * stateAbroad) * 365) / days : 0;
+  // The floor itself counts state-based deaths in the country only (older
+  // tables without stateAbroad: at most the located deaths). Abroad deaths
+  // still count in the structural part and for the Severe gate.
+  const stateHere = rv ? (rv.stateAbroad != null ? rv.stateBased - rv.stateAbroad : Math.min(rv.stateBased, rv.located)) : 0;
+  const hereWarPerYear = (stateHere * 365) / days;
   const locatedPerYear = rv ? (rv.located * 365) / days : 0;
   let floor = 0;
   let floorWhy = '';
   let floorMsg: Msg | null = null;
-  if (attacks.length > 0 && statePerYear >= WAR_DEATHS) {
-    floor = WAR_FLOOR_MIN + (WAR_FLOOR_MAX - WAR_FLOOR_MIN) * Math.min(1, Math.log10(statePerYear / WAR_DEATHS) / Math.log10(WAR_FLOOR_TOP / WAR_DEATHS));
-    floorWhy = `UCDP war: ≈ ${Math.round(statePerYear).toLocaleString('en')} state-based deaths/yr (${rv!.from} – ${rv!.to}) and ${attacks.length} direct-attack ${attacks.length === 1 ? 'report' : 'reports'} this week → at least ${Math.round(floor)}`;
-    floorMsg = { k: 'floorWar', v: { deaths: Math.round(statePerYear), from: rv!.from, to: rv!.to, attacks: attacks.length, floor: Math.round(floor) } };
+  if (hereWarPerYear >= WAR_DEATHS) {
+    floor = WAR_FLOOR_MIN + (WAR_FLOOR_MAX - WAR_FLOOR_MIN) * Math.min(1, Math.log10(hereWarPerYear / WAR_DEATHS) / Math.log10(WAR_FLOOR_TOP / WAR_DEATHS));
+    // News blackout (Sahel): UCDP's window is recent (stale windows are
+    // dropped), so the war is still on record; keep a reduced floor.
+    if (attacks.length === 0) {
+      floor *= BLACKOUT_FLOOR;
+      floorWhy = `UCDP war: ≈ ${Math.round(hereWarPerYear).toLocaleString('en')} state-based deaths/yr in the country (${rv!.from} – ${rv!.to}), no direct-attack report this week → at least ${Math.round(floor)}`;
+      floorMsg = { k: 'floorWarQuiet', v: { deaths: Math.round(hereWarPerYear), from: rv!.from, to: rv!.to, floor: Math.round(floor) } };
+    } else {
+      floorWhy = `UCDP war: ≈ ${Math.round(hereWarPerYear).toLocaleString('en')} state-based deaths/yr (${rv!.from} – ${rv!.to}) and ${attacks.length} direct-attack ${attacks.length === 1 ? 'report' : 'reports'} this week → at least ${Math.round(floor)}`;
+      floorMsg = { k: 'floorWar', v: { deaths: Math.round(hereWarPerYear), from: rv!.from, to: rv!.to, attacks: attacks.length, floor: Math.round(floor) } };
+    }
   } else if (attacks.length > 0 && locatedPerYear >= ACTIVE_DEATHS) {
     floor = ACTIVE_FLOOR;
     floorWhy = `UCDP active conflict: ≈ ${Math.round(locatedPerYear).toLocaleString('en')} deaths/yr in the country and a direct attack this week → at least ${floor}`;
@@ -617,17 +667,15 @@ function scoreCountry(
     key: 'floor',
     value: floor ? Math.round(floor) : 0,
     points: 0,
-    reading: floor ? (statePerYear >= WAR_DEATHS ? 'ucdp war' : 'ucdp active') : 'quiet',
+    reading: floor ? (hereWarPerYear >= WAR_DEATHS ? 'ucdp war' : 'ucdp active') : 'quiet',
     detail: floor
       ? pts.floor > 0
         ? `${floorWhy}; lifts the score by the difference`
         : `${floorWhy}; already reached without it`
-      : attacks.length === 0 && statePerYear >= WAR_DEATHS
-        ? 'UCDP shows war-level violence, but no direct-attack report this week: no floor'
-        : 'No UCDP war floor',
+      : 'No UCDP war floor',
     lines: floorMsg
       ? [floorMsg] // floorLift / floorReached added once the points are known
-      : [{ k: attacks.length === 0 && statePerYear >= WAR_DEATHS ? 'floorNoAttack' : 'floorNone' }],
+      : [{ k: 'floorNone' }],
     evidence: [],
   });
   const conflictCh = channels.find((x) => x.key === 'conflict')!;

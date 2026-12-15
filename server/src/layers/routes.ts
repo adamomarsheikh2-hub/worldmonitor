@@ -1,15 +1,13 @@
 // Live map layers + cyber.
-//   GET /api/layers/aircraft      military aircraft (adsb.lol)
-//   GET /api/layers/flights       all flights (OpenSky, ~15 min old)
-//   GET /api/layers/ships         AIS ships (Baltic keyless; global with AISSTREAM_API_KEY)
+//   GET /api/layers/aircraft      military aircraft (adsb.lol + adsb.fi)
+//   GET /api/layers/ships         AIS ships: military worldwide + all ships in conflict zones (zones.ts)
 //   GET /api/layers/chokepoints   maritime chokepoints with live risk
 //   GET /api/layers/cyber         ransomware victims per country (30 days)
 //   GET /api/cyber                KEV + recent victims + top gangs
 //   GET /api/cyber/country/:iso3  victims + cyber news for one country
 import express, { type Request, type Response } from 'express';
 import { aircraft, startAircraft } from './aircraft';
-import { flights, startFlights } from './flights';
-import { shipsLayer, shipsNear, startShips } from './ships';
+import { shipsDemand, shipsLayer, shipsNear, startShips } from './ships';
 import { chokepoints } from './chokepoints';
 import { cyberByCountry, cyberCountry, cyberOverview, startCyber } from './cyber';
 import { BY_ISO3 } from '../world/countryIndex';
@@ -18,7 +16,9 @@ export const layersRouter = express.Router();
 
 export function startLayers(): void {
   startAircraft();
-  startFlights();
+  // The commercial "All flights" layer was dropped on 2026-12-15 (the user wants
+  // military aircraft only). flights.ts is kept but not started, so the adsb.fi
+  // circle tiling and OpenSky polling no longer run; adsb.fi /v2/mil still does.
   startShips();
   startCyber();
 }
@@ -28,10 +28,8 @@ const short = (res: Response, seconds: number) => res.set('Cache-Control', `publ
 layersRouter.get('/layers/aircraft', (_req: Request, res: Response) => {
   short(res, 30).json(aircraft());
 });
-layersRouter.get('/layers/flights', (_req: Request, res: Response) => {
-  short(res, 120).json(flights());
-});
 layersRouter.get('/layers/ships', (_req: Request, res: Response) => {
+  shipsDemand();
   short(res, 60).json(shipsLayer());
 });
 layersRouter.get('/layers/chokepoints', (_req: Request, res: Response) => {

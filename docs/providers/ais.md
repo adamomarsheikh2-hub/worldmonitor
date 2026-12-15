@@ -1,6 +1,36 @@
 # AIS (ship positions) providers
 
-Researched 2026-12-14. Code: `server/src/layers/ships.ts`, `server/src/layers/openwaters.ts`.
+Researched 2026-12-14. Code: `server/src/layers/ships.ts`, `server/src/layers/openwaters.ts`,
+`server/src/layers/zones.ts`.
+
+## What the ships layer shows (since 2026-12-15)
+
+The user does not want every merchant ship as a dot. `/api/layers/ships` now returns only:
+
+1. **Military and government vessels worldwide.**
+   - AIS ship type **35** ("military operations") is always shown.
+   - A name containing the word **WARSHIP** is also counted as military. Some navies broadcast type 0 or
+     90 with names like "WARSHIP 90" (a US ship off San Diego, 2026-12-15). One REST name search,
+     `q=WARSHIP`, runs each area pass. Search answers at most 50 vessels and has no paging. When an answer is full, the
+     pass asks once more for each "WARSHIP 0" … "WARSHIP 9". On 2026-12-15 there was 1 match heard in the last
+     30 min and 5 in 24 h, far from the cap. "NAVY" is **not** used because it matches yachts such as "NAVY ROSE".
+   - AIS type **55** ("law enforcement": coast guards, water police) is shown worldwide when the vessel is at
+     least **30 m** long. Shorter ones are mostly harbour police and RIBs.
+   - Type **51** (search and rescue) is **not** shown. On 2026-12-15 it was ~490 vessels, almost all lifeboats
+     and fireboats.
+   - Open Waters has no other navy marker. The tile fields are `type`, `flag` (from the MMSI), `length`,
+     `class` and others; there is no owner or operator field.
+2. **Every vessel inside a conflict or war-risk zone.** The list is in `server/src/layers/zones.ts`, the one
+   place to edit it:
+   - Persian Gulf and Hormuz, Red Sea and Gulf of Aden, Black Sea and Sea of Azov, Eastern Mediterranean
+     (Israel, Gaza, Lebanon, Syria), Taiwan Strait: always shown.
+   - Gulf of Guinea, off Libya, off Venezuela: shown only while the zone's live risk is at least 40
+     ("Elevated").
+   - A zone's risk is the highest threat score among its countries and those of its linked chokepoints,
+     computed the same way as the chokepoints' risk. The panel lists each zone with its ship count.
+
+Everything else is still fetched where needed (the chokepoint boxes feed `shipsNear()` traffic counts)
+but is filtered out in `shipsLayer()`.
 
 **Why this doc exists:** aisstream.io's documentation says the service "will be deprecated and shut
 down on December 31, 2026 (UTC)". It has also stopped issuing new keys. The ships layer and the
@@ -11,7 +41,7 @@ chokepoint traffic counts (`shipsNear()`) needed a replacement.
 | Provider | Role | Key | Coverage |
 |---|---|---|---|
 | Fintraffic Digitraffic marine AIS | Baltic, always on | none | Finnish waters / northern Baltic, live |
-| **Open Waters AIS** | **Primary for the 12 chokepoints** | none (`OPENWATERS_AIS_TOKEN` optional) | Worldwide terrestrial via AISHub (~1–5 min behind), plus Norway and Finland live and volunteer receivers |
+| **Open Waters AIS** | **Primary: 12 chokepoint boxes and the zone boxes (REST), plus a worldwide pass over its vessel tiles filtered to types 35 and 55** | none (`OPENWATERS_AIS_TOKEN` optional) | Worldwide terrestrial via AISHub (~1–5 min behind), plus Norway and Finland live and volunteer receivers |
 | aisstream.io | Optional, until 2026-12-31 | `AISSTREAM_API_KEY` | Global live, ends 2026-12-31. Code no longer starts it from 2027-01-01 UTC. |
 
 ### Open Waters AIS (chosen replacement)
@@ -101,6 +131,69 @@ chokepoint traffic counts (`shipsNear()`) needed a replacement.
 
 Only satellite AIS (paid: Kpler/Spire, VesselFinder satellite credits) would cover Bab el-Mandeb and
 Kerch. Ships there also often switch AIS off.
+
+### Worldwide pass over Open Waters vessel tiles (added 2026-12-15, filtered later that day)
+
+**Current setup:** the tiles take the same `type` filter as `/v1/vessels`. The pass asks for
+`?type=35,55`, starting from the 64 z3 tiles and splitting a tile into four when it holds 40 or more
+vessels, down to z8. Measured 2026-12-15: 172 tiles, 0.4 MB and 417 vessels heard in the last 30 min
+per pass, in 53 s, instead of about 1,450 tiles, 25 MB and 7–8 min. The schedule is unchanged: every 5 min while the layer is watched,
+otherwise every 30 min. The history below describes the unfiltered pass it replaced.
+
+Why: the ships layer showed only the 12 chokepoint boxes plus the Baltic, about 14,100 ships on the live
+site. A comparable dashboard (axonia.us) says its ships come from "AISStream.io — ~30–40k vessels tracked
+at any time worldwide". That feed ends on 2026-12-31. Open Waters' `/v1/stats` reported about 49,400
+active vessels on 2026-12-15, so its data covers the gap.
+
+- **Endpoint:** `GET https://ais.openwaters.io/v1/vessels/tiles/{z}/{x}/{y}`, Mapbox Vector Tiles. The
+  layer is `vessels` with fields `mmsi`, `kind`, `name`, `type`, `cog`, `sog`, `heading`, `hdg`, `age_s`, `source`
+  and others; see `/v1/vessels/tiles.json`. It is decoded by `server/src/layers/mvt.ts`; there is no
+  new dependency.
+- **Heading fields:** `heading` is the true heading and is only present when the ship sends one. `hdg` is
+  `heading`, or else course over ground, even for a stopped ship. On tile 6/32/21 (2026-12-15), 410 of 816
+  vessels had both, always equal, and 241 had only `hdg`, always equal to `cog`. We read `heading`; the
+  map falls back to course over ground only while the ship moves at 0.5 kn or more.
+- **Limits:** vessel tiles have their own budget of **600 requests/min per address**, separate from the
+  120/min HTTP limit and the 20/min area-query limit. The chokepoint REST queries are unaffected. Tiles
+  are rebuilt at most every 10 s (`Cache-Control: max-age=10`), and the API docs show map clients
+  reloading them on a timer.
+- **Thinning:** low-zoom tiles are thinned where ships are dense. For example, the z6 tile over the
+  Channel and the Low Countries held 654 vessels, while a REST query of the same area returned 6,213.
+  The pass starts with the 64 z3 tiles. Any tile with ≥ 200 vessels is replaced by its four children,
+  down to z11.
+- **Measured on 2026-12-15 from home:**
+
+  | Split / max zoom | Tiles | Data | Vessels heard ≤ 30 min | Time at 4 req/s |
+  |---|---:|---:|---:|---:|
+  | 300 / z10 | 588 | 13.5 MB | 25,098 | 189 s |
+  | **200 / z11 (used)** | 1,444 | 24.6 MB | 33,466 | 461 s |
+
+  With fixes up to 1 h: 34,304. Up to 6 h: 36,767. Including stationary vessels last heard up to 7 days
+  ago: 56,432. We keep fixes up to 30 min old, the same rule as `max_age=30m` on the area queries.
+- **Our load:**
+  - One tile every 250 ms, at most 240 per minute (40% of the cap). A pass takes about 6–8 min.
+  - While someone has requested `/api/layers/ships` in the last 15 min, a new pass starts every 5 min,
+    or as soon as the previous one ends.
+  - Otherwise it runs every 30 min. That is about 48 passes, ~1.2 GB and ~70,000 tiles per day.
+  - On 429 the pass stops and waits Retry-After (at least 60 s).
+- **Merge:** by MMSI with the chokepoint REST results, Digitraffic and aisstream. The fresher fix wins.
+  A ship is dropped when no source has sent it for 45 min, or when its fix is over 75 min old.
+- **Terms:** the same as the REST API, including the per-upstream attribution above. The volunteer
+  database's ODbL notice ("Contains information from the Open Waters AIS volunteer database") is now in
+  the layer's source line. Free use is non-commercial only; see Usage terms above.
+- **Coverage limits:** terrestrial AIS only, so coasts and busy seas. There are no ships on the open
+  ocean, in the Red Sea or Bab el-Mandeb, or at Kerch.
+
+### Third search for national live feeds (2026-12-15)
+
+| Source | Coverage | Key | Verdict |
+|---|---|---|---|
+| Kystverket open AIS, TCP NMEA `153.44.253.27:5631` | Norway | none (NLOD 2.0) | Not added. Raw NMEA needs an AIVDM decoder and a permanent TCP connection. Open Waters already relays it: `barentswatch` was 3,811 vessels on 2026-12-15, live with a 2 s p99 delay. |
+| BarentsWatch AIS API | Norway | free OAuth client registration | Not added. Needs registration, and Open Waters already relays it. |
+| Danish Maritime Authority (`web.ais.dk`) | Denmark | none | Daily historical CSV files only, no live API. Rejected. |
+| Digitraffic (Finland) | Baltic | none | Already used. |
+| AISHub | Worldwide | receiver required | Already reaches us through Open Waters. |
+| US, Canadian and German coast guard feeds | National | government users only | No public live feed. |
 
 ### Fintraffic Digitraffic (unchanged)
 

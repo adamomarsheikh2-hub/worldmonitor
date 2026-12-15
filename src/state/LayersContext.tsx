@@ -6,7 +6,6 @@ import { getLayer, type LayerData, type LayerKey } from '../services/layers';
 const LS = 'wmLayers';
 const POLL: Record<LayerKey, number> = {
   aircraft: 60_000,
-  flights: 5 * 60_000,
   ships: 2 * 60_000,
   chokepoints: 5 * 60_000,
   cyber: 10 * 60_000,
@@ -27,9 +26,10 @@ interface LayersValue {
 const Ctx = createContext<LayersValue | null>(null);
 
 function readOn(): Record<LayerKey, boolean> {
-  const base = { aircraft: false, flights: false, ships: false, chokepoints: true, cyber: false };
+  const base = { aircraft: false, ships: false, chokepoints: true, cyber: false };
   try {
-    // Take only known keys with boolean values; anything else in storage is ignored.
+    // Take only known keys with boolean values; anything else in storage (such
+    // as 'flights' from before that layer was dropped) is ignored.
     const v: unknown = JSON.parse(localStorage.getItem(LS) || '{}');
     if (!v || typeof v !== 'object') return base;
     const out = { ...base };

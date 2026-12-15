@@ -31,6 +31,28 @@ const SOLID_FROM = 1.3;
 const FOCUS_MAX_K = 5;
 const SOLID_TO = 2.6;
 
+// Momentum after a fling (all speeds in degrees per second at zoom 1; divided by zoom).
+/** Velocity is averaged over the moves in this last stretch of the drag. */
+const FLING_WINDOW_MS = 100;
+/** No coast when the pointer rested this long before release. */
+const FLING_REST_MS = 50;
+/** Slowest fling that coasts, and the speed at which a coast ends. */
+const FLING_MIN = 12;
+const COAST_STOP = 2;
+/** Fastest a coast may start. */
+const FLING_MAX = 480;
+/** Coast speed halves every this many seconds (frame-rate independent). */
+const COAST_HALF_LIFE = 0.3;
+/** Idle auto-spin, degrees of longitude per second. */
+const SPIN_DEG_PER_S = 2.7;
+const reducedMotion = () => {
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+};
+
 // d3 selections are loosely typed here to keep the port readable.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 interface GlobeInstance {
@@ -52,6 +74,12 @@ interface GlobeInstance {
   hover: string | null;
   lastInteract: number;
   fly: d3.Timer | null;
+  /** Coasting velocity after a fling, [lon, lat] degrees per second; null when not coasting. */
+  coast: [number, number] | null;
+  /** Recent drag moves (performance.now() time and rotation change) for the fling velocity. */
+  moves: { t: number; lon: number; lat: number }[];
+  /** A press that only stopped a coast must not also click a country (or a layer point). */
+  noClickUntil: number;
   render: () => void;
 }
 
@@ -326,7 +354,7 @@ export function Globe() {
         .on('mouseenter', (_ev: any, d: any) => enter(d))
         .on('mouseleave', () => leave())
         .on('click', (_ev: any, d: any) => {
-          if (inst.current?.dragged) return;
+          if (inst.current?.dragged || (inst.current && Date.now() < inst.current.noClickUntil)) return;
           const iso = isoOf(d);
           if (iso) openPanelRef.current(iso);
           else selectRef.current(d.properties.name);
@@ -369,6 +397,11 @@ export function Globe() {
           // Programmatic zooms (focusing a country) have no source event and
           // must not cancel the rotation that runs alongside them.
           if (!ev.sourceEvent) return;
+          // Any press, wheel or pinch stops a coast; a press that stopped one is
+          // not also a click on whatever country is under the pointer.
+          if (gi.coast && ev.sourceEvent.type !== 'wheel') gi.noClickUntil = Number.POSITIVE_INFINITY;
+          gi.coast = null;
+          gi.moves = [];
           gi.dragging = true;
           gi.dragged = false;
           // Clear it too: the auto-spin waits while gi.fly is set, so a stopped
@@ -389,6 +422,9 @@ export function Globe() {
             if (Math.abs(dx) + Math.abs(dy) > 2) gi.dragged = true;
             const s = 90 / (gi.baseR * gi.k);
             gi.rotation = [gi.rotation[0] + dx * s, Math.max(-85, Math.min(85, gi.rotation[1] - dy * s))];
+            const now = performance.now();
+            gi.moves.push({ t: now, lon: dx * s, lat: -dy * s });
+            while (gi.moves.length > 2 && now - gi.moves[0].t > FLING_WINDOW_MS * 2) gi.moves.shift();
           }
           gi.k = t.k;
           prev = t;
@@ -401,10 +437,42 @@ export function Globe() {
           if (!gi) return;
           gi.dragging = false;
           gi.lastInteract = Date.now();
+          // The click (if any) follows this mouseup / touchend right away.
+          if (gi.noClickUntil === Number.POSITIVE_INFINITY) gi.noClickUntil = Date.now() + 400;
+          gi.coast = flingVelocity(gi);
+          gi.moves = [];
           setTimeout(() => {
             if (inst.current) inst.current.dragged = false;
           }, 60);
         });
+
+      // Average drag velocity over the last FLING_WINDOW_MS (by time, not by
+      // event count), or null when the release should not coast.
+      const flingVelocity = (gi: GlobeInstance): [number, number] | null => {
+        if (reducedMotion() || !gi.dragged) return null;
+        const now = performance.now();
+        const ms = gi.moves;
+        if (ms.length < 2 || now - ms[ms.length - 1].t > FLING_REST_MS) return null;
+        const from = now - FLING_WINDOW_MS;
+        let i = ms.length - 1;
+        while (i > 0 && ms[i - 1].t >= from) i--;
+        // Each move's change happened since the move before it (a gap after a
+        // pause counts as at most 50 ms, so a flick from rest isn't diluted).
+        const t0 = i > 0 ? Math.max(ms[i - 1].t, ms[i].t - 50) : ms[0].t - 16;
+        const span = Math.max(16, ms[ms.length - 1].t - t0) / 1000;
+        let lon = 0;
+        let lat = 0;
+        for (let j = i; j < ms.length; j++) {
+          lon += ms[j].lon;
+          lat += ms[j].lat;
+        }
+        let v: [number, number] = [lon / span, lat / span];
+        const speed = Math.hypot(v[0], v[1]);
+        if (speed < FLING_MIN / gi.k) return null;
+        const max = FLING_MAX / gi.k;
+        if (speed > max) v = [(v[0] * max) / speed, (v[1] * max) / speed];
+        return v;
+      };
 
       inst.current = {
         svg,
@@ -425,6 +493,9 @@ export function Globe() {
         hover: null,
         lastInteract: 0,
         fly: null,
+        coast: null,
+        moves: [],
+        noClickUntil: 0,
         render: renderGlobe,
       };
 
@@ -440,13 +511,44 @@ export function Globe() {
         .on('mousedown.cur', () => svg.style('cursor', 'grabbing'))
         .on('mouseup.cur', () => svg.style('cursor', 'grab'));
 
-      // Gentle auto-spin only when idle and zoomed out.
+      // Coasting after a fling, then a gentle auto-spin when idle and zoomed out.
+      // Both advance by elapsed time, so 60 Hz and 144 Hz screens move alike.
+      let lastTick = performance.now();
       const timer = d3.timer(() => {
+        const now = performance.now();
+        // Capped so a background tab or a long frame doesn't jump the globe.
+        const dt = Math.min(0.1, (now - lastTick) / 1000);
+        lastTick = now;
         const g2 = inst.current;
         if (!g2) return;
+        if (g2.coast) {
+          if (g2.dragging || g2.fly) {
+            g2.coast = null;
+            return;
+          }
+          const v = g2.coast;
+          let lat = g2.rotation[1] + v[1] * dt;
+          // Tilt stops at the cap instead of bouncing; longitude keeps going.
+          if (lat > 85 || lat < -85) {
+            lat = Math.max(-85, Math.min(85, lat));
+            v[1] = 0;
+          }
+          g2.rotation = [g2.rotation[0] + v[0] * dt, lat];
+          const decay = Math.pow(0.5, dt / COAST_HALF_LIFE);
+          v[0] *= decay;
+          v[1] *= decay;
+          if (Math.hypot(v[0], v[1]) < COAST_STOP / g2.k) {
+            g2.coast = null;
+            // The idle wait before auto-spin counts from when the globe comes to rest.
+            g2.lastInteract = Date.now();
+          }
+          renderGlobe();
+          return;
+        }
         if (g2.dragging || g2.hover || g2.fly || panelRef.current) return;
         if (g2.k > 1.15 || Date.now() - g2.lastInteract < 8000) return;
-        g2.rotation[0] += 0.045;
+        if (reducedMotion()) return;
+        g2.rotation[0] += SPIN_DEG_PER_S * dt;
         renderGlobe();
       });
       inst.current.timer = timer;
@@ -463,6 +565,13 @@ export function Globe() {
       const onPointClick = (ev: MouseEvent) => {
         const gi = inst.current;
         if (!gi || gi.dragged) return;
+        // A press that only stopped a coast: swallow the click so nothing opens.
+        if (Date.now() < gi.noClickUntil) {
+          gi.noClickUntil = 0;
+          ev.stopPropagation();
+          ev.preventDefault();
+          return;
+        }
         const L = layersRef.current;
         if (!Object.values(L.on).some(Boolean)) return;
         const [x, y] = d3.pointer(ev, host);
@@ -590,6 +699,7 @@ export function Globe() {
   // globe arrives late, and must not fly again on every /api/world poll.
   const focused = useRef<string | null>(null);
   const flyTo = (g: GlobeInstance, to: [number, number], k: number, ms: number) => {
+    g.coast = null;
     g.fly?.stop();
     g.svg.interrupt();
     g.svg.transition().duration(ms).ease(d3.easeCubicInOut).call(g.zoom.scaleTo as any, k);

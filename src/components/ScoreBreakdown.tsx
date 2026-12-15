@@ -193,7 +193,7 @@ export function ScoreBreakdown({ t }: { t: Threat & { breakdown: ThreatBreakdown
                 {floorCh.points > 0 ? tr('sc.floorLifted', { pts: num(floorCh.points, 0) }) : tr('sc.floorReached')}
               </span>
             </div>
-            <div className="sb-line">{render(floorCh.lines?.filter((m) => m.k === 'floorWar' || m.k === 'floorActive'), floorCh.detail.replace(/;.*$/, ''), 'floor')}</div>
+            <div className="sb-line">{render(floorCh.lines?.filter((m) => m.k === 'floorWar' || m.k === 'floorWarQuiet' || m.k === 'floorActive'), floorCh.detail.replace(/;.*$/, ''), 'floor')}</div>
           </div>
         </div>
       )}

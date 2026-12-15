@@ -11,6 +11,7 @@ import { BriefCard } from './BriefCard';
 import { CyberRail } from './CyberRail';
 
 const SIGNALS_SHOWN = 18;
+const LS_MIN = 'wmRailMin';
 
 export function RightRail({ drawerOpen = false }: { drawerOpen?: boolean } = {}) {
   const { query, region, filters, openNews, openPanel } = useApp();
@@ -18,6 +19,24 @@ export function RightRail({ drawerOpen = false }: { drawerOpen?: boolean } = {})
   const { threat, byIso3, isoForName } = useWorld();
   const { t, ago, cname } = useLang();
   const [signals, setSignals] = useState<(Headline & { iso3: string })[]>([]);
+  // Minimized to its header on wide screens (remembered). The narrow-screen
+  // drawer has its own open/close button and ignores this.
+  const [min, setMin] = useState(() => {
+    try {
+      return localStorage.getItem(LS_MIN) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleMin = () =>
+    setMin((m) => {
+      try {
+        localStorage.setItem(LS_MIN, m ? '0' : '1');
+      } catch {
+        /* ignore */
+      }
+      return !m;
+    });
   // Signal Lens filters this list: bring it into view when a filter changes.
   const businessRef = useRef<HTMLDivElement>(null);
   const lensOn = Object.values(filters).some(Boolean);
@@ -75,8 +94,18 @@ export function RightRail({ drawerOpen = false }: { drawerOpen?: boolean } = {})
   }, [signals, query, byIso3]);
 
   return (
-    <aside className="rail glass">
-      <div className="railscroll">
+    <aside className={`rail glass ${min ? 'rail-min' : ''}`}>
+      <button
+        className="lyr-hd rail-hd"
+        onClick={toggleMin}
+        aria-expanded={!min}
+        aria-controls="rail-body"
+        title={min ? t('rail.expand') : t('rail.minimize')}
+      >
+        <span>{t('rail.show')}</span>
+        <span className="lyr-caret">{min ? '▸' : '▾'}</span>
+      </button>
+      <div className="railscroll" id="rail-body">
         <div className="rsec">
           <div className="rhd">
             <div className="rhl">{t('rail.brief')}</div>

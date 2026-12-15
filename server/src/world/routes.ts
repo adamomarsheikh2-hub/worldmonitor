@@ -14,6 +14,8 @@ import { telegramStatus } from './telegram';
 import { getCountryBrief, getWorldBrief, type Lang } from './briefs';
 import { answer, rateLimited, type ChatTurn } from './chat';
 import { llmEnabled } from '../providers/llm';
+import { getChanges, getChangesSummary } from './changes';
+import { getBreaking } from './breaking';
 
 const require = createRequire(import.meta.url);
 
@@ -35,6 +37,31 @@ worldRouter.get('/world', (_req: Request, res: Response) => {
 
 worldRouter.get('/world/hotspots', (_req: Request, res: Response) => {
   res.json({ items: latestFlagged(40) });
+});
+
+// "What changed today": deterministic digest vs about 24 h ago, plus an optional
+// AI-generated summary written only from the digest items (world/changes.ts).
+worldRouter.get('/world/changes', async (req: Request, res: Response) => {
+  try {
+    const digest = await getChanges();
+    const lang = req.query.lang === 'de' ? 'de' : 'en';
+    const { summary, generating } = await getChangesSummary(digest, lang);
+    res.json({ ...digest, ai: { enabled: llmEnabled(), summary, generating } });
+  } catch (err) {
+    console.error('[changes] digest failed', (err as Error).message);
+    res.status(500).json({ error: 'digest failed' });
+  }
+});
+
+// "Breaking": the most important stories of the last hours, one per incident,
+// straight from ingested news with each item's own publisher, link and time (world/breaking.ts).
+worldRouter.get('/world/breaking', async (_req: Request, res: Response) => {
+  try {
+    res.json(await getBreaking());
+  } catch (err) {
+    console.error('[breaking] selection failed', (err as Error).message);
+    res.status(500).json({ error: 'breaking failed' });
+  }
 });
 
 const settle = async <T>(p: Promise<T>): Promise<T | null> => {

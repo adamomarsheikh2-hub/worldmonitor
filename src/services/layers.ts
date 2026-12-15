@@ -1,11 +1,23 @@
 // Client for live map layers + cyber.
-export type LayerKey = 'aircraft' | 'flights' | 'ships' | 'chokepoints' | 'cyber';
+// (The commercial 'flights' layer was dropped on 2026-12-15; military aircraft only.)
+export type LayerKey = 'aircraft' | 'ships' | 'chokepoints' | 'cyber';
 
 // Heading/course/speed are null when the source doesn't report them.
 export type AircraftRow = [string, number, number, number | null, number | null, number | null, string, string, string];
-export type FlightRow = [number, number, number | null, number | null, string, string];
-export type ShipKind = 'cargo' | 'tanker' | 'passenger' | 'military' | 'fishing' | 'other';
-export type ShipRow = [number, number, number, number | null, number | null, string, ShipKind, string];
+export type ShipKind = 'cargo' | 'tanker' | 'passenger' | 'military' | 'lawenf' | 'fishing' | 'other';
+// mmsi, lat, lon, course, speed (kn), name, kind, destination, true heading, flag ISO3 ('' unknown).
+export type ShipRow = [number, number, number, number | null, number | null, string, ShipKind, string, number | null, string];
+
+/** A conflict / war-risk sea zone where every vessel is shown (server/src/layers/zones.ts). */
+export interface ShipZone {
+  id: string;
+  name: string;
+  nameDe: string;
+  risk: number | null;
+  always: boolean;
+  active: boolean;
+  ships: number;
+}
 
 export interface ChokepointItem {
   id: string;
@@ -30,8 +42,13 @@ export interface CyberPoint {
 
 export interface LayerData {
   aircraft: { items: AircraftRow[]; updatedAt: number | null };
-  flights: { items: FlightRow[]; updatedAt: number | null; error?: string | null };
-  ships: { items: ShipRow[]; updatedAt: number | null; global?: boolean };
+  ships: {
+    items: ShipRow[];
+    updatedAt: number | null;
+    global?: boolean;
+    zones?: ShipZone[];
+    counts?: { tracked: number; shown: number; military: number; lawenf: number };
+  };
   chokepoints: { items: ChokepointItem[] };
   cyber: { items: CyberPoint[]; updatedAt: number | null };
 }
@@ -82,17 +99,22 @@ export async function getCyberCountry(iso3: string): Promise<CyberCountry> {
 
 export const LAYER_COLORS: Record<LayerKey, string> = {
   aircraft: '#f0b429',
-  flights: '#7fb7ff',
   ships: '#4fc3a1',
   chokepoints: '#ff7a59',
   cyber: '#b07cff',
 };
 
+// Military stands out; coast guard, tanker and cargo each have a colour;
+// passenger, fishing and unknown share the neutral "other" grey.
 export const SHIP_COLORS: Record<ShipKind, string> = {
+  military: '#ff5a5f',
+  lawenf: '#5aa9ff',
+  tanker: '#f0a04b',
   cargo: '#4fc3a1',
-  tanker: '#e08a4a',
-  passenger: '#7aa7e0',
-  military: '#e05d5d',
-  fishing: '#b5c27a',
-  other: '#9aa3b2',
+  passenger: '#b8c0cc',
+  fishing: '#b8c0cc',
+  other: '#b8c0cc',
 };
+
+/** Legend rows for the ships layer, in drawing-priority order. */
+export const SHIP_LEGEND: ShipKind[] = ['military', 'lawenf', 'tanker', 'cargo', 'other'];

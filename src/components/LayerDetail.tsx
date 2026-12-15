@@ -21,10 +21,6 @@ export function overlayLabel(p: Picked, data: Partial<LayerData>, lang: string):
       const a = findPicked(p, data);
       return a ? `✈ ${a[6] || a[8] || a[0]} · ${a[7] || '?'}${a[4] != null ? ` · ${alt(a[4], lang)}` : ''}` : '';
     }
-    case 'flights': {
-      const f = findPicked(p, data);
-      return f ? `✈ ${f[4] || '—'} · ${f[5]}` : '';
-    }
     case 'ships': {
       const s = findPicked(p, data);
       return s ? `⛴ ${s[5] || s[0]}${s[4] == null ? '' : ` · ${s[4]} kn`}` : '';
@@ -53,7 +49,7 @@ export function LayerDetail() {
   const { picked, pick, data } = useLayers();
   const { openPanel } = useApp();
   const { byIso3 } = useWorld();
-  const { t, lang, cname, ago } = useLang();
+  const { t, lang, cname } = useLang();
   useEscape(!!picked, ESC_LAYER.layer, () => pick(null));
   if (!picked) return null;
 
@@ -99,18 +95,6 @@ export function LayerDetail() {
         <p className="ld-note">{t('ld.aircraftNote')}</p>
       </>
     );
-  } else if (picked.layer === 'flights') {
-    const f = findPicked(picked, data);
-    if (!f) return lost(picked.id);
-    title = f[4] || '—';
-    body = (
-      <>
-        <Row k={t('ld.origin')} v={f[5] || '—'} />
-        <Row k={t('ld.alt')} v={f[3] == null ? '—' : ft(f[3] * 3.281, lang)} />
-        <Row k={t('ld.heading')} v={f[2] == null ? '—' : `${f[2]}°`} />
-        {data.flights?.updatedAt && <Row k={t('ld.asOf')} v={ago(data.flights.updatedAt)} />}
-      </>
-    );
   } else if (picked.layer === 'ships') {
     const s = findPicked(picked, data);
     if (!s) return lost(`MMSI ${picked.id}`);
@@ -119,8 +103,19 @@ export function LayerDetail() {
     body = (
       <>
         <Row k={t('ld.kind')} v={t(`ship.${s[6]}` as StringKey)} />
+        {s[9] && (
+          <Row
+            k={t('ld.flag')}
+            v={
+              <>
+                <Flag iso3={s[9]} size={10} /> {cname(byIso3[s[9]], s[9])}
+              </>
+            }
+          />
+        )}
         <Row k={t('ld.speed')} v={s[4] == null ? '—' : `${s[4]} kn`} />
-        <Row k={t('ld.heading')} v={s[3] == null ? '—' : `${s[3]}°`} />
+        <Row k={t('ld.shipHeading')} v={s[8] == null ? '—' : `${s[8]}°`} />
+        <Row k={t('ld.course')} v={s[3] == null ? '—' : `${s[3]}°`} />
         <Row k={t('ld.dest')} v={s[7] || '—'} />
         <Row k="MMSI" v={s[0]} />
         <a className="ld-link" href={`https://www.marinetraffic.com/en/ais/details/ships/mmsi:${s[0]}`} target="_blank" rel="noreferrer">

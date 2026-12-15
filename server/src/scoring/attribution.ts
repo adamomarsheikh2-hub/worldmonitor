@@ -39,6 +39,10 @@ export function attribute(title: string, feedIso3?: string): string[] {
         // "killed in Saudi strike on …": a demonym before a military noun is the actor.
         !ACTOR_AFTER.test(title.slice(m.index + m.length, m.index + m.length + 32))),
   );
+  // "Attack on US base in Kuwait": the base's owner is not the place when the
+  // place is named too; the host country is.
+  const hosted = targets.filter((m) => !INSTALLATION_AFTER.test(title.slice(m.index + m.length, m.index + m.length + 32)));
+  if (hosted.length && hosted.length < targets.length) return [...new Set(hosted.map((m) => m.iso3))].slice(0, 2);
   if (targets.length) return [...new Set(targets.map((m) => m.iso3))].slice(0, 2);
 
   const isActor = (m: { index: number; length: number }) => ACTOR_AFTER.test(title.slice(m.index + m.length, m.index + m.length + 32));
@@ -55,6 +59,9 @@ export function attribute(title: string, feedIso3?: string): string[] {
   const notActors = mentions.filter((m) => !isActor(m)).map((m) => m.iso3);
   return [...new Set(notActors.length ? notActors : named)].slice(0, feedIso3 ? 2 : 3);
 }
+
+// A country's base, embassy or troops abroad ("US base", "American embassy").
+const INSTALLATION_AFTER = /^\s*(?:'s\s+|’s\s+)?(?:military\s+|air\s+|naval\s+|army\s+)?(?:base|bases|airbase|airbases|embassy|consulate|outpost|garrison|troops|forces|soldiers|personnel)(?![\p{L}])/iu;
 
 // A country named right before "coup" is where the coup happened.
 const COUP_AFTER = /^\s*(?:'s\s+|’s\s+)?(?:(?:failed|foiled|attempted|thwarted|military|army|alleged)\s+)?(?:coup|putsch)\b/i;

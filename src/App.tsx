@@ -9,6 +9,7 @@ import { Toast } from './components/Toast';
 import { CountryView } from './components/CountryView';
 import { NewsModal } from './components/NewsModal';
 import { MyListDrawer } from './components/MyListDrawer';
+import { ChangesDrawer } from './components/ChangesDigest';
 import { AlertTicker } from './components/AlertTicker';
 import { IntelligenceView } from './components/IntelligenceView';
 import { CountryPanel } from './components/CountryPanel';
@@ -20,22 +21,25 @@ import { LayerDetail } from './components/LayerDetail';
 import { useWorld } from './state/WorldContext';
 import { useLang } from './i18n';
 import { useEffect, useState } from 'react';
+import { useIdleFade } from './lib/useIdleFade';
 
 export function App() {
   const { theme, view, panelIso3, mode } = useApp();
   const { byIso3 } = useWorld();
   const { cname, t } = useLang();
-  const { alerts } = useData();
+  const { breaking } = useData();
   // Below 1180 px the rail doesn't fit beside the globe; it opens as a drawer.
   const [railOpen, setRailOpen] = useState(false);
   // A country panel replaces the drawer; it doesn't come back on close.
   useEffect(() => {
     if (panelIso3) setRailOpen(false);
   }, [panelIso3]);
+  // Idle for a while: everything but the globe and the news ticker fades out.
+  useIdleFade(!!panelIso3 || railOpen || view === 'country');
 
   return (
     <div
-      className={`app ${theme === 'navy' ? 'navy' : ''} ${alerts.length ? 'has-alerts' : ''} ${panelIso3 ? 'has-country' : ''} ${railOpen ? 'rail-open' : ''}`}
+      className={`app ${theme === 'navy' ? 'navy' : ''} ${breaking.length ? 'has-alerts' : ''} ${panelIso3 ? 'has-country' : ''} ${railOpen ? 'rail-open' : ''}`}
     >
       <div className="bgwash" />
 
@@ -70,6 +74,7 @@ export function App() {
 
       <NewsModal />
       <MyListDrawer />
+      <ChangesDrawer />
       <IntelligenceView />
       <LayerDetail />
       <StockDetail />

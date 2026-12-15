@@ -1,8 +1,9 @@
-// Draws live layers (flights, military aircraft, ships, chokepoints, cyber) on
-// a canvas over the SVG globe, using the globe's orthographic projection.
-// Points on the far side of the globe are skipped.
+// Draws live layers (military aircraft, ships, chokepoints, cyber) on a canvas
+// over the SVG globe, using the globe's orthographic projection. Points on the
+// far side of the globe are skipped. Ships and aircraft are small silhouettes
+// rotated to their heading; with no heading they are a plain round mark.
 import type * as d3 from 'd3';
-import { LAYER_COLORS, SHIP_COLORS, type LayerData, type LayerKey } from '../services/layers';
+import { LAYER_COLORS, SHIP_COLORS, SHIP_LEGEND, type LayerData, type LayerKey, type ShipKind, type ShipRow } from '../services/layers';
 import { THREAT_COLORS, type ThreatLevel } from '../services/world';
 import type { Picked } from '../state/LayersContext';
 
@@ -46,26 +47,85 @@ function projector(v: View) {
   };
 }
 
-function plane(ctx: CanvasRenderingContext2D, x: number, y: number, deg: number | null, s: number) {
-  // No heading reported: a plain dot rather than an icon pointing north.
-  if (deg == null) {
-    ctx.beginPath();
-    ctx.arc(x, y, Math.max(1.5, s * 0.35), 0, Math.PI * 2);
-    ctx.fill();
-    return;
+// Silhouettes in unit coordinates, nose / bow at (0, -1), y pointing down the screen.
+// Ship: top view of a hull with a pointed bow and square stern.
+export const HULL: [number, number][] = [
+  [0, -1],
+  [0.36, -0.35],
+  [0.36, 1],
+  [-0.36, 1],
+  [-0.36, -0.35],
+];
+// Aircraft: fuselage, swept wings and tailplane.
+export const PLANE: [number, number][] = [
+  [0, -1],
+  [0.11, -0.78],
+  [0.11, -0.22],
+  [0.95, 0.2],
+  [0.95, 0.34],
+  [0.11, 0.14],
+  [0.08, 0.62],
+  [0.38, 0.84],
+  [0.38, 0.96],
+  [0, 0.88],
+  [-0.38, 0.96],
+  [-0.38, 0.84],
+  [-0.08, 0.62],
+  [-0.11, 0.14],
+  [-0.95, 0.34],
+  [-0.95, 0.2],
+  [-0.11, -0.22],
+  [-0.11, -0.78],
+];
+
+/** Adds `shape`, scaled by `size` (half-length in px) and turned `ang` radians clockwise, at x, y. */
+function addShape(path: Path2D, shape: [number, number][], x: number, y: number, ang: number, size: number) {
+  const c = Math.cos(ang) * size;
+  const s = Math.sin(ang) * size;
+  for (let i = 0; i < shape.length; i++) {
+    const [px, py] = shape[i];
+    const sx = x + px * c - py * s;
+    const sy = y + px * s + py * c;
+    if (i === 0) path.moveTo(sx, sy);
+    else path.lineTo(sx, sy);
   }
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(deg * RAD);
-  ctx.beginPath();
-  ctx.moveTo(0, -s);
-  ctx.lineTo(s * 0.75, s * 0.8);
-  ctx.lineTo(0, s * 0.35);
-  ctx.lineTo(-s * 0.75, s * 0.8);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
+  path.closePath();
 }
+
+function addDot(path: Path2D, x: number, y: number, r: number) {
+  path.moveTo(x + r, y);
+  path.arc(x, y, r, 0, Math.PI * 2);
+}
+
+/**
+ * Screen angle (radians, clockwise from up) of a compass bearing at lon/lat.
+ * North is only straight up at the centre of the globe, so it is measured by
+ * projecting a point a little to the north.
+ */
+function screenBearing(p: ReturnType<typeof projector>, lon: number, lat: number, at: [number, number], deg: number): number {
+  const d = lat > 89 ? -0.05 : 0.05;
+  const q = p(lon, lat + d);
+  if (!q) return deg * RAD;
+  const north = Math.atan2(q[0] - at[0], at[1] - q[1]) + (d < 0 ? Math.PI : 0);
+  return north + deg * RAD;
+}
+
+// Icon half-lengths (px) grow with zoom but more slowly than the map, so a
+// world view stays uncluttered and a close view stays readable. hitTest uses
+// the same sizes, so the clickable area follows the drawn icon.
+const shipSize = (k: number) => Math.min(8, 3 * Math.pow(k, 0.4));
+const planeSize = (k: number) => Math.min(11, 5.5 * Math.pow(k, 0.4));
+const BIG_SHIP = 1.3; // military and coast-guard hulls are drawn larger
+
+/**
+ * Direction a ship points: true heading when sent, else course over ground
+ * while it is moving (≥ 0.5 kn). null = unknown, drawn as a round mark.
+ */
+export const shipDir = (s: ShipRow): number | null => s[8] ?? (s[3] != null && (s[4] ?? 0) >= 0.5 ? s[3] : null);
+
+// Drawing order: the categories later in SHIP_LEGEND are drawn first, so military is on top.
+const SHIP_ORDER: ShipKind[] = [...SHIP_LEGEND].reverse();
+const legendKind = (k: ShipKind): ShipKind => (SHIP_LEGEND.includes(k) ? k : 'other');
 
 export function drawOverlay(
   ctx: CanvasRenderingContext2D,
@@ -76,26 +136,31 @@ export function drawOverlay(
   lang: string,
 ) {
   const p = projector(v);
-  const zoomed = v.k >= 2;
-
-  if (on.flights && data.flights) {
-    ctx.fillStyle = LAYER_COLORS.flights;
-    ctx.globalAlpha = 0.5;
-    const s = zoomed ? 2 : 1.3;
-    for (const f of data.flights.items) {
-      const pt = p(f[1], f[0]);
-      if (pt) ctx.fillRect(pt[0] - s / 2, pt[1] - s / 2, s, s);
-    }
-    ctx.globalAlpha = 1;
-  }
 
   if (on.ships && data.ships) {
-    const s = zoomed ? 3 : 2;
+    // Thousands of ships: one path per category, filled and outlined once,
+    // instead of a style change and fill per ship.
+    const size = shipSize(v.k);
+    const paths = new Map<ShipKind, Path2D>();
     for (const sh of data.ships.items) {
       const pt = p(sh[2], sh[1]);
       if (!pt) continue;
-      ctx.fillStyle = SHIP_COLORS[sh[6]] ?? SHIP_COLORS.other;
-      ctx.fillRect(pt[0] - s / 2, pt[1] - s / 2, s, s);
+      const kind = legendKind(sh[6]);
+      let path = paths.get(kind);
+      if (!path) paths.set(kind, (path = new Path2D()));
+      const sz = kind === 'military' || kind === 'lawenf' ? size * BIG_SHIP : size;
+      const dir = shipDir(sh);
+      if (dir == null) addDot(path, pt[0], pt[1], sz * 0.42);
+      else addShape(path, HULL, pt[0], pt[1], screenBearing(p, sh[2], sh[1], pt, dir), sz);
+    }
+    ctx.lineWidth = 0.7;
+    ctx.strokeStyle = 'rgba(5,10,20,0.75)';
+    for (const kind of SHIP_ORDER) {
+      const path = paths.get(kind);
+      if (!path) continue;
+      ctx.fillStyle = SHIP_COLORS[kind];
+      ctx.fill(path);
+      ctx.stroke(path);
     }
   }
 
@@ -115,13 +180,20 @@ export function drawOverlay(
   }
 
   if (on.aircraft && data.aircraft) {
-    ctx.fillStyle = LAYER_COLORS.aircraft;
-    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-    const s = zoomed ? 6 : 4.5;
+    const size = planeSize(v.k);
+    const path = new Path2D();
     for (const a of data.aircraft.items) {
       const pt = p(a[2], a[1]);
-      if (pt) plane(ctx, pt[0], pt[1], a[3], s);
+      if (!pt) continue;
+      // No track reported: a round mark rather than a plane pointing north.
+      if (a[3] == null) addDot(path, pt[0], pt[1], size * 0.32);
+      else addShape(path, PLANE, pt[0], pt[1], screenBearing(p, a[2], a[1], pt, a[3]), size);
     }
+    ctx.fillStyle = LAYER_COLORS.aircraft;
+    ctx.strokeStyle = 'rgba(5,10,20,0.8)';
+    ctx.lineWidth = 0.8;
+    ctx.fill(path);
+    ctx.stroke(path);
   }
 
   if (on.chokepoints && data.chokepoints) {
@@ -166,11 +238,9 @@ export function drawOverlay(
 
 // A picked item is remembered by a stable key, not its position in the list:
 // each refresh reorders the rows, and an index would then point at another
-// aircraft or ship. Flights have no hex in the feed, so they fall back to
-// callsign, then position (a moved uncalled flight then reads as lost contact).
+// aircraft or ship.
 const ID: { [K in LayerKey]: (it: LayerData[K]['items'][number]) => string } = {
   aircraft: (a) => a[0],
-  flights: (f) => f[4]?.trim() || `${f[0]},${f[1]}`,
   ships: (s) => String(s[0]),
   chokepoints: (c) => c.id,
   cyber: (c) => c.iso3,
@@ -195,10 +265,6 @@ export function pickedLonLat(picked: Picked, data: Partial<LayerData>): [number,
     case 'aircraft': {
       const a = findPicked(picked, data);
       return a ? [a[2], a[1]] : null;
-    }
-    case 'flights': {
-      const f = findPicked(picked, data);
-      return f ? [f[1], f[0]] : null;
     }
     case 'ships': {
       const s = findPicked(picked, data);
@@ -242,8 +308,12 @@ export function hitTest(
   };
   let i: number;
   if (on.chokepoints && (i = near(data.chokepoints?.items, (c) => [c.lon, c.lat], 11)) >= 0) return pickOf('chokepoints', data.chokepoints!.items[i]);
-  if (on.aircraft && (i = near(data.aircraft?.items, (a) => [a[2], a[1]], 9)) >= 0) return pickOf('aircraft', data.aircraft!.items[i]);
-  if (on.ships && (i = near(data.ships?.items, (s) => [s[2], s[1]], 7)) >= 0) return pickOf('ships', data.ships!.items[i]);
+  // Hit radius = the largest drawn half-length plus a little slack, never below
+  // the old fixed radii (9 px aircraft, 7 px ships).
+  const planeHit = Math.max(9, planeSize(v.k) + 2);
+  const shipHit = Math.max(7, shipSize(v.k) * BIG_SHIP + 2);
+  if (on.aircraft && (i = near(data.aircraft?.items, (a) => [a[2], a[1]], planeHit)) >= 0) return pickOf('aircraft', data.aircraft!.items[i]);
+  if (on.ships && (i = near(data.ships?.items, (s) => [s[2], s[1]], shipHit)) >= 0) return pickOf('ships', data.ships!.items[i]);
   if (on.cyber && data.cyber) {
     const items = data.cyber.items;
     let best = -1;
@@ -260,6 +330,5 @@ export function hitTest(
     });
     if (best >= 0) return pickOf('cyber', items[best]);
   }
-  if (on.flights && (i = near(data.flights?.items, (f) => [f[1], f[0]], 5)) >= 0) return pickOf('flights', data.flights!.items[i]);
   return null;
 }

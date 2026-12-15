@@ -47,7 +47,7 @@ const NOT_VIOLENT = words([
   'lightning strike', 'strike a deal', 'strikes a deal', 'struck a deal', 'strike deal', 'kill switch',
   'killer app', 'box office', 'shot at the title', 'fired up', 'bombshell', 'photo bomb', 'think tank', 'think tanks',
   'market forces', 'salvation army', 'gas tank', 'fuel tank', 'water tank', 'septic tank', 'fish tank', 'tank top',
-  'shark tank', 'private jet', 'private jets', 'jet lag', 'jet stream', 'jet ski', 'rocket science', 'rocket scientist',
+  'bomb threat', 'bomb threats', 'bomb scare', 'bomb hoax', 'shark tank', 'private jet', 'private jets', 'jet lag', 'jet stream', 'jet ski', 'rocket science', 'rocket scientist',
 ]);
 
 // Negation / hypothetical / threat-only framing → information, not an event.
@@ -67,6 +67,8 @@ const NOT_EVENT = stems([
   'series finale', 'series premiere', 'season finale', 'season premiere', 'new season', 'box office',
   'anime', 'video game', 'documentary', 'podcast', 'opinion:', 'review:', 'quiz', 'crossword',
 ]);
+// Explainers and retrospective questions ("Why did the response to Cyclone Nargis fail?").
+const EXPLAINER = /^\s*(?:why|how)\s+(?:did|was|were|had)(?![\p{L}])|(?<![\p{L}])explainer(?![\p{L}])|(?<![\p{L}])explained(?:\s*:|$)/iu;
 // Culture words that also appear in real attack news ("missile hits museum",
 // "a series of strikes"): whole words only, and no veto with a strong conflict signal.
 const NOT_EVENT_SOFT = words([
@@ -95,8 +97,15 @@ const SPORT_STAT =
 const isSport = (t: string) => SPORT.test(t) || SPORT_TEAM.test(t) || SPORT_STAT.test(t);
 // Money and preparedness news about a hazard, not the hazard happening.
 const HAZARD_POLICY = stems([
-  'funding', 'funds for', 'fund ', 'grant ', 'grants ', 'insurance', 'investment', 'investor', 'appeal for', 'donat', 'pledge', 'vaccine',
+  'funding', 'funds for', 'fund ', 'funds ', 'grant ', 'grants ', 'insurance', 'investment', 'investor', 'appeal for', 'donat', 'pledge', 'vaccine',
   'vaccination', 'preparedness', 'financing', 'bond', 'research', 'study finds', 'report finds', 'awareness',
+]);
+// Court and police follow-up to an attack ("Extradition process for four
+// suspects in Pasto drone attack"): news about the case, not fighting.
+const JUDICIAL = stems([
+  'extradit', 'suspects', 'suspect in', 'sentenced', 'sentences ', 'convicted', 'convicts', 'indicted', 'indicts', 'charged with',
+  'charged over', 'charged in', 'prosecut', 'verdict', 'on trial', 'stand trial', 'goes on trial', 'jailed for', 'arraign', 'pleads guilty',
+  'inquiry', 'investigation into', 'probe into', 'commission of inquiry',
 ]);
 const DENIED = stems(['denies', 'denied', 'deny ', 'rejects claim', 'rejected claim', 'no evidence', 'false claim', 'fake ', 'hoax', 'debunk']);
 
@@ -130,6 +139,8 @@ const POLITICAL = stems([
   'vote', 'poll', 'market', 'stock', 'oil price', 'economy', 'budget', 'press', 'media', 'opposition', 'critics',
   'rival', 'campaign', 'court', 'ruling', 'lawsuit', 'workers', 'union', 'cyber', 'hacker', 'ransomware',
   'memo',
+  // Labour strikes: "Porter Airlines pilots issue 72-hour strike notice", "Air Canada flight attendants strike".
+  'strike notice', 'strike vote', 'walkout', 'wage', 'contract talks', 'flight attendants',
 ]);
 // Unambiguous on their own.
 const CONFLICT_STRONG = stems([
@@ -163,6 +174,42 @@ const HAZARD = stems([
 ]);
 // Natural hazards also "strike" and "hit": never read as an armed attack.
 const NATURAL = stems(['earthquake', 'quake', 'tremor', 'tsunami', 'cyclone', 'hurricane', 'typhoon', 'storm', 'tornado', 'flood', 'wildfire', 'bushfire', 'volcan', 'eruption', 'drought', 'heatwave', 'heat wave', 'landslide', 'avalanche', 'blizzard', 'lightning']);
+// Weather words that are a hazard only with a toll ("Storm left 8 dead", "Heavy
+// rains kill 15"): alone they are often figurative ("storm of criticism").
+const WEATHER_TOLL = words([
+  'storm', 'storms', 'winter storm', 'snowstorm', 'rainstorm', 'thunderstorm', 'hailstorm', 'heavy rain', 'heavy rains',
+  'torrential rain', 'torrential rains', 'monsoon', 'monsoon rains', 'downpour', 'downpours', 'cold wave', 'cold snap', 'lightning',
+]);
+// Hostilities with no named armed actor: "Fighting in Sudan displaces thousands",
+// "Clashes in Catatumbo kill 8", "Fighting displaces hundreds".
+const HOSTILITIES = new RegExp(
+  '(?<![\\p{L}])(?:heavy |renewed |fierce |deadly |armed |intense )?(?:fighting|clashes|hostilities|battles|gunfights?|firefights?)\\s+' +
+    '(?:in|near|around|across|along|between|erupts?|erupted|rages?|raged|flares?|flared|intensif\\p{L}*|escalat\\p{L}*|continues?|' +
+    'displaces?|displaced|forces?|forced|drives?|drove|uproots?|kills?|killed|leaves?|left)(?![\\p{L}])',
+  'iu',
+);
+// Brawls, sport and political scuffles are not armed hostilities.
+const NOT_HOSTILITIES = stems([
+  'student', 'university', 'campus', 'fans', 'supporters', 'hooligan', 'hockey', 'football', 'soccer', 'match', 'stadium',
+  'stick fighting', 'cockfight', 'dogfight', 'bullfight', 'parliament', 'lawmakers', 'impeach', 'congress', 'senate',
+]);
+// "Escalating violence in Haiti displaces 2,600": violence that uproots people.
+const VIOLENCE_DISPLACES =
+  /(?<![\p{L}])(?:violence|insecurity|attacks)\s+(?:in\s+(?:[\p{L}'’-]+\s+){1,3})?(?:displaces?|displaced|forces?\s+\d|forced|drives?|drove|uproots?|uprooted)(?![\p{L}])|(?:displaced|fled|flee|fleeing|uprooted)\s+(?:by|from)\s+(?:gang\s+|armed\s+|escalating\s+)?(?:violence|fighting|attacks)/iu;
+const NOT_ARMED_VIOLENCE = stems(['domestic', 'sexual', 'gender', 'partner', 'online', 'school', 'family violence']);
+// A targeted killing with no armed actor named ("Mayor gunned down", "Journalist
+// shot dead"): conflict-type violence, at the lowest severity unless several die.
+const KILLING = stems(['assassinat', 'gunned down', 'shot dead', 'shot and killed', 'stabbed to death', 'hacked to death', 'murdered']);
+// Aftermath and old cases: a complaint, arrest, vigil, or a killing dated years ago.
+const KILLING_AFTERMATH = /complaint|detain|gathering|vigil|funeral|tribute|(?<![\p{L}])(?:in|since|of) (?:19|20)\d\d(?!\d)/iu;
+const DISPLACED = stems(['displac', 'flee', 'fled', 'uproot', 'refugees', 'evacuat']);
+// "Russia fires missiles from Belarus at Ukraine", "Iran launches drones at Israel":
+// firing or launching weapons at a target. Space launches and test shots into the sea are not.
+const WEAPON_LAUNCH =
+  /(?<![\p{L}])(?:fires?|fired|firing|launch(?:es|ed|ing)?)\s+(?:[\p{L}-]+\s+){0,3}?(?:missiles?|rockets|drones|shells|mortars?|projectiles)(?![\p{L}])[^.;:|]{0,60}?(?<![\p{L}])(?:at|on|toward|towards|against|into)\s+(?!(?:the\s+)?(?:sea|ocean|orbit|space)(?![\p{L}]))/iu;
+// A bomb or landmine that killed people is an attack even with no armed actor named.
+const BOMB = words(['bomb', 'bombs', 'bombing', 'bombings', 'bomber', 'bombers', 'landmine', 'landmines']);
+const NOT_WEAPON_LAUNCH = stems(['satellite', 'spacex', 'nasa', 'space station', 'test-fire', 'test fire', 'missile test', 'test launch', 'drill', 'exercise', 'delivery', 'deliveries', 'light show', 'fireworks']);
 // "Blast" is often figurative ("blasts critics"): only physical with context.
 const BLAST = words(['blast', 'blasts']);
 const BLAST_CONTEXT = words([
@@ -225,7 +272,12 @@ export function deathsIn(text: string): number | null {
   let best: number | null = null;
   let cumulative = false;
   // Clause by clause: "Strike kills 30, bringing the total since October to 4,000" keeps 30.
-  const clauses = text.toLowerCase().replace(/,(\d{3})/g, '$1').split(/[,;:|–—]|\s-\s/);
+  // "fearing he would be killed": a modal passive is no death.
+  const clauses = text
+    .toLowerCase()
+    .replace(/,(\d{3})/g, '$1')
+    .replace(/(?:could|may|might|would|will|'ll|can)\s+(?:not\s+)?(?:be|have been)\s+(?:killed|dead)/g, ' ')
+    .split(/[,;:|–—]|\s-\s/);
   for (const t of clauses) {
     if (CUMULATIVE.test(t)) {
       cumulative ||= pats.some((re) => re.test(t)) || /(?<![\p{L}])(?:killed|dead|deaths)(?![\p{L}])/iu.test(t);
@@ -275,13 +327,14 @@ function strongConflict(text: string): boolean {
  */
 export function vetoOf(text: string, channel: Channel, deaths: number | null = null): Classification | null {
   const t = text.replace(/\s+/g, ' ');
-  if (NOT_EVENT.test(t)) return info('not-current-event');
+  if (NOT_EVENT.test(t) || EXPLAINER.test(t)) return info('not-current-event');
   if (NOT_EVENT_SOFT.test(t) && !strongConflict(t)) return info('not-current-event');
   if (isSport(t)) return info('sport');
   if (channel === 'info' || channel === 'deescalation') return null;
   const scrubbed = t.replace(NOT_VIOLENT, ' ');
   const d = deaths ?? deathsIn(scrubbed);
   if ((channel === 'conflict' || COUP.test(scrubbed)) && DENIED.test(scrubbed)) return info(`${channel}-denied`);
+  if (channel === 'conflict' && JUDICIAL.test(scrubbed) && d == null) return info('conflict-judicial');
   if (HYPOTHETICAL.test(scrubbed) && d == null) return info(channel === 'hazard' ? 'hazard-forecast' : `${channel}-hypothetical`);
   if (channel === 'hazard' && HAZARD_POLICY.test(scrubbed) && d == null) return info('hazard-policy');
   return null;
@@ -304,10 +357,21 @@ export function classifyText(text: string): Classification {
     CONFLICT_STRONG.test(scrubbed) ||
     (!natural && ACTION_RE.test(scrubbed) && ARMED.test(scrubbed)) ||
     countryActor ||
+    (deaths != null && BOMB.test(scrubbed)) ||
+    (WEAPON_LAUNCH.test(scrubbed) && !NOT_WEAPON_LAUNCH.test(scrubbed) && (ARMED.test(scrubbed) || tagCountries(scrubbed).length > 0)) ||
     CEASEFIRE_BROKEN.test(scrubbed);
   const hazardMatch =
-    HAZARD.test(scrubbed) || (BLAST.test(scrubbed) && BLAST_CONTEXT.test(scrubbed) && !BLAST_FIGURATIVE.test(scrubbed));
+    HAZARD.test(scrubbed) ||
+    (BLAST.test(scrubbed) && BLAST_CONTEXT.test(scrubbed) && !BLAST_FIGURATIVE.test(scrubbed)) ||
+    (deaths != null && WEATHER_TOLL.test(scrubbed));
   const unrestMatch = UNREST.test(scrubbed) || COUP.test(scrubbed);
+  // Unnamed fighters: hostilities in a named country, or that displace people,
+  // are armed conflict; clashes with police and political clashes are not.
+  const hostilities =
+    !natural &&
+    ((!unrestMatch && !POLITICAL.test(scrubbed) && !NOT_HOSTILITIES.test(scrubbed) && HOSTILITIES.test(scrubbed) &&
+      (deaths != null || DISPLACED.test(scrubbed) || tagCountries(scrubbed).length > 0)) ||
+      (VIOLENCE_DISPLACES.test(scrubbed) && !NOT_ARMED_VIOLENCE.test(scrubbed)));
 
   // A coup is unrest at the top severity even though it reads like an attack;
   // a foiled, alleged or prosecuted one is a minor unrest story.
@@ -315,17 +379,21 @@ export function classifyText(text: string): Classification {
     if (isCoupNotDone(scrubbed)) return { channel: 'unrest', severity: 1, rule: 'unrest-coup-not-done' };
     return { channel: 'unrest', severity: 3, rule: 'unrest-coup' };
   }
-  if (conflictMatch) {
+  if (conflictMatch || hostilities) {
     if (DENIED.test(scrubbed)) return { channel: 'info', severity: 0, rule: 'conflict-denied' };
     if (HYPOTHETICAL.test(scrubbed) && deaths == null) return { channel: 'info', severity: 0, rule: 'conflict-hypothetical' };
+    if (JUDICIAL.test(scrubbed) && deaths == null) return { channel: 'info', severity: 0, rule: 'conflict-judicial' };
     // An explosion with no armed actor is an accident (hazard), not an attack.
     const industrial = INDUSTRIAL.test(scrubbed) && !ATTACK_WORDS.test(scrubbed);
-    if (hazardMatch && (industrial || !ARMED.test(scrubbed)) && !CONFLICT_STRONG.test(scrubbed) && !countryActor) {
+    if (hazardMatch && (industrial || !ARMED.test(scrubbed)) && !CONFLICT_STRONG.test(scrubbed) && !countryActor && !hostilities) {
       return { channel: 'hazard', severity: capDisease(scrubbed, sevFromDeaths(deaths, 1)), rule: 'hazard-accident' };
     }
     let sev: 0 | 1 | 2 | 3 = HEAVY_WEAPON.test(scrubbed) || deaths != null ? 2 : 1;
     if (MASS_CASUALTY.test(scrubbed)) sev = 3;
     return { channel: 'conflict', severity: sevFromDeaths(deaths, sev), rule: 'conflict-action+actor' };
+  }
+  if (KILLING.test(scrubbed) && !hazardMatch && !unrestMatch && !deesc && !DENIED.test(scrubbed) && !JUDICIAL.test(scrubbed) && !KILLING_AFTERMATH.test(scrubbed) && !HYPOTHETICAL.test(scrubbed)) {
+    return { channel: 'conflict', severity: deaths != null && deaths >= 3 ? sevFromDeaths(deaths, 2) : 1, rule: 'conflict-killing' };
   }
   if (deesc) return { channel: 'deescalation', severity: 1, rule: 'deescalation' };
   if (unrestMatch) {

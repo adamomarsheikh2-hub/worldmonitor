@@ -1,15 +1,65 @@
 import { onWake, whileActive } from '../activity';
-// Military aircraft broadcasting ADS-B, from adsb.lol's public /v2/mil feed
-// (community-run, no key). Only aircraft that choose to transmit show up.
+import { adsbAltFt, adsbHeading, adsbfiGet, type AdsbAc } from './adsbfi';
+// Military aircraft broadcasting ADS-B, merged by ICAO hex from two keyless
+// community feeds: adsb.lol /v2/mil and adsb.fi /v2/mil (docs/providers/adsb.md).
+// Each network has receivers the other lacks. Only aircraft that choose to
+// transmit show up.
 // track: null when the feed has no track/heading. altFt: 0 = on the ground
 // ("ground" in the feed), null = altitude not reported.
 export type AircraftRow = [hex: string, lat: number, lon: number, track: number | null, altFt: number | null, speedKt: number | null, callsign: string, type: string, reg: string];
 
-let rows: AircraftRow[] = [];
 let updatedAt: number | null = null;
 let ok = false;
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+
+// Latest list from each feed; the layer is their union, fresher fix wins.
+type Fix = { row: AircraftRow; seen: number };
+let fromLol = new Map<string, Fix>();
+let fromFi = new Map<string, Fix>();
+let lolAt = 0;
+let fiAt = 0;
+
+function parse(list: AdsbAc[], now: number): Map<string, Fix> {
+  const out = new Map<string, Fix>();
+  for (const a of list) {
+    if (typeof a.lat !== 'number' || typeof a.lon !== 'number' || !a.hex) continue;
+    if (typeof a.seen_pos === 'number' && a.seen_pos > 120) continue; // stale position
+    const hex = a.hex.toLowerCase();
+    out.set(hex, {
+      row: [
+        hex,
+        r2(a.lat),
+        r2(a.lon),
+        adsbHeading(a),
+        adsbAltFt(a),
+        typeof a.gs === 'number' ? Math.round(a.gs) : null,
+        String(a.flight ?? '').trim(),
+        String(a.t ?? ''),
+        String(a.r ?? ''),
+      ],
+      seen: now - (a.seen_pos ?? 0) * 1000,
+    });
+  }
+  return out;
+}
+
+function merged(): AircraftRow[] {
+  // A feed that has not answered for 15 min no longer counts.
+  const cut = Date.now() - 15 * 60 * 1000;
+  const all = new Map<string, Fix>();
+  for (const [src, at] of [
+    [fromLol, lolAt],
+    [fromFi, fiAt],
+  ] as const) {
+    if (at < cut) continue;
+    for (const [hex, f] of src) {
+      const cur = all.get(hex);
+      if (!cur || f.seen > cur.seen) all.set(hex, f);
+    }
+  }
+  return [...all.values()].map((f) => f.row);
+}
 
 // adsb.lol's keyless limit is ~500 requests/day per IP. Poll every 4 minutes
 // (360/day) and back off exponentially on 429, honouring Retry-After.
@@ -44,43 +94,44 @@ async function refresh(): Promise<void> {
     }
     if (!res.ok) throw new Error(`http ${res.status}`);
     backoffMs = 0;
-    const j = (await res.json()) as { ac?: Record<string, unknown>[] };
-    const next: AircraftRow[] = [];
-    for (const a of j.ac ?? []) {
-      const lat = a.lat as number | undefined;
-      const lon = a.lon as number | undefined;
-      if (typeof lat !== 'number' || typeof lon !== 'number') continue;
-      if (typeof a.seen_pos === 'number' && a.seen_pos > 120) continue; // stale position
-      // "ground" → 0; no barometric altitude → geometric altitude, else unknown (null).
-      const alt = typeof a.alt_baro === 'number' ? a.alt_baro : a.alt_baro === 'ground' ? 0 : typeof a.alt_geom === 'number' ? a.alt_geom : null;
-      const hdg = [a.track, a.true_heading, a.mag_heading].find((v): v is number => typeof v === 'number' && Number.isFinite(v));
-      next.push([
-        String(a.hex ?? ''),
-        r2(lat),
-        r2(lon),
-        hdg == null ? null : Math.round(hdg),
-        alt,
-        typeof a.gs === 'number' ? Math.round(a.gs) : null,
-        String(a.flight ?? '').trim(),
-        String(a.t ?? ''),
-        String(a.r ?? ''),
-      ]);
-    }
-    rows = next;
+    const j = (await res.json()) as { ac?: AdsbAc[]; now?: number };
+    fromLol = parse(j.ac ?? [], typeof j.now === 'number' ? j.now : Date.now());
+    lolAt = Date.now();
     updatedAt = Date.now();
     ok = true;
   } catch (err) {
-    ok = false;
-    console.warn('[layers] aircraft refresh failed', (err as Error).message);
+    ok = fiAt > Date.now() - 15 * 60 * 1000;
+    console.warn('[layers] aircraft (adsb.lol) refresh failed', (err as Error).message);
   } finally {
     clearTimeout(timer);
   }
 }
 
+// adsb.fi: one request per poll through the shared 1 req/s queue (adsbfi.ts).
+const FI_POLL_MS = 2 * 60 * 1000;
+async function refreshFi(): Promise<void> {
+  try {
+    const { ac, now } = await adsbfiGet('/v2/mil');
+    fromFi = parse(ac, now);
+    fiAt = Date.now();
+    updatedAt = Date.now();
+    ok = true;
+  } catch (err) {
+    console.warn('[layers] aircraft (adsb.fi) refresh failed', (err as Error).message);
+  }
+}
+
 export function startAircraft(): void {
   refresh();
+  refreshFi();
   whileActive(refresh, POLL_MS);
+  whileActive(refreshFi, FI_POLL_MS);
   onWake(refresh);
 }
 
-export const aircraft = () => ({ items: rows, updatedAt, ok });
+export const aircraft = () => ({
+  items: merged(),
+  updatedAt,
+  ok,
+  sources: { adsblol: { at: lolAt || null, n: fromLol.size }, adsbfi: { at: fiAt || null, n: fromFi.size } },
+});

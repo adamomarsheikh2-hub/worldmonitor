@@ -15,6 +15,7 @@ import { restoreScores, runScoring, startScoring } from './scoring/scorer';
 import { startGdacs } from './scoring/gdacs';
 import { startTelegram } from './world/telegram';
 import { startBriefs } from './world/briefs';
+import { startChanges } from './world/changes';
 import { bindStore } from './world/persist';
 import { marketsRouter, startMarkets } from './markets/routes';
 import { layersRouter, startLayers } from './layers/routes';
@@ -283,6 +284,7 @@ async function boot() {
     }, 24 * 3600000);
     startTelegram();
     startBriefs();
+    startChanges();
     startMarkets();
     startLayers();
   });

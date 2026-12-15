@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import * as api from '../services/api';
+import { getBreaking, type BreakingItem } from '../services/breaking';
 import type { NewsItem } from '../types';
 
 interface DataContextValue {
@@ -24,6 +25,8 @@ interface DataContextValue {
   tiers: api.TierGroup[];
   /** country -> traffic-light tier derived from WFVI (for globe tinting). */
   wfviTier: Record<string, 'red' | 'yellow' | 'green'>;
+  /** "Breaking" strip: the most important ingested news of the last hours, one per incident. */
+  breaking: BreakingItem[];
   /** True once real ingested news has loaded. */
   live: boolean;
   updatedAt: number | null;
@@ -52,6 +55,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [predictions, setPredictions] = useState<api.PredictionsResponse | null>(null);
   const [profiles, setProfiles] = useState<Record<string, api.CountryProfile>>({});
   const [tiers, setTiers] = useState<api.TierGroup[]>([]);
+  const [breaking, setBreaking] = useState<BreakingItem[]>([]);
   const [live, setLive] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
 
@@ -93,6 +97,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
       });
     };
     load(true);
+    // Breaking news: its own 2-minute poll (the server caches the selection for 2 minutes).
+    // A failed fetch keeps the last list rather than emptying the strip.
+    const loadBreaking = () =>
+      getBreaking()
+        .then((b) => alive && setBreaking(b.items ?? []))
+        .catch(() => {});
+    loadBreaking();
+    const breakingPoll = setInterval(loadBreaking, 120000);
     // Poll so LLM enrichment and newly-ingested items surface without a reload.
     const poll = setInterval(() => load(false), 90000);
 
@@ -142,6 +154,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
       clearInterval(poll);
+      clearInterval(breakingPoll);
       if (retryTimer) clearTimeout(retryTimer);
       es?.close();
     };
@@ -162,6 +175,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       profiles,
       tiers,
       wfviTier,
+      breaking,
       live,
       updatedAt,
       newsById: (id) => byId.get(id),
@@ -170,7 +184,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       wfviFor: (country) => wfviByCountry.get(country),
       profileFor: (country) => profiles[country],
     };
-  }, [news, economics, countries, wfvi, alerts, predictions, profiles, tiers, live, updatedAt]);
+  }, [news, economics, countries, wfvi, alerts, predictions, profiles, tiers, breaking, live, updatedAt]);
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }

@@ -4,7 +4,7 @@ import { useEffect, useRef, type RefObject } from 'react';
 // a layer number matching its stacking order; one window listener (capture
 // phase, so it runs before the country panel's own Escape handler) closes the
 // highest one and stops the event.
-export const ESC_LAYER = { chat: 15, intel: 20, list: 25, news: 30, layer: 35, stock: 40 } as const;
+export const ESC_LAYER = { chat: 15, intel: 20, list: 25, changes: 26, news: 30, layer: 35, stock: 40 } as const;
 
 const open = new Map<number, { layer: number; fn: () => void }>();
 let nextId = 1;
@@ -15,6 +15,11 @@ function onKey(e: KeyboardEvent) {
   for (const o of open.values()) if (!top || o.layer > top.layer) top = o;
   e.stopImmediatePropagation();
   top!.fn();
+}
+
+/** True while any overlay that closes on Escape (chat, drawers, modals) is open. */
+export function anyOverlayOpen(): boolean {
+  return open.size > 0;
 }
 
 export function useEscape(active: boolean, layer: number, onEscape: () => void): void {
