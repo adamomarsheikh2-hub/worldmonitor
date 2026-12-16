@@ -2,15 +2,17 @@
 // hours, one entry per incident, picked on the server from ingested stories
 // (server/src/world/breaking.ts). Each entry is a real headline with its own
 // publisher, link and time. Clicking the headline opens the story in the news
-// modal when the app holds it, otherwise the original article in a new tab;
+// modal when the app holds it, otherwise in the in-page reader popup;
 // clicking the country opens its panel. The label opens the news terminal.
 // (WFVI market alerts used to scroll here; they live in the Intelligence view.)
 import { useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
 import { useWorld } from '../state/WorldContext';
 import { useLang, type StringKey } from '../i18n';
 import { BREAKING_COLORS, type BreakingItem } from '../services/breaking';
+import { isWebUrl, openReader } from '../lib/reader';
 
 export function AlertTicker() {
   const { breaking: items, news } = useData();
@@ -32,10 +34,10 @@ export function AlertTicker() {
 
   return (
     <div className="alertticker">
-      <a className="at-label" href="/terminal" target="_blank" rel="noreferrer" title={t('brk.open')}>
+      <Link className="at-label" to="/terminal" title={t('brk.open')}>
         <span className="at-pulse" aria-hidden="true" />
         {t(anyBreaking ? 'brk.label' : 'brk.labelTop')}
-      </a>
+      </Link>
       <div className="at-scroll">
         {/* Headlines are long: scroll at a reading pace (about 10 s per story). */}
         <div className="at-track" style={{ animationDuration: `${Math.max(40, items.length * 10)}s` }}>
@@ -60,28 +62,19 @@ export function AlertTicker() {
                 >
                   {country}
                 </button>
-                {newsId || !/^https?:\/\//i.test(b.url ?? '') ? (
-                  <button
-                    type="button"
-                    className="at-head"
-                    tabIndex={tab}
-                    onClick={() => (newsId ? openNews(newsId) : openPanel(iso3))}
-                    title={b.title}
-                  >
-                    {b.title}
-                  </button>
-                ) : (
-                  <a
-                    className="at-head"
-                    href={b.url ?? undefined}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    tabIndex={tab}
-                    title={`${b.title} — ${t('brk.openSource', { src: b.source })}`}
-                  >
-                    {b.title}
-                  </a>
-                )}
+                <button
+                  type="button"
+                  className="at-head"
+                  tabIndex={tab}
+                  onClick={() => {
+                    if (newsId) openNews(newsId);
+                    else if (isWebUrl(b.url)) openReader({ url: b.url, title: b.title, source: b.source, publishedMs: b.publishedMs, outlets: b.more });
+                    else openPanel(iso3);
+                  }}
+                  title={b.title}
+                >
+                  {b.title}
+                </button>
                 <span className="at-src">
                   <bdi>{b.source}</bdi>
                   {b.outlets > 1 && <> {t('brk.more', { n: b.outlets - 1 })}</>}

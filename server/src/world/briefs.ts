@@ -90,7 +90,7 @@ async function generateWorld(lang: Lang): Promise<WorldBrief | null> {
       { role: 'system', content: SYSTEM(lang) },
       { role: 'user', content: prompt },
     ],
-    { json: true, maxTokens: 1600, temperature: 0.3, tag: 'world-brief' },
+    { json: true, maxTokens: 2600, temperature: 0.3, tag: 'world-brief' },
   );
   const j = parseJsonObject<Partial<WorldBrief>>(text);
   if (!j?.headline || !j.summary || !Array.isArray(j.sections)) return null;
@@ -130,6 +130,7 @@ function shifted(b: WorldBrief): boolean {
 const inflight = new Map<string, Promise<unknown>>();
 const lastAttempt = new Map<string, number>();
 const RETRY_MS = 10 * 60 * 1000;
+const MANUAL_RETRY_MS = 20 * 1000; // a visitor pressed "try again"
 function once<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const p = inflight.get(key) as Promise<T> | undefined;
   if (p) return p;
@@ -138,15 +139,22 @@ function once<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** Current world brief; regenerates in the background when stale. */
-export async function getWorldBrief(lang: Lang): Promise<{ brief: WorldBrief | null; generating: boolean }> {
+/**
+ * Current world brief; regenerates in the background when stale. `reason` says why
+ * there is none: 'warming' (not enough countries read yet) or 'failed'.
+ */
+export async function getWorldBrief(
+  lang: Lang,
+  retry = false,
+): Promise<{ brief: WorldBrief | null; generating: boolean; reason?: 'warming' | 'failed' }> {
   const key = `brief:world:${lang}`;
   const have = await kvGet<WorldBrief>(key);
   const fresh = have && Date.now() - have.value.generatedAt < TTL_MS && !shifted(have.value);
   // At most one attempt per key every 10 minutes, so a failing generation
   // isn't retried on every request.
-  const recentTry = Date.now() - (lastAttempt.get(key) ?? 0) < RETRY_MS;
-  if (!fresh && llmEnabled() && !recentTry && !inflight.has(key)) {
+  const recentTry = Date.now() - (lastAttempt.get(key) ?? 0) < (retry ? MANUAL_RETRY_MS : RETRY_MS);
+  const warming = worldTension().coverage.swept < 30;
+  if (!fresh && !warming && llmEnabled() && !recentTry && !inflight.has(key)) {
     lastAttempt.set(key, Date.now());
     void once(key, async () => {
       const b = await generateWorld(lang);
@@ -154,7 +162,12 @@ export async function getWorldBrief(lang: Lang): Promise<{ brief: WorldBrief | n
       return b;
     }).catch((e) => console.warn('[briefs] world brief failed:', e?.message ?? e));
   }
-  return { brief: have?.value ?? null, generating: inflight.has(key) };
+  const generating = inflight.has(key);
+  return {
+    brief: have?.value ?? null,
+    generating,
+    ...(!have && !generating ? { reason: warming ? ('warming' as const) : ('failed' as const) } : {}),
+  };
 }
 
 export function startBriefs(): void {
@@ -217,11 +230,13 @@ async function generateCountry(iso3: string, lang: Lang, depth: BriefDepth): Pro
   const gov = await getGovernment(iso3).catch(() => null);
   const items = feed({ iso3, limit: depth === 'full' ? 45 : 15, sinceMs: Date.now() - 4 * 86400 * 1000 });
   const t = pulse.threat;
+  // Official titles come from Wikidata in the brief's language, so the model need not translate them.
+  const office = (l: { office: string; officeDe?: string }) => (lang === 'de' && l.officeDe) || l.office;
 
   const data = [
     `Country: ${meta.name} (${meta.subregion || meta.region}).`,
-    gov?.headOfState ? `Head of state: ${gov.headOfState.name} (${gov.headOfState.office}).` : '',
-    gov?.headOfGovernment ? `Head of government: ${gov.headOfGovernment.name} (${gov.headOfGovernment.office}).` : '',
+    gov?.headOfState ? `Head of state: ${gov.headOfState.name} (${office(gov.headOfState)}).` : '',
+    gov?.headOfGovernment ? `Head of government: ${gov.headOfGovernment.name} (${office(gov.headOfGovernment)}).` : '',
     t.breakdown
       ? `Threat score ${t.score}/100 (${t.level}) = baseline ${t.breakdown.baseline.points} + ` +
         t.breakdown.channels.map((c) => `${c.key} ${c.value == null ? 'unknown' : c.points}`).join(' + ') +
@@ -257,7 +272,7 @@ async function generateCountry(iso3: string, lang: Lang, depth: BriefDepth): Pro
       { role: 'system', content: SYSTEM(lang) },
       { role: 'user', content: prompt },
     ],
-    { json: true, maxTokens: depth === 'full' ? 1100 : 300, temperature: 0.3, tag: `country-brief-${depth}` },
+    { json: true, maxTokens: depth === 'full' ? 2000 : 600, temperature: 0.3, timeoutMs: 30000, totalMs: 60000, tag: `country-brief-${depth}` },
   );
   const j = parseJsonObject<Partial<CountryBrief>>(text);
   if (!j?.situation || !j.headline) return null;

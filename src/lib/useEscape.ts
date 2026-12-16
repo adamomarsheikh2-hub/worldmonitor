@@ -4,7 +4,7 @@ import { useEffect, useRef, type RefObject } from 'react';
 // a layer number matching its stacking order; one window listener (capture
 // phase, so it runs before the country panel's own Escape handler) closes the
 // highest one and stops the event.
-export const ESC_LAYER = { chat: 15, intel: 20, list: 25, changes: 26, news: 30, layer: 35, stock: 40 } as const;
+export const ESC_LAYER = { chat: 15, intel: 20, list: 25, changes: 26, news: 30, layer: 35, stock: 40, reader: 50 } as const;
 
 const open = new Map<number, { layer: number; fn: () => void }>();
 let nextId = 1;

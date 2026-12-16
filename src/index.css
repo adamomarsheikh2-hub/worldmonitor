@@ -404,7 +404,6 @@ body {
 
 /* source health */
 .health {
-  position: relative;
   flex-shrink: 0;
 }
 .healthbtn {
@@ -456,11 +455,13 @@ body {
   background: var(--faint);
 }
 .healthpop {
+  /* Placed in the top bar: below the Breaking strip, which must stay readable. */
   position: absolute;
-  top: calc(100% + 10px);
-  left: 50%;
-  transform: translateX(-50%);
-  width: 320px;
+  top: calc(100% + var(--pop-drop));
+  width: min(360px, 100%);
+  max-height: calc(100vh - var(--chrome-top) - var(--edge));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: 16px;
   padding: 14px 16px 12px;
   z-index: 60;
@@ -475,6 +476,9 @@ body {
   animation: modalin 0.18s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 .healthhd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -807,8 +811,11 @@ body {
     fill 0.7s ease,
     fill-opacity 0.5s ease;
 }
-.country:hover {
-  filter: brightness(0.93) saturate(1.12);
+/* Touch leaves :hover stuck on the last country tapped. */
+@media (hover: hover) {
+  .country:hover {
+    filter: brightness(0.93) saturate(1.12);
+  }
 }
 .country.prof {
   cursor: pointer;
@@ -829,48 +836,6 @@ body {
   color: inherit;
   font: inherit;
   cursor: pointer;
-}
-.tip {
-  position: absolute;
-  left: 0;
-  top: 0;
-  pointer-events: none;
-  z-index: 25;
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: rgba(34, 32, 28, 0.9);
-  color: #f4f1ea;
-  font-size: 12px;
-  backdrop-filter: blur(8px);
-  opacity: 0;
-  transform: translate(-50%, -130%) scale(0.96);
-  transition:
-    opacity 0.14s ease,
-    transform 0.14s ease;
-  white-space: nowrap;
-  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.4);
-}
-.tip.show {
-  opacity: 1;
-  transform: translate(-50%, -130%) scale(1);
-}
-.tipn {
-  font-weight: 700;
-  font-size: 12.5px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.tipdot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-.tipt {
-  font-size: 10.5px;
-  color: rgba(244, 241, 234, 0.66);
-  margin-top: 2px;
-  letter-spacing: 0.03em;
 }
 .hint {
   position: absolute;
@@ -2295,18 +2260,6 @@ body {
   color: var(--ink);
   text-wrap: pretty;
 }
-.msrclink {
-  display: inline-block;
-  margin-top: 10px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  color: var(--navy);
-  text-decoration: none;
-}
-.msrclink:hover {
-  text-decoration: underline;
-}
 .mprov {
   margin-top: 8px;
   font-size: 11.5px;
@@ -2685,8 +2638,10 @@ body {
   animation: atscroll 46s linear infinite;
   will-change: transform;
 }
-.alertticker:hover .at-track {
-  animation-play-state: paused;
+@media (hover: hover) {
+  .alertticker:hover .at-track {
+    animation-play-state: paused;
+  }
 }
 @keyframes atscroll {
   from {
@@ -3613,7 +3568,6 @@ svg.focus .country:not(.sel) {
 
 /* --- World Tension badge --- */
 .tension {
-  position: relative;
   flex-shrink: 0;
 }
 .tension-btn {
@@ -3678,10 +3632,11 @@ svg.focus .country:not(.sel) {
 }
 .tension-pop {
   position: absolute;
-  top: calc(100% + 10px);
+  /* In the top bar, like .healthpop: below the Breaking strip. */
+  top: calc(100% + var(--pop-drop));
   left: 0;
-  width: 360px;
-  max-height: 70vh;
+  width: min(360px, 100%);
+  max-height: calc(100vh - var(--chrome-top) - var(--edge));
   overflow-y: auto;
   border-radius: 16px;
   padding: 14px 16px;
@@ -3865,9 +3820,11 @@ svg.focus .country:not(.sel) {
   font-size: 11px;
   color: var(--faint);
 }
-.sigsrc a {
+.sigsrc .srclnk {
   color: var(--navy);
-  text-decoration: none;
+  /* A finger-sized target without moving the line. */
+  padding: 12px 10px;
+  margin: -12px -10px;
   font-weight: 600;
 }
 
@@ -4161,7 +4118,8 @@ svg.focus .country:not(.sel) {
   column-gap: 14px;
 }
 .cp-wxgrid .cp-k {
-  width: 74px;
+  min-width: 74px;
+  margin-right: 8px; /* "NIEDERSCHLAG" is wider than 74 px */
 }
 .cp-wxdays {
   display: grid;
@@ -4328,10 +4286,6 @@ svg.focus .country:not(.sel) {
 .cp-lcard-o {
   font-size: 11.5px;
   color: var(--muted);
-}
-.cp-ext {
-  margin-left: auto;
-  color: var(--faint);
 }
 .cp-chamber {
   margin-bottom: 14px;
@@ -4696,10 +4650,6 @@ svg.focus .country:not(.sel) {
   color: var(--muted);
   font-style: italic;
 }
-.chat-err {
-  font-size: 12px;
-  color: #d6705f;
-}
 .chat-input {
   display: flex;
   gap: 8px;
@@ -4909,9 +4859,111 @@ svg.focus .country:not(.sel) {
   border-right: 1px solid var(--line);
 }
 .term-empty {
-  padding: 30px 16px;
+  padding: 24px 16px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
+}
+.term-empty p {
+  margin: 0 0 14px;
+}
+/* While a new filter loads, the last entries stay, faded. */
+.term-feed.stale .term-row {
+  opacity: 0.45;
+}
+.term-spin {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 10px;
+  border: 2px solid var(--line);
+  border-top-color: #4cc38a;
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: termspin 0.9s linear infinite;
+}
+@keyframes termspin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .term-spin {
+    animation: none;
+  }
+}
+.term-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #16223a;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.term-kb {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.term-pickbox {
+  position: relative;
+}
+/* Finger-sized terminal controls on a touchscreen. */
+@media (any-pointer: coarse) {
+  .term-seg button,
+  .term-lang button,
+  .term-live,
+  .term-pick,
+  .term-q {
+    min-height: 40px;
+  }
+  .term-lang button {
+    min-width: 40px;
+  }
+  .term-x {
+    min-width: 40px;
+    min-height: 40px;
+    margin: -8px -10px -8px 0;
+  }
+}
+.term-opts {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  width: 260px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #101b30;
+  box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.8);
+}
+.term-opts button,
+.term-opts span {
+  display: block;
+  width: 100%;
+  padding: 0 10px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 44px;
+  text-align: left;
+}
+.term-opts button {
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+.term-opts button:first-child {
+  background: rgba(120, 150, 205, 0.14);
 }
 .term-row {
   display: grid;
@@ -5018,10 +5070,6 @@ svg.focus .country:not(.sel) {
   color: var(--faint);
   margin-bottom: 4px;
 }
-.term-more a {
-  color: #6cb8f0;
-  font-size: 11.5px;
-}
 .term-side {
   overflow-y: auto;
   padding: 14px 16px 90px;
@@ -5107,33 +5155,185 @@ svg.focus .country:not(.sel) {
 .spark {
   flex-shrink: 0;
 }
-.mk-lookup {
-  display: flex;
-  gap: 6px;
+/* Market search (MarketSearch.tsx): in the rail, and floating on the globe
+   where the rail is a drawer. */
+.mks {
+  position: relative;
 }
-.mk-lookup input {
-  flex: 1;
-  min-width: 0;
+.mks > input {
+  width: 100%;
+  height: 42px;
+  box-sizing: border-box;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink);
-  border-radius: 10px;
-  padding: 8px 10px;
+  border-radius: 12px;
+  padding: 0 42px 0 12px;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
 }
-.mk-lookup button {
+.mks > input::placeholder {
+  color: var(--muted);
+}
+.mks-x {
+  position: absolute;
+  right: 0;
+  top: 1px;
+  width: 40px;
+  height: 40px;
   border: 0;
-  border-radius: 10px;
-  padding: 0 12px;
-  background: var(--navy);
-  color: #fff;
-  font: inherit;
-  font-weight: 800;
-  font-size: 12px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
   cursor: pointer;
 }
+.mks-pop {
+  position: absolute;
+  z-index: 5;
+  top: 46px;
+  right: 0;
+  width: 100%;
+  max-height: min(440px, 56vh);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--modalbg);
+  box-shadow: 0 14px 40px rgba(5, 9, 18, 0.3);
+}
+.mks-hit {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 46px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mks-hit.on {
+  background: var(--surface);
+}
+.mks-flag {
+  width: 20px;
+  flex-shrink: 0;
+}
+.mks-main {
+  flex: 1;
+  min-width: 0;
+}
+.mks-name,
+.mks-sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mks-name {
+  font-size: 13px;
+  font-weight: 700;
+}
+.mks-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.mks-tk {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 800;
+}
+.mks-msg {
+  padding: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.mks-msg:empty {
+  display: none;
+}
+.mks-msg button {
+  min-height: 40px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.mks-float {
+  display: none;
+}
+@media (max-width: 1180px) {
+  .mks-float {
+    display: block;
+    position: absolute;
+    z-index: 30;
+    right: var(--edge);
+    top: calc(var(--chrome-top) + 36px + var(--gap));
+    width: 280px;
+  }
+  .mks-float > input {
+    background: var(--modalbg);
+  }
+  .mks-float .mks-pop {
+    width: min(380px, calc(100vw - 2 * var(--edge)));
+  }
+}
+@media (max-width: 560px) {
+  /* Beside the 180px left column; 16px text stops iOS zooming the page in. */
+  .mks-float {
+    width: calc(100vw - 180px - 2 * var(--edge) - var(--gap));
+  }
+  .mks > input {
+    font-size: 16px;
+  }
+}
+.retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 6px 2px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.retry button {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.cp-gap {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
 .mkrow {
+  width: 100%;
+  min-height: 40px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   display: grid;
   grid-template-columns: 1fr 64px 82px 62px;
   align-items: center;
@@ -5347,8 +5547,28 @@ svg.focus .country:not(.sel) {
 .tvchart {
   flex: 1;
   min-height: 320px;
+  width: 100%;
+  border: 0;
   border-radius: 12px;
   overflow: hidden;
+}
+.sd-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sd-links .cp-note {
+  margin: 0;
+}
+.sd-tv {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  margin-left: auto;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--muted);
 }
 .sd-stats {
   display: grid;
@@ -5382,11 +5602,17 @@ svg.focus .country:not(.sel) {
   .sd-overlay {
     padding: 8px;
   }
+  /* One scrolling column; as a grid the two parts shrank and printed over each other. */
   .sd-body {
-    grid-template-columns: 1fr;
+    display: block;
     overflow-y: auto;
   }
+  .sd-main .tvchart {
+    flex: none;
+    height: 340px;
+  }
   .sd-side {
+    overflow-y: visible;
     border-left: 0;
     border-top: 1px solid var(--line);
   }
@@ -5703,10 +5929,9 @@ svg.focus .country:not(.sel) {
 .cy-chip strong {
   color: #b07cff;
 }
-a.sigcard {
+.srclnk.sigcard {
   display: block;
   color: var(--ink);
-  text-decoration: none;
 }
 @media (max-width: 900px) {
   .ld {
@@ -5732,6 +5957,79 @@ a.sigcard {
 }
 .app.has-alerts {
   --chrome-top: calc(var(--topbar-top) + var(--topbar-h) + var(--gap) + var(--ticker-h) + var(--gap));
+}
+
+/* Popovers of the top bar open under the Breaking strip, not over it. */
+.topbar {
+  --pop-drop: var(--gap);
+}
+.app.has-alerts .topbar {
+  --pop-drop: calc(2 * var(--gap) + var(--ticker-h));
+}
+/* …and above the drawer button, Ask AI and the panels while open. */
+.topbar:has(.healthpop, .tension-pop) {
+  z-index: 45;
+}
+.healthx {
+  width: 40px;
+  height: 40px;
+  margin: -8px -8px -8px 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+/* Close and back controls are finger-sized, and stay in view while the page
+   under them scrolls (fullscreen on a touchscreen they are the only way back). */
+.mclose,
+.cp-close,
+.ld-x,
+.chat-x {
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+.mclose {
+  top: 12px;
+  right: 12px;
+}
+.cp-close,
+.ld-x,
+.chat-x {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  font-size: 20px;
+}
+.chat-clear {
+  min-height: 44px;
+  padding: 0 12px;
+}
+.ig-close,
+.cback,
+.term-back {
+  min-height: 44px;
+  padding-inline: 18px;
+  font-size: 13.5px;
+}
+.ig-close,
+.cback {
+  position: sticky;
+  top: 12px;
+  z-index: 6;
+  background: var(--modalbg);
+}
+.term-back {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #16223a;
+  color: var(--ink);
 }
 
 /* Left column: Signal Lens, Live Layers and the zoom controls, stacked. */
@@ -6420,14 +6718,10 @@ a.sb-ev-t:hover {
 }
 /* Keep the category/source line clear of the close button. */
 .mhead .mtop {
-  padding-right: 44px;
+  padding-right: 56px;
 }
 
-.ig-policy-title a {
-  color: inherit;
-  text-decoration: none;
-}
-.ig-policy-title a:hover {
+.ig-policy-title .srclnk:hover {
   text-decoration: underline;
 }
 .brief-asof {
@@ -6553,8 +6847,7 @@ a.sb-ev-t:hover {
     left: 0;
     right: 0;
     width: auto;
-    top: calc(100% + 8px);
-    max-height: 70vh;
+    top: calc(100% + var(--pop-drop));
   }
   .topr {
     order: 3;
@@ -6915,4 +7208,9 @@ body.ui-idle .app .alertticker {
   body.ui-idle .app .alertticker {
     transition: none;
   }
+}
+
+/* Markets mode has no legend: the left column may run down to the ticker strip. */
+.app.mode-markets {
+  --legend-space: calc(26px + var(--edge) + var(--gap));
 }

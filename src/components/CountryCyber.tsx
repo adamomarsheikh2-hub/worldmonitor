@@ -1,10 +1,13 @@
 // Country panel "Cyber" tab: ransomware leak-site victims (30 days) and cyber news.
 import { useEffect, useState } from 'react';
 import { useLang } from '../i18n';
+import { useTerm } from '../lib/terms';
 import { getCyberCountry, type CyberCountry as Data } from '../services/layers';
+import { SourceLink } from './SourceLink';
 
 export function CountryCyber({ iso3 }: { iso3: string }) {
   const { t, ago } = useLang();
+  const T = useTerm();
   const [d, setD] = useState<Data | null>(null);
   const [err, setErr] = useState(false);
 
@@ -46,7 +49,7 @@ export function CountryCyber({ iso3 }: { iso3: string }) {
               <div className="cy-name">{v.name}</div>
               <div className="cy-meta">
                 <span className="cy-group">{v.group}</span>
-                {v.sector && <span>{v.sector}</span>}
+                {v.sector && v.sector !== 'Not Found' && <span>{T(v.sector)}</span>}
                 <span>{ago(v.discoveredMs)}</span>
               </div>
             </div>
@@ -58,12 +61,12 @@ export function CountryCyber({ iso3 }: { iso3: string }) {
         {d.news.length === 0 && <div className="cp-note">{t('cp.noNews')}</div>}
         <div className="cp-news">
           {d.news.map((n) => (
-            <a className="cp-nitem" key={n.url || n.title} href={n.url} target="_blank" rel="noreferrer">
+            <SourceLink className="cp-nitem" key={n.url || n.title} to={{ url: n.url, title: n.title, source: n.source, publishedMs: n.publishedMs }}>
               <span className="cp-nmeta">
                 {n.source} · {ago(n.publishedMs)}
               </span>
               <span className="cp-ntitle">{n.title}</span>
-            </a>
+            </SourceLink>
           ))}
         </div>
         <div className="cp-src">{t('cy.sources')}</div>

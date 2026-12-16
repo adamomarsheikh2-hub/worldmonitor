@@ -92,7 +92,7 @@ export interface CyberCountry {
 
 export const getCyber = async (): Promise<CyberOverview> => (await fetch('/api/cyber')).json();
 export async function getCyberCountry(iso3: string): Promise<CyberCountry> {
-  const res = await fetch(`/api/cyber/country/${encodeURIComponent(iso3)}`);
+  const res = await fetch(`/api/cyber/country/${encodeURIComponent(iso3)}`, { signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`cyber ${res.status}`);
   return res.json();
 }

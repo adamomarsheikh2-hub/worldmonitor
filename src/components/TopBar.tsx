@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
 import { useClock } from '../hooks/useClock';
@@ -148,10 +148,10 @@ export function TopBar() {
       </div>
 
       <div className="topr">
-        <a className="termbtn" href="/terminal" target="_blank" rel="noreferrer" title={t('term.title')} aria-label={t('term.title')}>
+        <Link className="termbtn" to="/terminal" title={t('term.title')} aria-label={t('term.title')}>
           <span className="term-live-dot" />
-          <span className="termtxt">{t('top.terminal')} </span>↗
-        </a>
+          <span className="termtxt">{t('top.terminal')} </span>→
+        </Link>
         <ChangesButton />
         <button className="intelbtn" onClick={openIntel} title={t('top.intel')}
           aria-label={`${t('top.intel')}${alerts.length ? ` (${alerts.length})` : ''}`}

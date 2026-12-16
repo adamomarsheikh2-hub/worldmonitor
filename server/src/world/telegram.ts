@@ -3,35 +3,51 @@
 // tagged with the countries it mentions and the threat categories it matches,
 // then kept in a rolling in-memory buffer for the news terminal and briefs.
 //
+// Posts are cleaned of signatures and links to the channel, adverts are skipped,
+// and sport, entertainment and history are left out (newsfilter.ts). Who runs
+// each channel is in newsSources.ts and docs/providers/news-sources.md.
+//
 // Env: TELEGRAM_CHANNELS — comma-separated "handle" or "handle:Label" list to
 // override the default set below.
 import { decodeHTML } from 'entities';
-import { tagCountries } from './geotag';
 import { classify, type ThreatCategory } from './threat';
 import { onWake, whileActive } from '../activity';
+import { withDeadline } from '../lib/deadline';
+import { isOffTopic } from './newsfilter';
+import { placeOf } from './place';
+import { sourceInfo } from './newsSources';
+import { actorsOf } from '../scoring/attribution';
 
 export interface ChannelDef {
   handle: string;
   label: string;
-  /** Short note on who runs it / its slant, shown next to posts. */
-  note: string;
 }
 
-// A deliberately mixed set — wires, regional outlets, OSINT aggregators and
-// state media from different sides — each labelled so readers see the source.
+// A deliberately mixed set: outlets, open-source (OSINT) channels, and the
+// official or partisan voices of both sides of the main wars, each labelled.
+// Added 2026-12-16 from the channels axonia.us shows on its public pages: Quds
+// News Network and TASS (its English channel). Its other ones post in Russian or
+// Ukrainian only, which the country and category rules can't read.
+// Dropped: Bellingcat (silent since 2024), The Guardian (its RSS feed has more).
 const DEFAULT_CHANNELS: ChannelDef[] = [
-  { handle: 'insiderpaper', label: 'Insider Paper', note: 'Breaking-news wire' },
-  { handle: 'AJENews_Official', label: 'Al Jazeera English', note: 'Qatar-based broadcaster' },
-  { handle: 'france24_en', label: 'France 24', note: 'French public broadcaster' },
-  { handle: 'guardian', label: 'The Guardian', note: 'UK newspaper' },
-  { handle: 'KyivIndependent_official', label: 'Kyiv Independent', note: 'Ukrainian outlet' },
-  { handle: 'wartranslated', label: 'WarTranslated', note: 'Translates RU/UA war footage & posts' },
-  { handle: 'WarMonitors', label: 'War Monitors', note: 'OSINT aggregator' },
-  { handle: 'clashreport', label: 'Clash Report', note: 'OSINT aggregator' },
-  { handle: 'middle_east_spectator', label: 'Middle East Spectator', note: 'OSINT, Middle East' },
-  { handle: 'militarysummary', label: 'Military Summary', note: 'Russia-leaning analysis' },
-  { handle: 'presstv', label: 'Press TV', note: 'Iranian state media' },
-  { handle: 'bellingcat', label: 'Bellingcat', note: 'Open-source investigations' },
+  { handle: 'AJENews_Official', label: 'Al Jazeera English' },
+  { handle: 'france24_en', label: 'France 24' },
+  { handle: 'KyivIndependent_official', label: 'Kyiv Independent' },
+  { handle: 'allafrica', label: 'allAfrica' },
+  { handle: 'liveuamap', label: 'Liveuamap' },
+  { handle: 'insiderpaper', label: 'Insider Paper' },
+  { handle: 'wartranslated', label: 'WarTranslated' },
+  { handle: 'AMK_Mapping', label: 'AMK Mapping' },
+  { handle: 'WarMonitors', label: 'War Monitors' },
+  { handle: 'clashreport', label: 'Clash Report' },
+  { handle: 'middle_east_spectator', label: 'Middle East Spectator' },
+  { handle: 'militarysummary', label: 'Military Summary' },
+  { handle: 'TheCradleMedia', label: 'The Cradle' },
+  { handle: 'QudsNen', label: 'Quds News Network' },
+  { handle: 'englishabuali', label: 'Abu Ali Express' },
+  { handle: 'presstv', label: 'Press TV' },
+  { handle: 'tassagency_en', label: 'TASS' },
+  { handle: 'United24media', label: 'UNITED24 Media' },
 ];
 
 function channels(): ChannelDef[] {
@@ -40,9 +56,12 @@ function channels(): ChannelDef[] {
   return env.map((entry) => {
     const [handle, label] = entry.split(':');
     const known = DEFAULT_CHANNELS.find((c) => c.handle.toLowerCase() === handle.toLowerCase());
-    return known ?? { handle, label: label || handle, note: 'Telegram channel' };
+    return known ?? { handle, label: label || handle };
   });
 }
+
+/** Who runs the channel / its slant, shown next to posts (newsSources.ts). */
+const noteOf = (ch: ChannelDef): string => sourceInfo(ch.label)?.note ?? 'Telegram channel';
 
 export interface TelegramPost {
   id: string;
@@ -54,11 +73,14 @@ export interface TelegramPost {
   title: string;
   text: string;
   publishedMs: number;
+  /** Where it happens, the lead country first; `mentioned` are only named in it. */
   countries: string[];
+  mentioned: string[];
+  actors: string[];
   categories: ThreatCategory[];
 }
 
-const MAX_POSTS = 800;
+const PER_CHANNEL = 120; // a busy channel must not push the quiet ones out of memory
 const REFRESH_MS = 4 * 60 * 1000;
 const GAP_MS = 1500;
 
@@ -86,6 +108,21 @@ function firstLine(text: string): string {
   return clean.length > 220 ? `${clean.slice(0, 217)}…` : clean;
 }
 
+// Signatures, links back to the channel and calls to follow: not part of the news.
+const SIGNATURE = [
+  /\s*🔗?\s*Tap the link for more:?\s*(?:https?:\/\/\S+)?/giu,
+  /\s*(?:Read|Read more|Full story|More|Source link):\s*https?:\/\/\S+/giu,
+  /\s*(?:Follow|Subscribe(?: to)?|Join)\s+@\w+[^\n]*/giu,
+  /\s*🔵\s*(?:Military Summary|Военные Сводки)[^\n]*/gu,
+  /\s*@(?:PressTV|insiderpaper|QudsNen|TheCradleMedia|tassagency_en|IntelSlava)\b/giu,
+  /\s*READ MORE\s*$/gu,
+];
+const ADVERT = /casino|sportsbook|rainbet|promo code|bonus code|use code|giveaway|boost (?:the|our) channel|sponsored|buymeacoffee|patreon\.com/i;
+const stripSignature = (t: string): string =>
+  SIGNATURE.reduce((s, re) => s.replace(re, ''), t)
+    .replace(/[ \t]+([.,])/g, '$1')
+    .trim();
+
 export function parseChannelPage(html: string, ch: ChannelDef): TelegramPost[] {
   const out: TelegramPost[] = [];
   const chunks = html.split('data-post="').slice(1);
@@ -96,23 +133,28 @@ export function parseChannelPage(html: string, ch: ChannelDef): TelegramPost[] {
     const open = chunk.indexOf('>', textStart);
     const close = chunk.indexOf('</div>', open);
     if (open < 0 || close < 0) continue;
-    const text = htmlToText(chunk.slice(open + 1, close));
-    if (text.length < 25) continue;
+    const text = stripSignature(htmlToText(chunk.slice(open + 1, close)));
+    if (text.length < 25 || ADVERT.test(text)) continue;
     const time = /<time datetime="([^"]+)"/.exec(chunk)?.[1];
     const publishedMs = time ? Date.parse(time) : NaN;
     if (!Number.isFinite(publishedMs)) continue;
+    const title = firstLine(text);
+    if (isOffTopic(title, ch.label)) continue;
+    const place = placeOf(title, text);
     out.push({
       id: `tg:${id}`,
       kind: 'telegram',
       channel: ch.handle,
       source: ch.label,
-      sourceNote: ch.note,
+      sourceNote: noteOf(ch),
       url: `https://t.me/${id}`,
-      title: firstLine(text),
+      title,
       text: text.slice(0, 1200),
       publishedMs,
-      countries: tagCountries(text),
-      categories: classify(text),
+      countries: place.countries,
+      mentioned: place.mentioned,
+      actors: actorsOf(title),
+      categories: classify(title, text),
     });
   }
   return out;
@@ -141,9 +183,12 @@ async function fetchChannel(ch: ChannelDef): Promise<number> {
 }
 
 function trim() {
-  if (posts.size <= MAX_POSTS) return;
-  const sorted = [...posts.values()].sort((a, b) => b.publishedMs - a.publishedMs);
-  for (const p of sorted.slice(MAX_POSTS)) posts.delete(p.id);
+  const per = new Map<string, number>();
+  for (const p of [...posts.values()].sort((a, b) => b.publishedMs - a.publishedMs)) {
+    const n = (per.get(p.channel) ?? 0) + 1;
+    per.set(p.channel, n);
+    if (n > PER_CHANNEL) posts.delete(p.id);
+  }
 }
 
 let running = false;
@@ -152,7 +197,11 @@ async function refresh(): Promise<void> {
   running = true;
   try {
     for (const ch of channels()) {
-      await fetchChannel(ch);
+      // Hard limit: one request that never settles must not stop every later refresh.
+      await withDeadline(fetchChannel(ch), 25_000, ch.handle).catch(() => {
+        const prev = channelStatus.get(ch.handle);
+        channelStatus.set(ch.handle, { ok: false, lastOk: prev?.lastOk ?? null, count: 0 });
+      });
       await new Promise((r) => setTimeout(r, GAP_MS));
     }
     trim();
@@ -168,14 +217,14 @@ export function startTelegram(): void {
   onWake(run);
 }
 
-/** Recent posts, newest first, optionally only those mentioning a country. */
+/** Recent posts, newest first, optionally only those about a country (it happens there, or it is the attacker). */
 export function telegramPosts(opts: { iso3?: string; limit?: number; sinceMs?: number } = {}): TelegramPost[] {
   let list = [...posts.values()];
-  if (opts.iso3) list = list.filter((p) => p.countries.includes(opts.iso3!));
+  if (opts.iso3) list = list.filter((p) => p.countries.includes(opts.iso3!) || p.actors.includes(opts.iso3!));
   if (opts.sinceMs) list = list.filter((p) => p.publishedMs >= opts.sinceMs!);
   return list.sort((a, b) => b.publishedMs - a.publishedMs).slice(0, opts.limit ?? 100);
 }
 
 export function telegramStatus() {
-  return channels().map((c) => ({ handle: c.handle, label: c.label, note: c.note, ...(channelStatus.get(c.handle) ?? { ok: false, lastOk: null, count: 0 }) }));
+  return channels().map((c) => ({ handle: c.handle, label: c.label, note: noteOf(c), ...(channelStatus.get(c.handle) ?? { ok: false, lastOk: null, count: 0 }) }));
 }

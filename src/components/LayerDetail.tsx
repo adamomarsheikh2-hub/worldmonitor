@@ -8,6 +8,7 @@ import { translate, useLang, type Lang, type StringKey } from '../i18n';
 import { LAYER_COLORS, SHIP_COLORS, type LayerData } from '../services/layers';
 import { findPicked, riskColor, riskLevel } from '../lib/overlay';
 import { Flag } from './Flag';
+import { SourceLink } from './SourceLink';
 
 const ft = (m: number | null, lang: string) =>
   m == null ? '—' : `${Math.round(m).toLocaleString(lang === 'de' ? 'de-DE' : 'en-GB')} ft`;
@@ -89,9 +90,9 @@ export function LayerDetail() {
         <Row k={t('ld.alt')} v={alt(a[4], lang)} />
         <Row k={t('ld.speed')} v={a[5] == null ? '—' : `${a[5]} kt`} />
         <Row k={t('ld.heading')} v={a[3] == null ? '—' : `${a[3]}°`} />
-        <a className="ld-link" href={`https://globe.adsb.lol/?icao=${a[0]}`} target="_blank" rel="noreferrer">
-          {t('ld.track')} ↗
-        </a>
+        <SourceLink className="ld-link" to={{ url: `https://globe.adsb.lol/?icao=${a[0]}`, title, source: 'adsb.lol', kind: 'page' }}>
+          {t('ld.track')}
+        </SourceLink>
         <p className="ld-note">{t('ld.aircraftNote')}</p>
       </>
     );
@@ -118,9 +119,9 @@ export function LayerDetail() {
         <Row k={t('ld.course')} v={s[3] == null ? '—' : `${s[3]}°`} />
         <Row k={t('ld.dest')} v={s[7] || '—'} />
         <Row k="MMSI" v={s[0]} />
-        <a className="ld-link" href={`https://www.marinetraffic.com/en/ais/details/ships/mmsi:${s[0]}`} target="_blank" rel="noreferrer">
-          MarineTraffic ↗
-        </a>
+        <SourceLink className="ld-link" to={{ url: `https://www.marinetraffic.com/en/ais/details/ships/mmsi:${s[0]}`, title, source: 'MarineTraffic', kind: 'page' }}>
+          MarineTraffic
+        </SourceLink>
       </>
     );
   } else if (picked.layer === 'chokepoints') {

@@ -8,37 +8,62 @@ import {
   fmtPct,
   fmtPrice,
   getStock,
+  getStockNews,
   getStockNote,
   upDown,
   type StockDetail as Detail,
+  type StockNews,
   type StockNote,
 } from '../services/markets';
 import { TradingViewChart } from './TradingViewChart';
 import { AreaChart } from './PriceChart';
+import { SourceLink } from './SourceLink';
+import { Retry } from './Retry';
+import { useTerm } from '../lib/terms';
 
 export function StockDetail() {
   const { stock, closeStock, theme } = useApp();
   const { t, lang, ago } = useLang();
   const [d, setD] = useState<Detail | null>(null);
   const [err, setErr] = useState(false);
+  const [news, setNews] = useState<StockNews[] | null | 'loading'>('loading');
+  const [tvFailed, setTvFailed] = useState(false);
+  const [noteTry, setNoteTry] = useState(0);
+  const term = useTerm();
   const [note, setNote] = useState<StockNote | null | 'loading' | 'off'>('loading');
 
   useEffect(() => {
     if (!stock) return;
     setD(null);
     setErr(false);
-    setNote('loading');
+    setNews('loading');
+    setTvFailed(false);
     let alive = true;
     getStock(stock)
       .then((r) => alive && setD(r))
       .catch(() => alive && setErr(true));
-    getStockNote(stock, lang)
+    getStockNews(stock)
+      .then((r) => alive && setNews(r.items))
+      .catch(() => alive && setNews(null));
+    return () => {
+      alive = false;
+    };
+  }, [stock]);
+
+  // The note needs a price history, so a chart-only listing (EXCHANGE:SYMBOL) gets none.
+  const sym = d?.symbol;
+  const noNote = !sym || sym.includes(':');
+  useEffect(() => {
+    if (noNote) return;
+    setNote('loading');
+    let alive = true;
+    getStockNote(sym!, lang)
       .then((r) => alive && setNote(r.ai ? r.note : 'off'))
       .catch(() => alive && setNote(null));
     return () => {
       alive = false;
     };
-  }, [stock, lang]);
+  }, [sym, noNote, lang, noteTry]);
 
   useEscape(!!stock, ESC_LAYER.stock, closeStock);
   const dlg = useRef<HTMLDivElement>(null);
@@ -68,10 +93,12 @@ export function StockDetail() {
             <div className="sd-head">
               <div>
                 <div className="cp-kicker">
-                  {d.symbol} · {d.exchange}
+                  {d.symbol}
+                  {d.exchange ? ` · ${d.exchange}` : ''}
                 </div>
-                <div className="sd-name">{d.name}</div>
+                <div className="sd-name">{term(d.name)}</div>
               </div>
+              {d.price != null && (
               <div className="sd-price">
                 <strong>{fmt(d.price)}</strong>
                 <span className={`chg ${upDown(d.changePct)}`}>
@@ -82,19 +109,38 @@ export function StockDetail() {
                   {d.time ? ago(d.time) : ''}
                 </span>
               </div>
+              )}
             </div>
 
             <div className="sd-body">
               <div className="sd-main">
-                {d.tv ? (
-                  <TradingViewChart symbol={d.tv} lang={lang} theme={theme === 'navy' ? 'dark' : 'light'} />
+                {d.tv && d.widget && !tvFailed ? (
+                  <TradingViewChart symbol={d.tv} lang={lang} theme={theme === 'navy' ? 'dark' : 'light'} onFail={() => setTvFailed(true)} />
                 ) : (
                   <>
-                    <div className="cp-note">{t('mk.ownChart')}</div>
+                    <div className="cp-note">
+                      {t(d.closes.length < 2 ? 'mk.noChart' : tvFailed ? 'mk.tvFailed' : 'mk.ownChart')}
+                    </div>
                     <AreaChart closes={d.closes} times={d.times} height={220} format={(v) => fmt(v)} lang={lang} />
                   </>
                 )}
-                <div className="sd-stats">
+                <div className="sd-links">
+                  {d.spot && d.widget && <span className="cp-note">{t('mk.spotNote')}</span>}
+                  {d.tv && (
+                    <SourceLink
+                      className="sd-tv"
+                      to={{
+                        url: `https://www.tradingview.com/symbols/${d.tv.replace(':', '-')}/`,
+                        title: `${d.name} (${d.tv})`,
+                        source: 'TradingView',
+                        kind: 'page',
+                      }}
+                    >
+                      {t('mk.onTradingView')}
+                    </SourceLink>
+                  )}
+                </div>
+                {d.price != null && <div className="sd-stats">
                   <div>
                     <span>{t('mk.dayRange')}</span>
                     {fmt(d.dayLow)} – {fmt(d.dayHigh)}
@@ -111,12 +157,12 @@ export function StockDetail() {
                     <span>{t('mk.currency')}</span>
                     {d.currency}
                   </div>
-                </div>
+                </div>}
               </div>
 
               <aside className="sd-side">
-                <div className="cp-sechd">{t('mk.aiNote')}</div>
-                {note === 'loading' && (
+                {!noNote && <div className="cp-sechd">{t('mk.aiNote')}</div>}
+                {!noNote && note === 'loading' && (
                   <>
                     <div className="brief-empty">{t('brief.generating')}</div>
                     {[80, 95, 70].map((w, i) => (
@@ -124,9 +170,9 @@ export function StockDetail() {
                     ))}
                   </>
                 )}
-                {note === 'off' && <div className="brief-empty">{t('brief.noAi')}</div>}
-                {note === null && <div className="brief-empty">{t('brief.failed')}</div>}
-                {note && typeof note === 'object' && (
+                {!noNote && note === 'off' && <div className="brief-empty">{t('brief.noAi')}</div>}
+                {!noNote && note === null && <Retry text={t('brief.failed')} onRetry={() => setNoteTry((n) => n + 1)} />}
+                {!noNote && note && typeof note === 'object' && (
                   <div className="brief">
                     <p className="brief-sum">{note.summary}</p>
                     {note.drivers.length > 0 && (
@@ -158,15 +204,17 @@ export function StockDetail() {
                 <div className="cp-sechd" style={{ marginTop: 16 }}>
                   {t('mk.companyNews')}
                 </div>
-                {d.news.length === 0 && <div className="brief-empty">{t('mk.noNews')}</div>}
+                {news === 'loading' && <div className="brief-empty">{t('mk.loading')}</div>}
+                {news === null && <div className="brief-empty">{t('mk.newsFail')}</div>}
+                {Array.isArray(news) && news.length === 0 && <div className="brief-empty">{t('mk.noNews')}</div>}
                 <div className="cp-news">
-                  {d.news.map((n) => (
-                    <a className="cp-nitem" key={n.url || n.title} href={n.url} target="_blank" rel="noreferrer">
+                  {Array.isArray(news) && news.map((n) => (
+                    <SourceLink className="cp-nitem" key={n.url || n.title} to={{ url: n.url, title: n.title, source: n.source, publishedMs: n.publishedMs }}>
                       <span className="cp-nmeta">
                         {n.source} · {ago(n.publishedMs)}
                       </span>
                       <span className="cp-ntitle">{n.title}</span>
-                    </a>
+                    </SourceLink>
                   ))}
                 </div>
               </aside>

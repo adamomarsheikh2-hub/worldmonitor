@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useIntroGlobe } from './useIntroGlobe';
 import styles from './Intro.module.css';
 import { LS_THEME } from '../lib/constants';
+import { useLang } from '../i18n';
 import { LS_RAIL_MIN, globeFitK } from '../lib/globeHandoff';
 
 const LS_INTRO_THEME = 'asteriaIntroTheme';
@@ -16,6 +17,7 @@ function readIntroTheme(): boolean {
 }
 
 export function Intro() {
+  const { t } = useLang();
   const navigate = useNavigate();
   const [light, setLight] = useState<boolean>(readIntroTheme);
   const [exiting, setExiting] = useState(false);
@@ -95,19 +97,18 @@ export function Intro() {
       <main className={styles.content}>
         <span className={styles.tick} />
         <div className={styles.eyebrow}>
-          Global<span className={styles.sep}>·</span>World Monitor
+          {t('in.global')}<span className={styles.sep}>·</span>{t('in.monitor')}
         </div>
         <h1 className={styles.headline}>
-          The world,
+          {t('in.head1')}
           <br />
-          continuously watched.
+          {t('in.head2')}
         </h1>
         <p className={styles.sub}>
-          Every country, every flashpoint — news, government, threat levels and markets,
-          scored and surfaced the moment they move.
+          {t('in.sub')}
         </p>
         <button className={styles.cta} onClick={enterMonitor}>
-          <span>Enter the monitor</span>
+          <span>{t('in.enter')}</span>
           <span className={styles.ln} />
         </button>
       </main>
@@ -115,10 +116,10 @@ export function Intro() {
       <button
         className={styles.navyToggle}
         onClick={() => setLight((v) => !v)}
-        aria-label="Toggle theme"
+        aria-label={t('in.theme')}
       >
         <span className={styles.nd} />
-        <span className={styles.nl}>{light ? 'LIGHT' : 'NAVY'}</span>
+        <span className={styles.nl}>{t(light ? 'top.light' : 'top.dark').toUpperCase()}</span>
       </button>
     </div>
   );

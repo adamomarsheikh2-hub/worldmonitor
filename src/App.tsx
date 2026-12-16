@@ -15,9 +15,11 @@ import { IntelligenceView } from './components/IntelligenceView';
 import { CountryPanel } from './components/CountryPanel';
 import { ChatWidget } from './components/ChatWidget';
 import { MarketsRail, TickerStrip } from './components/MarketsRail';
+import { MarketSearch } from './components/MarketSearch';
 import { StockDetail } from './components/StockDetail';
 import { LayersPanel } from './components/LayersPanel';
 import { LayerDetail } from './components/LayerDetail';
+import { Reader } from './components/Reader';
 import { useWorld } from './state/WorldContext';
 import { useLang } from './i18n';
 import { useEffect, useState } from 'react';
@@ -40,7 +42,7 @@ export function App() {
 
   return (
     <div
-      className={`app ${theme === 'navy' ? 'navy' : ''} ${breaking.length ? 'has-alerts' : ''} ${panelIso3 ? 'has-country' : ''} ${railOpen ? 'rail-open' : ''}`}
+      className={`app ${theme === 'navy' ? 'navy' : ''} ${breaking.length ? 'has-alerts' : ''} ${mode === 'markets' ? 'mode-markets' : ''} ${panelIso3 ? 'has-country' : ''} ${railOpen ? 'rail-open' : ''}`}
     >
       <div className="bgwash" />
 
@@ -64,6 +66,8 @@ export function App() {
       >
         {railOpen ? t('rail.hide') : mode === 'markets' ? t('rail.showMarkets') : t('rail.show')}
       </button>
+      {/* Where the rail is a drawer (under 1180 px) the search stays on the globe. */}
+      {mode === 'markets' && !railOpen && <MarketSearch className="mks-float" />}
       {mode === 'markets' ? <MarketsRail /> : <RightRail drawerOpen={railOpen} />}
       {mode === 'markets' && <TickerStrip />}
       <CountryPanel />
@@ -79,6 +83,7 @@ export function App() {
       <IntelligenceView />
       <LayerDetail />
       <StockDetail />
+      <Reader />
     </div>
   );
 }

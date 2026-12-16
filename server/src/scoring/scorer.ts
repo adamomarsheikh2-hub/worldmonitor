@@ -54,7 +54,7 @@ import { onEventsChanged } from './pipeline';
 import { classifyFacts, classifyText, deathsIn, type Channel } from './rules';
 import { actorsOf, attribute, namesPlace } from './attribution';
 import { tokens } from './cluster';
-import { tagMentions } from '../world/geotag';
+import { isRegion, tagMentions } from '../world/geotag';
 
 export const METHOD_VERSION = 'threat-v2';
 const EVERY_MS = 15 * 60 * 1000;
@@ -306,7 +306,10 @@ const GENERIC = new Set(
 const stem = (w: string) => w.replace(/(?:ies)$/, 'y').replace(/(?<=[a-z]{3})(?:es|s)$/, '');
 export function sigOf(title: string): Set<string> {
   let t = title;
-  for (const m of tagMentions(title).reverse()) t = t.slice(0, m.index) + ' ' + t.slice(m.index + m.length);
+  for (const m of tagMentions(title).reverse()) {
+    if (isRegion(title.slice(m.index, m.index + m.length))) continue; // "Darfur", "Balochistan": a distinctive place
+    t = t.slice(0, m.index) + ' ' + t.slice(m.index + m.length);
+  }
   const out = new Set<string>();
   for (const w of tokens(t)) if (![...GENERIC].some((g) => w.startsWith(g))) out.add(stem(w));
   return out;

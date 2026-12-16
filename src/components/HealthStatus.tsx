@@ -11,6 +11,18 @@ export function HealthStatus() {
   const [status, setStatus] = useState<api.StatusResponse | null>(null);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  // The popover hangs from the top bar (so it can sit below the Breaking
+  // strip): put it under the button, inside the bar's width.
+  const [left, setLeft] = useState(0);
+  const toggle = () => {
+    const bar = ref.current?.closest('.topbar')?.getBoundingClientRect();
+    const btn = ref.current?.getBoundingClientRect();
+    if (bar && btn) {
+      const w = Math.min(360, bar.width);
+      setLeft(Math.max(0, Math.min(bar.width - w, btn.left + btn.width / 2 - w / 2 - bar.left)));
+    }
+    setOpen((v) => !v);
+  };
 
   useEffect(() => {
     let alive = true;
@@ -31,16 +43,16 @@ export function HealthStatus() {
 
   useEffect(() => {
     if (!open) return;
-    const onDoc = (e: MouseEvent) => {
+    const onDoc = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
-    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('pointerdown', onDoc);
     document.addEventListener('keydown', onKey);
     return () => {
-      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('pointerdown', onDoc);
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);
@@ -48,7 +60,7 @@ export function HealthStatus() {
   const rows: { name: string; tone: Tone; label: string; ts: number | null }[] = status
     ? [
         {
-          name: `${t('hs.news')} · Publisher RSS`,
+          name: `${t('hs.news')} · ${t('hs.rss')}`,
           tone: status.publishers?.ok ? 'ok' : 'warn',
           label: status.publishers?.ok ? 'Operational' : 'Limited',
           ts: status.publishers?.lastOk ?? null,
@@ -72,7 +84,7 @@ export function HealthStatus() {
           ts: status.gdelt?.lastOk ?? null,
         },
         {
-          name: `${t('hs.economics')} · World Bank`,
+          name: `${t('hs.economics')} · ${t('cp.wb')}`,
           tone: status.economics.ok ? 'ok' : 'down',
           label: status.economics.ok ? 'Operational' : 'Unavailable',
           ts: status.economics.lastOk,
@@ -134,15 +146,21 @@ export function HealthStatus() {
     <div className="health" ref={ref}>
       <button
         className={`healthbtn ${overall}`}
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggle}
+        aria-expanded={open}
         title={overallLabel}
         aria-label={t('hs.aria', { label: overallLabel })}
       >
         {t('top.sources')}
       </button>
       {open && (
-        <div className="healthpop">
-          <div className="healthhd">{overallLabel}</div>
+        <div className="healthpop" style={{ left }}>
+          <div className="healthhd">
+            <span>{overallLabel}</span>
+            <button type="button" className="healthx" onClick={() => setOpen(false)} aria-label={t('ui.close')}>
+              ✕
+            </button>
+          </div>
           {rows.map((r) => (
             <div className="healthrow" key={r.name}>
               <span className={`hdot ${r.tone}`} />

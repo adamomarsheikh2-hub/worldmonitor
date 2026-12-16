@@ -1,12 +1,16 @@
 // Markets API.
 //   GET /api/markets                  → global snapshot + each country's index day change
 //   GET /api/markets/country/:iso3    → benchmark index (1y) + largest listed companies
-//   GET /api/stock/:symbol            → quote, 1y history, TradingView symbol, company news
+//   GET /api/markets/search?q=        → listings for a ticker, company name or EXCHANGE:SYMBOL
+//   GET /api/stock/:symbol            → quote, 1y history, TradingView symbol
+//   GET /api/stock/:symbol/news       → company news (slower, so separate)
 //   GET /api/stock/:symbol/ai?lang=   → AI note on what is moving the stock (cached 3h)
 import express, { type Request, type Response } from 'express';
 import { COMPANIES, COUNTRY_INDEX, SNAPSHOT } from './registry';
 import { SYMBOL_RE, history, quote, quotes, type Quote } from './yahoo';
-import { tvSymbol } from './tv';
+import { inWidget, spotChart, tvSymbol } from './tv';
+import { exchangeByTv, parseTv, yahooCandidates } from './exchanges';
+import { curatedName, homeOf, searchMarkets } from './search';
 import { fetchNews } from '../providers/googleNews';
 import { chat, llmEnabled, parseJsonObject } from '../providers/llm';
 import { kvGet, kvSet } from '../world/persist';
@@ -66,6 +70,10 @@ marketsRouter.get('/markets', (_req: Request, res: Response) => {
   res.json(snapshot);
 });
 
+marketsRouter.get('/markets/search', async (req: Request, res: Response) => {
+  res.json(await searchMarkets(typeof req.query.q === 'string' ? req.query.q : ''));
+});
+
 marketsRouter.get('/markets/country/:iso3', async (req: Request, res: Response) => {
   const iso3 = String(req.params.iso3).toUpperCase();
   const idx = COUNTRY_INDEX[iso3];
@@ -106,7 +114,36 @@ async function companyNews(name: string) {
 }
 
 marketsRouter.get('/stock/:symbol', async (req: Request, res: Response) => {
-  const symbol = String(req.params.symbol);
+  let symbol = String(req.params.symbol);
+  // "XETR:RHM": open the matching Yahoo listing, or the chart alone when there is none.
+  const direct = parseTv(symbol);
+  if (direct) {
+    const tv = `${direct.prefix}:${direct.ticker}`;
+    const found = (await Promise.all(yahooCandidates(direct.prefix, direct.ticker).map((s) => quote(s)))).find(Boolean);
+    if (!found) {
+      const ex = exchangeByTv(direct.prefix);
+      const name = curatedName(tv);
+      res.json({
+        symbol: tv,
+        name: name ?? tv,
+        currency: '',
+        exchange: ex?.name ?? direct.prefix,
+        type: '',
+        price: null, change: null, changePct: null, dayHigh: null, dayLow: null, high52: null, low52: null, volume: null,
+        time: 0,
+        stale: false,
+        digits: null,
+        tv,
+        widget: inWidget(tv),
+        spot: false,
+        iso3: name ? (ex?.iso3 ?? null) : null,
+        closes: [],
+        times: [],
+      });
+      return;
+    }
+    symbol = found.symbol;
+  }
   if (!SYMBOL_RE.test(symbol)) {
     res.status(400).json({ error: 'bad symbol' });
     return;
@@ -117,6 +154,7 @@ marketsRouter.get('/stock/:symbol', async (req: Request, res: Response) => {
     res.status(404).json({ error: 'not found' });
     return;
   }
+  const tv = tvSymbol(base.symbol, base.exchangeCode);
   res.json({
     symbol: base.symbol,
     name: base.name,
@@ -134,11 +172,29 @@ marketsRouter.get('/stock/:symbol', async (req: Request, res: Response) => {
     time: base.time,
     stale: base.stale,
     digits: base.digits,
-    tv: tvSymbol(base.symbol, base.exchangeCode),
+    tv,
+    widget: inWidget(tv),
+    spot: spotChart(base.symbol),
+    iso3: homeOf(base.symbol, base.exchangeCode),
     closes: h?.closes ?? [],
     times: h?.times ?? [],
-    news: await companyNews(base.name).catch(() => []),
   });
+});
+
+// Company news is its own request: it waits in the shared Google News queue
+// (every country sweep uses it), which must not hold up the price and chart.
+const NEWS_WAIT_MS = 25000;
+const newsWithin = (name: string, ms: number): Promise<unknown[] | null> =>
+  Promise.race([
+    companyNews(name).catch(() => null),
+    new Promise<null>((r) => setTimeout(() => r(null), ms)),
+  ]);
+
+marketsRouter.get('/stock/:symbol/news', async (req: Request, res: Response) => {
+  const symbol = String(req.params.symbol);
+  const name = curatedName(symbol.toUpperCase()) ?? (SYMBOL_RE.test(symbol) ? (await quote(symbol))?.name : undefined);
+  // null = not available right now (as opposed to [] = searched, nothing found).
+  res.json({ items: name ? await newsWithin(name, NEWS_WAIT_MS) : [] });
 });
 
 interface StockNote {
@@ -201,7 +257,7 @@ async function stockNote(symbol: string, lang: 'en' | 'de', key: string): Promis
   }
   const h = await history(symbol);
   if (!h) return { status: 404, body: { error: 'not found' } };
-  const news = (await companyNews(h.name).catch(() => [])) as { title: string; source: string; publishedMs: number }[];
+  const news = ((await newsWithin(h.name, NEWS_WAIT_MS)) ?? []) as { title: string; source: string; publishedMs: number }[];
   const closes = h.closes;
   const perf = (days: number) =>
     closes.length > days ? (((closes[closes.length - 1] - closes[closes.length - 1 - days]) / closes[closes.length - 1 - days]) * 100).toFixed(1) : 'n/a';

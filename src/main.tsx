@@ -11,13 +11,14 @@ import { LangProvider } from './i18n';
 import { MarketsProvider } from './state/MarketsContext';
 import { LayersProvider } from './state/LayersContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { TouchKeyboard } from './components/TouchKeyboard';
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
       <LangProvider>
-        <BrowserRouter>
+        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <Routes>
             <Route path="/" element={<Intro />} />
             <Route
@@ -46,6 +47,7 @@ createRoot(document.getElementById('root')!).render(
             />
           </Routes>
         </BrowserRouter>
+        <TouchKeyboard />
       </LangProvider>
     </ErrorBoundary>
   </StrictMode>,

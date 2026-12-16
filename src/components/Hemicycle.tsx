@@ -1,3 +1,5 @@
+import { useLang } from '../i18n';
+
 // Parliament seat chart: seats laid out in concentric half-rings, filled left
 // to right by party. Falls back to a neutral fill when composition is unknown.
 interface Party {
@@ -27,6 +29,7 @@ function layout(n: number): { x: number; y: number; a: number }[] {
 }
 
 export function Hemicycle({ seats, parties }: { seats: number; parties: Party[] }) {
+  const { t } = useLang();
   const n = Math.min(Math.max(seats, 1), 900);
   const pts = layout(n);
   const rows = Math.max(1, Math.min(16, Math.round(Math.sqrt(n / 3.6))));
@@ -42,7 +45,7 @@ export function Hemicycle({ seats, parties }: { seats: number; parties: Party[] 
 
   return (
     <div className="hemi">
-      <svg viewBox="-1.08 -1.08 2.16 1.16" className="hemi-svg" role="img" aria-label={`${seats} seats`}>
+      <svg viewBox="-1.08 -1.08 2.16 1.16" className="hemi-svg" role="img" aria-label={`${seats} ${t('cp.seats')}`}>
         {pts.map((p, i) => (
           <circle key={i} cx={p.x} cy={p.y} r={dot} fill={colors[i] ?? 'var(--faint)'} />
         ))}

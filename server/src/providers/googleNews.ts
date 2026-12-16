@@ -2,6 +2,8 @@
 import { XMLParser } from 'fast-xml-parser';
 import type { RawArticle } from '../types';
 import { classify } from '../world/threat';
+import { withDeadline } from '../lib/deadline';
+import { isOffTopic } from '../world/newsfilter';
 
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_' });
 
@@ -71,9 +73,9 @@ const JUNK_TITLE = new RegExp(
 const LIFESTYLE = /restaurant|wagyu|lobster|brunch|cocktail|recipe|michelin|where to eat|things to do|best places to|travel guide|food festival/i;
 const JUNK_SOURCE = /karlobag|sportsbook|oddschecker|covers\.com|action network|bleacher report|sportskeeda|dotesports|esports/i;
 
-/** True for Google News results that are ads, betting, esports or lifestyle filler. */
+/** True for Google News results that are ads, betting, lifestyle filler, sport, entertainment or history. */
 export function isJunkHeadline(title: string, source = ''): boolean {
-  if (JUNK_TITLE.test(title) || JUNK_SOURCE.test(source)) return true;
+  if (JUNK_TITLE.test(title) || JUNK_SOURCE.test(source) || isOffTopic(title, source)) return true;
   return LIFESTYLE.test(title) && classify(title).length === 0;
 }
 
@@ -112,7 +114,8 @@ export async function fetchNews(query: string, windowDays = 7): Promise<RawArtic
 export async function fetchNewsStrict(query: string, windowDays = 7): Promise<RawArticle[]> {
   await acquire();
   try {
-    return await fetchNewsNow(query, windowDays);
+    // Hard limit on top of the abort timer: a hung download must give its slot back.
+    return await withDeadline(fetchNewsNow(query, windowDays), 25_000, 'Google News');
   } finally {
     release();
   }

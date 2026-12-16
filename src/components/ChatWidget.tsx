@@ -4,7 +4,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLang } from '../i18n';
 import { ESC_LAYER, useEscape } from '../lib/useEscape';
-import { askChat, type ChatTurn } from '../services/world';
+import { ChatError, askChat, type ChatErrorCode, type ChatTurn } from '../services/world';
+import { Retry } from './Retry';
 
 const LS_CHAT = 'wmChat';
 
@@ -50,7 +51,7 @@ export function ChatWidget({ iso3, focusName, className = '' }: { iso3: string |
   });
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<ChatErrorCode | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -61,7 +62,7 @@ export function ChatWidget({ iso3, focusName, className = '' }: { iso3: string |
       /* ignore */
     }
     bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: 'smooth' });
-  }, [turns, busy]);
+  }, [turns, busy, err]);
 
   useEffect(() => {
     if (open) inputRef.current?.focus();
@@ -69,19 +70,23 @@ export function ChatWidget({ iso3, focusName, className = '' }: { iso3: string |
   // Escape closes the chat first, not the country panel under it.
   useEscape(open, ESC_LAYER.chat, () => setOpen(false));
 
-  const send = async (text: string) => {
+  const send = (text: string) => {
     const q = text.trim();
     if (!q || busy) return;
-    const next = [...turns, { role: 'user' as const, content: q }];
-    setTurns(next);
+    // A question that got no answer is replaced, not sent along with the new one.
+    const before = turns[turns.length - 1]?.role === 'user' ? turns.slice(0, -1) : turns;
     setInput('');
+    void ask([...before, { role: 'user', content: q }]);
+  };
+  const ask = async (next: ChatTurn[]) => {
+    setTurns(next);
     setErr(null);
     setBusy(true);
     try {
       const reply = await askChat(next, iso3, lang);
       setTurns([...next, { role: 'assistant', content: reply }]);
     } catch (e) {
-      setErr((e as Error).message || t('chat.error'));
+      setErr(e instanceof ChatError ? e.code : 'ai-failed');
     } finally {
       setBusy(false);
     }
@@ -99,7 +104,10 @@ export function ChatWidget({ iso3, focusName, className = '' }: { iso3: string |
               {focusName && <div className="chat-focus">{t('chat.about', { name: focusName })}</div>}
             </div>
             {turns.length > 0 && (
-              <button className="chat-clear" onClick={() => setTurns([])}>
+              <button className="chat-clear" onClick={() => {
+                setTurns([]);
+                setErr(null);
+              }}>
                 {t('chat.clear')}
               </button>
             )}
@@ -124,7 +132,7 @@ export function ChatWidget({ iso3, focusName, className = '' }: { iso3: string |
               </div>
             ))}
             {busy && <div className="chat-msg assistant chat-busy">{t('chat.thinking')}</div>}
-            {err && <div className="chat-err">{err}</div>}
+            {err && !busy && turns.length > 0 && <Retry text={t(`chat.err.${err}`)} onRetry={() => void ask(turns)} />}
           </div>
           <form
             className="chat-input"

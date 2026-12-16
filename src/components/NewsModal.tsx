@@ -1,8 +1,11 @@
 import { useApp } from "../state/AppContext";
 import { useData } from "../state/DataContext";
 import { COUNTRIES, SCORE_TIERS } from "../data/countries";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useLang } from "../i18n";
+import { useCountryName, useTerm } from "../lib/terms";
+import { openReader } from "../lib/reader";
+import { Outlets, SourceBox, SourceFrame, useReaderInfo } from "./Reader";
 import { ESC_LAYER, useDialogFocus, useEscape } from "../lib/useEscape";
 import {
   actClass,
@@ -23,10 +26,19 @@ export function NewsModal() {
     openCountryFromNews,
   } = useApp();
   const { newsById } = useData();
-  const { t, lang } = useLang();
-  useEscape(!!newsId, ESC_LAYER.news, closeNews);
+  const { t, lang, ago } = useLang();
+  const term = useTerm();
+  const country = useCountryName();
+  const [frame, setFrame] = useState<{ id: string; url: string } | null>(null);
+  const close = () => {
+    setFrame(null);
+    closeNews();
+  };
+  useEscape(!!newsId, ESC_LAYER.news, close);
   const dlg = useRef<HTMLDivElement>(null);
   useDialogFocus(!!newsId && !!newsById(newsId), dlg);
+
+  const { info } = useReaderInfo(newsId ? newsById(newsId)?.url : undefined);
 
   const locale = lang === "de" ? "de-DE" : "en-GB";
   if (!newsId) return null;
@@ -37,16 +49,19 @@ export function NewsModal() {
   const isSaved = !!saved[n.id];
   const isPrio = !!prio[n.id];
 
+  // The publisher's page, read inside the popup.
+  const frameUrl = frame?.id === n.id ? frame.url : null;
+
   const related = n.related.map((name) => ({
     name,
-    sub: COUNTRIES[name] ? SCORE_TIERS[COUNTRIES[name].score].label : t("nm.tracked"),
+    sub: COUNTRIES[name] ? term(SCORE_TIERS[COUNTRIES[name].score].label) : t("nm.tracked"),
     profiled: !!COUNTRIES[name],
   }));
 
   return (
-    <div className="scrim" onClick={closeNews}>
+    <div className="scrim" onClick={close}>
       <div
-        className="modal"
+        className={`modal${frameUrl ? " rd-modal framed" : ""}`}
         ref={dlg}
         role="dialog"
         aria-modal="true"
@@ -54,15 +69,31 @@ export function NewsModal() {
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
       >
+        {frameUrl && (
+          <div className="rd-head">
+            <div className="rd-bar">
+              <button type="button" className="rd-btn" onClick={() => setFrame(null)}>
+                ‹ {t("rd.summary")}
+              </button>
+              <span className="rd-meta">{n.source}</span>
+              <button type="button" className="rd-close" aria-label={t("ui.close")} onClick={close}>
+                ✕
+              </button>
+            </div>
+            <div className="rd-title">{n.headline}</div>
+          </div>
+        )}
+        {frameUrl && <SourceFrame url={frameUrl} title={n.headline} source={n.source} />}
+        {!frameUrl && (<>
         <div className={`mhead t-${tier}`}>
-          <button className="mclose" aria-label={t("ui.close")} onClick={closeNews}>
+          <button className="mclose" aria-label={t("ui.close")} onClick={close}>
             ✕
           </button>
           <div className="mtop">
-            <span className="mcat">{n.category}</span>
-            <span className="mcat">{n.type}</span>
+            <span className="mcat">{term(n.category)}</span>
+            <span className="mcat">{term(n.type)}</span>
             <span className="msource">
-              {n.source} · {n.date} · {n.time}
+              {n.source} · {n.publishedMs ? ago(n.publishedMs) : `${n.date} · ${n.time}`}
             </span>
           </div>
           <div className="mhline">{n.headline}</div>
@@ -71,7 +102,7 @@ export function NewsModal() {
               className="hidot"
               style={{ background: tintHex(n.country) }}
             />
-            {n.country}
+            {country(n.country)}
           </div>
           <div className="mscores">
             <div className="mscore">
@@ -100,17 +131,6 @@ export function NewsModal() {
         <div className="mbody">
           <div className="msummary">{n.summary}</div>
 
-          {n.url && (
-            <a
-              className="msrclink"
-              href={n.url}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {t("nm.readSource")}
-            </a>
-          )}
-
           <div className="mprov">
             {n.source}
             {n.publishedMs
@@ -129,6 +149,9 @@ export function NewsModal() {
               })}
             </div>
           )}
+
+          {n.url && <SourceBox url={n.url} source={n.source} onRead={(url) => setFrame({ id: n.id, url })} />}
+          {info && <Outlets list={info.outlets} onOpen={openReader} />}
 
           {n.detail?.trim() && (
             <div className="mblock">
@@ -170,7 +193,7 @@ export function NewsModal() {
           <div className="mactband">
             <span className={`act ${actClass(displayAction(n))}`}>
               <span className="actd" />
-              {displayAction(n)}
+              {term(displayAction(n))}
             </span>
             {n.actionLine?.trim() && (
               <div>
@@ -189,7 +212,7 @@ export function NewsModal() {
               <div className="mtags">
                 {n.sectors.map((s) => (
                   <span className="mtag nav" key={s}>
-                    {s}
+                    {term(s)}
                   </span>
                 ))}
               </div>
@@ -213,7 +236,7 @@ export function NewsModal() {
                       className="hidot"
                       style={{ background: tintHex(r.name) }}
                     />
-                    <span className="rrn">{r.name}</span>
+                    <span className="rrn">{country(r.name)}</span>
                     <span className="rrs">{r.sub}</span>
                     <span className="rrgo">→</span>
                   </div>
@@ -237,6 +260,7 @@ export function NewsModal() {
             </button>
           </div>
         </div>
+        </>)}
       </div>
     </div>
   );

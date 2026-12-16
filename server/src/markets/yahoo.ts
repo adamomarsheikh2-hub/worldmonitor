@@ -30,10 +30,10 @@ const cache = new Map<string, { at: number; q: Quote | null }>();
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
-export const SYMBOL_RE = /^[A-Za-z0-9.^=\-]{1,24}$/;
+export const SYMBOL_RE = /^[A-Za-z0-9.^=&\-]{1,24}$/;
 
 // Yahoo currency codes for minor units → the major currency they are quoted in.
-const MINOR_UNITS: Record<string, string> = { GBp: 'GBP', GBX: 'GBP', ZAc: 'ZAR', ZAC: 'ZAR', ILA: 'ILS' };
+const MINOR_UNITS: Record<string, string> = { GBp: 'GBP', GBX: 'GBP', ZAc: 'ZAR', ZAC: 'ZAR', ILA: 'ILS', KWF: 'KWD' };
 
 async function fetchChart(symbol: string, range: string, interval: string): Promise<Quote | null> {
   if (!SYMBOL_RE.test(symbol)) return null;
@@ -54,9 +54,9 @@ async function fetchChart(symbol: string, range: string, interval: string): Prom
     };
     const r = j.chart?.result?.[0];
     const m = r?.meta;
-    // Minor-unit quotes (pence, cents, agorot) are converted to the major unit.
+    // Minor-unit quotes (pence, cents, agorot, fils) are converted to the major unit.
     const minor = MINOR_UNITS[String(m?.currency ?? '')];
-    const div = minor ? 100 : 1;
+    const div = minor === 'KWD' ? 1000 : 100; // 1,000 fils to the Kuwaiti dinar
     const major = (v: number) => (minor ? Math.round((v / div) * 1e6) / 1e6 : v);
     const sc = (v: number | null): number | null => (v == null ? null : major(v));
     const rawPrice = num(m?.regularMarketPrice);

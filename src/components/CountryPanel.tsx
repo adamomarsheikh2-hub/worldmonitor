@@ -1,7 +1,7 @@
 // Neutral country panel: basic facts and the current situation first, with
 // tabs for government, news, threat picture, economy — and the deals &
 // investment dossier where one exists.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../state/AppContext';
 import { useWorld } from '../state/WorldContext';
 import {
@@ -21,6 +21,9 @@ import { CountryCyber } from './CountryCyber';
 import { ScoreBreakdown } from './ScoreBreakdown';
 import { appLocale, useLang, type StringKey } from '../i18n';
 import { getFeed, type FeedItem } from '../services/world';
+import { SourceLink } from './SourceLink';
+import { Retry } from './Retry';
+import { useTerm } from '../lib/terms';
 
 type Tab = 'overview' | 'markets' | 'cyber' | 'briefing' | 'government' | 'news' | 'situation' | 'economy' | 'deals';
 
@@ -29,16 +32,24 @@ const profileCache = new Map<string, { at: number; p: CountryProfile }>();
 // ---- formatting ------------------------------------------------------------
 /** Fixed decimals in the app language ("2,5" in German). */
 const dec = (v: number, d: number) => v.toLocaleString(appLocale(), { minimumFractionDigits: d, maximumFractionDigits: d });
-const fmtBig = (v?: number, prefix = '') => {
-  if (v == null) return '—';
-  if (v >= 1e12) return `${prefix}${dec(v / 1e12, 2)} T`;
-  if (v >= 1e9) return `${prefix}${dec(v / 1e9, 1)} B`;
-  if (v >= 1e6) return `${prefix}${dec(v / 1e6, 1)} M`;
-  if (v >= 1e3) return `${prefix}${dec(v / 1e3, 0)} K`;
-  return `${prefix}${Math.round(v)}`;
+const fmtBig = (v: number, prefix = '') => {
+  const de = appLocale() === 'de-DE';
+  // "$5.05 T" / "5,05 Bio. $"
+  const out = (n: string, en: string, deUnit: string) =>
+    de ? [n, deUnit, prefix].filter(Boolean).join(' ') : `${prefix}${n}${en ? ` ${en}` : ''}`;
+  if (v >= 1e12) return out(dec(v / 1e12, 2), 'T', 'Bio.');
+  if (v >= 1e9) return out(dec(v / 1e9, 1), 'B', 'Mrd.');
+  if (v >= 1e6) return out(dec(v / 1e6, 1), 'M', 'Mio.');
+  if (v >= 1e3 && !de) return out(dec(v / 1e3, 0), 'K', '');
+  return out(dec(v, 0), '', '');
 };
-const fmtPct = (v?: number) => (v == null ? '—' : `${dec(v, 1)}%`);
-const fmtArea = (v: number) => `${v >= 1e6 ? `${dec(v / 1e6, 2)} M` : v >= 1e3 ? `${Math.round(v / 1e3)} K` : v} km²`;
+/** "2.5%" / "2,5 %" (narrow no-break space). */
+const pct = (v: number, d: number) => `${dec(v, d)}${appLocale() === 'de-DE' ? '\u202f%' : '%'}`;
+const usd = (v: number) => {
+  const n = v < 0.01 ? v.toLocaleString(appLocale(), { maximumSignificantDigits: 2 }) : dec(v, 3);
+  return appLocale() === 'de-DE' ? `${n} $` : `$${n}`;
+};
+const fmtArea = (v: number) => `${v < 1000 ? v.toLocaleString(appLocale()) : fmtBig(v)} km²`;
 
 // WMO weather codes → label + glyph.
 const WX_DE: Record<string, string> = {
@@ -65,7 +76,7 @@ function wx(code: number): { label: string; icon: string } {
   if (code <= 86) return { label: 'Snow showers', icon: '🌨️' };
   return { label: 'Thunderstorm', icon: '⛈️' };
 }
-const compass = (deg: number) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8];
+const compass = (deg: number, dirs: string) => dirs.split(' ')[Math.round(deg / 45) % 8];
 
 function useLocalTime(offsetSec: number | undefined) {
   const [now, setNow] = useState(Date.now());
@@ -92,11 +103,15 @@ export function CountryPanel() {
   const [p, setP] = useState<CountryProfile | null>(null);
   const [err, setErr] = useState(false);
   const [govPending, setGovPending] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const lastAttempt = useRef(0);
+  const term = useTerm();
 
   useEffect(() => {
     if (!panelIso3) return;
     const iso = panelIso3;
-    setTab(mode === 'markets' ? 'markets' : 'overview');
+    if (lastAttempt.current === attempt) setTab(mode === 'markets' ? 'markets' : 'overview'); // "Try again" keeps the tab
+    lastAttempt.current = attempt;
     setErr(false);
     const hit = profileCache.get(iso);
     if (hit && Date.now() - hit.at < 10 * 60 * 1000 && hit.p.government) {
@@ -109,17 +124,29 @@ export function CountryPanel() {
     let alive = true;
     // Two requests: facts/news/threat arrive fast; government + weather follow.
     let base: CountryProfile | null = null;
+    let again: ReturnType<typeof setTimeout> | undefined;
     let gov: Awaited<ReturnType<typeof getCountryGov>> | null = null;
     const publish = () => {
       if (!alive || !base) return;
       const merged = gov ? { ...base, ...gov } : base;
-      if (gov) profileCache.set(iso, { at: Date.now(), p: merged });
+      if (gov && base.pulseAt && !base.indicators?.failed && !base.fxFailed) profileCache.set(iso, { at: Date.now(), p: merged });
       setP(merged);
     };
     getCountry(iso)
       .then((b) => {
         base = b;
         publish();
+        // No news reading yet: the server is fetching one, so ask once more.
+        if (!b.pulseAt) {
+          again = setTimeout(() => {
+            getCountry(iso)
+              .then((b2) => {
+                base = b2;
+                publish();
+              })
+              .catch(() => {});
+          }, 15000);
+        }
       })
       .catch(() => alive && setErr(true));
     getCountryGov(iso)
@@ -131,8 +158,9 @@ export function CountryPanel() {
       .finally(() => alive && setGovPending(false));
     return () => {
       alive = false;
+      clearTimeout(again);
     };
-  }, [panelIso3]);
+  }, [panelIso3, attempt]);
 
   // Switching World/Markets with a panel open jumps to the matching tab.
   useEffect(() => {
@@ -201,7 +229,7 @@ export function CountryPanel() {
           <span className="cp-name">{name}</span>
         </div>
         <div className="cp-sub">
-          {p ? `${p.meta.subregion || p.meta.region}` : idx ? idx.subregion || idx.region : ''}
+          {p ? term(p.meta.subregion || p.meta.region) : idx ? term(idx.subregion || idx.region) : ''}
           {localTime && (
             <>
               {' '}
@@ -254,9 +282,17 @@ export function CountryPanel() {
       </div>
 
       <div className="cp-body">
-        {err && <div className="cp-empty">{tr('cp.loadFail')}</div>}
+        {err && !p && tab !== 'markets' && tab !== 'briefing' && tab !== 'cyber' && (
+          <Retry text={tr('cp.loadFail')} onRetry={() => setAttempt((n) => n + 1)} />
+        )}
+        {p &&
+          !govPending &&
+          (tab === 'overview' || tab === 'economy') &&
+          (!p.indicators || !!p.indicators.failed || p.fxFailed || !p.government) && (
+            <Retry text={tr('cp.partFail')} onRetry={() => setAttempt((n) => n + 1)} />
+          )}
         {!p && !err && tab !== 'markets' && tab !== 'briefing' && tab !== 'cyber' && <Skeleton />}
-        {p && tab === 'overview' && <Overview p={p} onBorder={openPanel} />}
+        {p && tab === 'overview' && <Overview p={p} pending={govPending} onBorder={openPanel} />}
         {tab === 'briefing' && <CountryBriefView iso3={panelIso3} />}
         {tab === 'markets' && <CountryMarkets iso3={panelIso3} />}
         {tab === 'cyber' && <CountryCyber iso3={panelIso3} />}
@@ -278,22 +314,54 @@ export function CountryPanel() {
   );
 }
 
+/** Wikidata's label in the UI language; the English one where it has no German. */
+const pick = (lang: string, en: string, de?: string) => (lang === 'de' && de ? de : en);
+
+/** What a missing figure shows: the source has no value, or it didn't answer. */
+function useGap() {
+  const { t: tr } = useLang();
+  return (src: string, failed: boolean) => <span className="cp-gap">{tr(failed ? 'cp.notNow' : 'cp.noData', { src })}</span>;
+}
+type IndicatorKey = Exclude<keyof NonNullable<CountryProfile['indicators']>, 'failed'>;
+/** Value and year for a World Bank figure, or why there is none. */
+function useIndicator(p: CountryProfile) {
+  const { t: tr } = useLang();
+  const gap = useGap();
+  return (k: IndicatorKey, show: (v: number) => string): { v: ReactNode; note?: string } => {
+    const i = p.indicators?.[k];
+    if (i) return { v: show(i.value), note: i.year };
+    const failed = !p.indicators || !!p.indicators.failed?.includes(k);
+    return { v: gap(tr(failed ? 'cp.wb' : 'cp.wbOf'), failed) };
+  };
+}
+
 /** Office label, marked when the holder is acting / interim. */
 function useOffice() {
-  const { t: tr } = useLang();
-  return (l: Leader) => (l.acting ? tr('cp.acting', { office: l.office }) : l.office);
+  const { t: tr, lang } = useLang();
+  return (l: Leader) => {
+    // Without an office item the server sends the bare role.
+    const office =
+      l.office === 'Head of state'
+        ? tr('cp.headOfState')
+        : l.office === 'Head of government'
+          ? tr('cp.headOfGov')
+          : pick(lang, l.office, l.officeDe);
+    // Wikidata writes some English offices in lower case ("president of Germany").
+    const shown = office.charAt(0).toUpperCase() + office.slice(1);
+    return l.acting ? tr('cp.acting', { office: shown }) : shown;
+  };
 }
 
 function LeaderChip({ l }: { l: Leader }) {
   const office = useOffice();
   return (
-    <a className="cp-leader" href={`https://www.wikidata.org/wiki/${l.wikidata}`} target="_blank" rel="noopener noreferrer">
+    <SourceLink className="cp-leader" to={{ url: `https://www.wikidata.org/wiki/${l.wikidata}`, title: l.name, source: 'Wikidata', kind: 'page' }}>
       {l.photo ? <img src={l.photo} alt="" loading="lazy" /> : <span className="cp-leader-ph">{l.name[0]}</span>}
       <span>
         <span className="cp-leader-n">{l.name}</span>
         <span className={`cp-leader-r${l.acting ? ' acting' : ''}`}>{office(l)}</span>
       </span>
-    </a>
+    </SourceLink>
   );
 }
 
@@ -317,39 +385,49 @@ function Row({ k, v, note }: { k: string; v: ReactNode; note?: string }) {
   );
 }
 
-function Overview({ p, onBorder }: { p: CountryProfile; onBorder: (iso3: string) => void }) {
+function Overview({ p, pending, onBorder }: { p: CountryProfile; pending: boolean; onBorder: (iso3: string) => void }) {
   const { t: tr, lang, cname } = useLang();
+  const term = useTerm();
+  const gap = useGap();
+  const ind = useIndicator(p);
+  const g = p.government;
+  const cap = g?.capital;
   const { byIso3 } = useWorld();
   const wxl = (code: number) => (lang === 'de' ? WX_DE[wx(code).label] ?? wx(code).label : wx(code).label);
   const ofGdp = tr('cp.ofGdp');
-  const ind = p.indicators ?? {};
   const w = p.weather;
   return (
     <>
       <div className="cp-sec">
         <div className="cp-region">
-          {p.meta.region}
-          {p.meta.subregion ? ` / ${p.meta.subregion}` : ''}
+          {term(p.meta.region)}
+          {p.meta.subregion ? ` / ${term(p.meta.subregion)}` : ''}
         </div>
-        <Row k={tr('cp.capital')} v={p.government?.capital?.name ?? (p.meta.capital || '—')} />
-        <Row k={tr('cp.population')} v={fmtBig(ind.population?.value)} note={ind.population?.year} />
+        <Row k={tr('cp.capital')} v={cap ? pick(lang, cap.name, cap.nameDe) : p.meta.capital || gap('Wikidata', !pending && !g)} />
+        <Row k={tr('cp.population')} {...ind('population', (v) => fmtBig(v))} />
         <Row k={tr('cp.area')} v={fmtArea(p.meta.area)} />
-        <Row k={tr('cp.gdp')} v={fmtBig(ind.gdp?.value, '$')} note={ind.gdp?.year} />
-        <Row k={tr('cp.debt')} v={ind.debt ? `${dec(ind.debt.value, 0)}% ${ofGdp}` : '—'} note={ind.debt?.year} />
+        <Row k={tr('cp.gdp')} {...ind('gdp', (v) => fmtBig(v, '$'))} />
+        <Row k={tr('cp.debt')} {...ind('debt', (v) => `${pct(v, 0)} ${ofGdp}`)} />
         <Row k={tr('cp.currency')} v={p.meta.currencies.map((c) => `${c.code}`).join(', ') || '—'} />
         <Row
           k={tr('cp.usdRate')}
-          v={p.fx ? (p.fx.code === 'USD' ? '—' : `1 ${p.fx.code} = $${p.fx.usd < 0.01 ? p.fx.usd.toLocaleString(appLocale(), { maximumSignificantDigits: 2 }) : dec(p.fx.usd, 3)}`) : '—'}
-          note={p.fx && p.fx.code !== 'USD' ? 'LIVE' : undefined}
+          v={
+            p.meta.currencies[0]?.code === 'USD'
+              ? tr('cp.usesUsd')
+              : p.fx
+                ? `1 ${p.fx.code} = ${usd(p.fx.usd)}`
+                : gap('open.er-api.com', !!p.fxFailed)
+          }
+          note={p.fx && p.fx.code !== 'USD' ? tr('cp.live') : undefined}
         />
-        <Row k={tr('cp.languages')} v={p.meta.languages.join(', ') || '—'} />
-        <Row k={tr('cp.system')} v={p.government?.system[0] ?? '—'} />
+        <Row k={tr('cp.languages')} v={((lang === 'de' && p.meta.languagesDe) || p.meta.languages).join(', ') || '—'} />
+        <Row k={tr('cp.system')} v={g?.system[0] ? pick(lang, g.system[0], g.systemDe?.[0]) : pending ? '…' : gap('Wikidata', !g)} />
       </div>
 
       {w && (
         <div className="cp-sec">
           <div className="cp-sechd">
-            {tr('cp.weather')} · {p.weatherAt}
+            {tr('cp.weather')} · {pick(lang, p.weatherAt, p.weatherAtDe)}
           </div>
           <div className="cp-wx">
             <span className="cp-wx-i">{wx(w.code).icon}</span>
@@ -357,10 +435,10 @@ function Overview({ p, onBorder }: { p: CountryProfile; onBorder: (iso3: string)
             <span className="cp-wx-l">{wxl(w.code)}</span>
           </div>
           <div className="cp-wxgrid">
-            <Row k={tr('cp.wind')} v={`${Math.round(w.windKmh)} km/h ${compass(w.windDir)}`} />
-            <Row k={tr('cp.humidity')} v={`${w.humidity}%`} />
-            <Row k={tr('cp.precip')} v={`${w.precipMm} mm`} />
-            <Row k={tr('cp.clouds')} v={`${w.cloud}%`} />
+            <Row k={tr('cp.wind')} v={`${Math.round(w.windKmh)} km/h ${compass(w.windDir, tr('cp.dirs'))}`} />
+            <Row k={tr('cp.humidity')} v={pct(w.humidity, 0)} />
+            <Row k={tr('cp.precip')} v={`${w.precipMm.toLocaleString(appLocale())} mm`} />
+            <Row k={tr('cp.clouds')} v={pct(w.cloud, 0)} />
           </div>
           <div className="cp-wxdays">
             {w.daily.map((d) => (
@@ -380,6 +458,8 @@ function Overview({ p, onBorder }: { p: CountryProfile; onBorder: (iso3: string)
           </div>
         </div>
       )}
+
+      {!w && !pending && <div className="cp-note">{tr('cp.noWeather')}</div>}
 
       {p.meta.borders.length > 0 && (
         <div className="cp-sec">
@@ -405,7 +485,8 @@ function Overview({ p, onBorder }: { p: CountryProfile; onBorder: (iso3: string)
 }
 
 function Government({ p, pending }: { p: CountryProfile; pending: boolean }) {
-  const { t: tr } = useLang();
+  const { t: tr, lang } = useLang();
+  const gap = useGap();
   const g = p.government;
   if (!g && pending) return <Skeleton />;
   if (!g) return <div className="cp-empty">{tr('cp.noGov')}</div>;
@@ -413,7 +494,7 @@ function Government({ p, pending }: { p: CountryProfile; pending: boolean }) {
     <>
       <div className="cp-sec">
         <div className="cp-sechd">{tr('tab.government')}</div>
-        <Row k={tr('cp.system')} v={g.system.join(' · ') || '—'} />
+        <Row k={tr('cp.system')} v={g.system.map((s, i) => pick(lang, s, g.systemDe?.[i])).join(' · ') || gap('Wikidata', false)} />
         {g.headOfState && <LeaderCard l={g.headOfState} role={tr('cp.headOfState')} />}
         {g.headOfGovernment && g.headOfGovernment.wikidata !== g.headOfState?.wikidata && (
           <LeaderCard l={g.headOfGovernment} role={tr('cp.headOfGov')} />
@@ -422,21 +503,26 @@ function Government({ p, pending }: { p: CountryProfile; pending: boolean }) {
       {g.legislature && (
         <div className="cp-sec">
           <div className="cp-sechd">
-            {tr('cp.legislature')} · {g.legislature.name}
+            {tr('cp.legislature')} · {g.legislature.name === 'Parliament' ? tr('cp.parliament') : pick(lang, g.legislature.name, g.legislature.nameDe)}
           </div>
           {g.legislature.chambers.length === 0 && <div className="cp-note">{tr('cp.noChambers')}</div>}
           {g.legislature.chambers.map((c) => (
             <div className="cp-chamber" key={c.wikidata}>
               <div className="cp-chamber-hd">
-                <span>{c.name}</span>
+                <span>{pick(lang, c.name, c.nameDe)}</span>
                 <span className="cp-faint">{c.seats ? `${c.seats} ${tr('cp.seats')}` : ''}</span>
               </div>
-              {c.seats ? <Hemicycle seats={c.seats} parties={c.parties} /> : null}
+              {c.seats ? <Hemicycle seats={c.seats} parties={c.parties.map((x) => ({ ...x, name: pick(lang, x.name, x.nameDe) }))} /> : null}
               {c.seats && c.parties.length === 0 && (
                 <div className="cp-note">{tr(c.nonpartisan ? 'cp.nonpartisan' : 'cp.noParties')}</div>
               )}
             </div>
           ))}
+        </div>
+      )}
+      {!g.legislature && (
+        <div className="cp-note">
+          {tr('cp.legislature')}: {gap('Wikidata', false)}
         </div>
       )}
       <div className="cp-src">{tr('cp.srcWikidata')}</div>
@@ -447,15 +533,14 @@ function Government({ p, pending }: { p: CountryProfile; pending: boolean }) {
 function LeaderCard({ l, role }: { l: Leader; role: string }) {
   const office = useOffice();
   return (
-    <a className="cp-lcard" href={`https://www.wikidata.org/wiki/${l.wikidata}`} target="_blank" rel="noopener noreferrer">
+    <SourceLink className="cp-lcard" to={{ url: `https://www.wikidata.org/wiki/${l.wikidata}`, title: l.name, source: 'Wikidata', kind: 'page' }}>
       {l.photo ? <img src={l.photo} alt="" loading="lazy" /> : <span className="cp-leader-ph">{l.name[0]}</span>}
       <span>
         <span className="cp-lcard-r">{role.toUpperCase()}</span>
         <span className="cp-lcard-n">{l.name}</span>
         <span className={`cp-lcard-o${l.acting ? ' acting' : ''}`}>{office(l)}</span>
       </span>
-      <span className="cp-ext">↗</span>
-    </a>
+    </SourceLink>
   );
 }
 
@@ -464,7 +549,7 @@ function HeadlineList({ items }: { items: CountryProfile['headlines'] }) {
   return (
     <div className="cp-news">
       {items.map((h) => (
-        <a className="cp-nitem" key={h.url || h.title} href={h.url} target="_blank" rel="noreferrer">
+        <SourceLink className="cp-nitem" key={h.url || h.title} to={{ url: h.url, title: h.title, source: h.source, publishedMs: h.publishedMs }}>
           <span className="cp-nmeta">
             {h.source} · {ago(h.publishedMs)}
             {h.categories.map((c) => (
@@ -474,7 +559,7 @@ function HeadlineList({ items }: { items: CountryProfile['headlines'] }) {
             ))}
           </span>
           <span className="cp-ntitle">{h.title}</span>
-        </a>
+        </SourceLink>
       ))}
     </div>
   );
@@ -540,7 +625,7 @@ function Situation({ p }: { p: CountryProfile }) {
                 <span className="cp-split-bar">
                   <span className={`cp-split-fill c-${c}`} style={{ width: `${Math.min(100, t.split[c])}%` }} />
                 </span>
-                <span className="cp-split-v">{t.split[c]}%</span>
+                <span className="cp-split-v">{pct(t.split[c], 0)}</span>
               </div>
             ))}
           </>
@@ -560,22 +645,29 @@ function Situation({ p }: { p: CountryProfile }) {
 
 function Economy({ p }: { p: CountryProfile }) {
   const { t: tr, num } = useLang();
-  const i = p.indicators ?? {};
+  const ind = useIndicator(p);
+  const gap = useGap();
   const ofGdp = tr('cp.ofGdp');
   return (
     <div className="cp-sec">
       <div className="cp-sechd">{tr('cp.economy')}</div>
-      <Row k={tr('cp.gdp')} v={fmtBig(i.gdp?.value, '$')} note={i.gdp?.year} />
-      <Row k={tr('cp.gdpPc')} v={i.gdpPerCapita ? `$${num(Math.round(i.gdpPerCapita.value), 0)}` : '—'} note={i.gdpPerCapita?.year} />
-      <Row k={tr('cp.growth')} v={fmtPct(i.gdpGrowth?.value)} note={i.gdpGrowth?.year} />
-      <Row k={tr('cp.inflation')} v={fmtPct(i.inflation?.value)} note={i.inflation?.year} />
-      <Row k={tr('cp.unemployment')} v={fmtPct(i.unemployment?.value)} note={i.unemployment?.year} />
-      <Row k={tr('cp.debt')} v={i.debt ? `${dec(i.debt.value, 0)}% ${ofGdp}` : '—'} note={i.debt?.year} />
-      <Row k={tr('cp.military')} v={i.military ? `${dec(i.military.value, 1)}% ${ofGdp}` : '—'} note={i.military?.year} />
+      <Row k={tr('cp.gdp')} {...ind('gdp', (v) => fmtBig(v, '$'))} />
+      <Row k={tr('cp.gdpPc')} {...ind('gdpPerCapita', (v) => (appLocale() === 'de-DE' ? `${num(v, 0)} $` : `$${num(v, 0)}`))} />
+      <Row k={tr('cp.growth')} {...ind('gdpGrowth', (v) => pct(v, 1))} />
+      <Row k={tr('cp.inflation')} {...ind('inflation', (v) => pct(v, 1))} />
+      <Row k={tr('cp.unemployment')} {...ind('unemployment', (v) => pct(v, 1))} />
+      <Row k={tr('cp.debt')} {...ind('debt', (v) => `${pct(v, 0)} ${ofGdp}`)} />
+      <Row k={tr('cp.military')} {...ind('military', (v) => `${pct(v, 1)} ${ofGdp}`)} />
       <Row
         k={tr('cp.fx')}
-        v={p.fx && p.fx.code !== 'USD' ? `1 USD = ${num(p.fx.perUsd, 3)} ${p.fx.code}` : '—'}
-        note={p.fx && p.fx.code !== 'USD' ? 'LIVE' : undefined}
+        v={
+          p.meta.currencies[0]?.code === 'USD'
+            ? tr('cp.usesUsd')
+            : p.fx
+              ? `1 USD = ${num(p.fx.perUsd, 3)} ${p.fx.code}`
+              : gap('open.er-api.com', !!p.fxFailed)
+        }
+        note={p.fx && p.fx.code !== 'USD' ? tr('cp.live') : undefined}
       />
       <div className="cp-src">{tr('cp.srcEconomy')}</div>
     </div>

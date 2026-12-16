@@ -60,12 +60,13 @@ export function AreaChart({
         viewBox={`0 0 ${W} ${height}`}
         preserveAspectRatio="none"
         className="achart-svg"
-        onMouseMove={(e) => {
+        style={{ touchAction: 'pan-y' }}
+        onPointerMove={(e) => {
           const r = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
           const i = Math.round(((e.clientX - r.left) / r.width) * (closes.length - 1));
           setHover(Math.max(0, Math.min(closes.length - 1, i)));
         }}
-        onMouseLeave={() => setHover(null)}
+        onPointerLeave={() => setHover(null)}
       >
         <defs>
           <linearGradient id={`ag-${up ? 'u' : 'd'}`} x1="0" x2="0" y1="0" y2="1">

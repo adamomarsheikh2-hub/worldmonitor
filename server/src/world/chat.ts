@@ -17,12 +17,14 @@ const PER_MINUTE = 8;
 const PER_DAY = 120;
 const hits = new Map<string, number[]>();
 
-/** Returns a reason string when this visitor is over the limit. */
-export function rateLimited(ip: string): string | null {
+export type ChatError = 'ai-off' | 'rate-minute' | 'rate-day' | 'ai-failed' | 'bad-request';
+
+/** Returns which limit this visitor is over, if any. The client words it in the visitor's language. */
+export function rateLimited(ip: string): ChatError | null {
   const now = Date.now();
   const list = (hits.get(ip) ?? []).filter((t) => now - t < 86400000);
-  if (list.filter((t) => now - t < 60000).length >= PER_MINUTE) return 'Too many questions — wait a minute.';
-  if (list.length >= PER_DAY) return 'Daily question limit reached — try again tomorrow.';
+  if (list.filter((t) => now - t < 60000).length >= PER_MINUTE) return 'rate-minute';
+  if (list.length >= PER_DAY) return 'rate-day';
   list.push(now);
   // Re-insert so Map order is least-recently-active first.
   hits.delete(ip);
@@ -95,5 +97,11 @@ export async function answer(turns: ChatTurn[], opts: { iso3?: string; lang: Lan
   ].join('\n');
 
   const history = turns.slice(-8).map((t) => ({ role: t.role, content: t.content.slice(0, 2000) }));
-  return chat([{ role: 'system', content: system }, ...history], { maxTokens: 700, temperature: 0.4, timeoutMs: 60000, tag: 'chat' });
+  return chat([{ role: 'system', content: system }, ...history], {
+    maxTokens: 900,
+    temperature: 0.4,
+    timeoutMs: 25000,
+    totalMs: 50000,
+    tag: 'chat',
+  });
 }

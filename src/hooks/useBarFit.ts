@@ -35,10 +35,19 @@ export function useBarFit(bar: RefObject<HTMLElement>, mid: RefObject<HTMLElemen
     };
     fit();
     // Window, badges (counts, tension) and late fonts all show up as a resize.
-    const ro = new ResizeObserver(fit);
+    // Refit on the next frame: resizing the bar inside the callback would make
+    // the browser report a "ResizeObserver loop" error.
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(fit);
+    });
     for (const el of [b, ...b.children]) ro.observe(el);
     void document.fonts?.ready.then(fit);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      cancelAnimationFrame(raf);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }

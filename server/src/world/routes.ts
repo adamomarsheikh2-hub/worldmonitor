@@ -7,15 +7,16 @@ import express, { type Request, type Response } from 'express';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { BY_ISO3, COUNTRY_LIST, TRACKED, atlasIndex } from './countryIndex';
-import { ensurePulse, latestFlagged, threatMap, worldTension } from './sweep';
+import { ensurePulse, latestFlagged, pulseFor, threatMap, worldTension } from './sweep';
 import { getGovernment, getIndicators, getUsdRates, getWeather } from './sources';
 import { feed, type FeedQuery } from './feed';
 import { telegramStatus } from './telegram';
 import { getCountryBrief, getWorldBrief, type Lang } from './briefs';
-import { answer, rateLimited, type ChatTurn } from './chat';
+import { answer, rateLimited, type ChatError, type ChatTurn } from './chat';
 import { llmEnabled } from '../providers/llm';
 import { getChanges, getChangesSummary } from './changes';
 import { getBreaking } from './breaking';
+import { frameRoute, readerRoute } from './reader';
 
 const require = createRequire(import.meta.url);
 
@@ -72,6 +73,11 @@ const settle = async <T>(p: Promise<T>): Promise<T | null> => {
   }
 };
 
+// In-page reader popup: what we hold about an article, and whether its page may be framed (world/reader.ts).
+worldRouter.get('/reader', readerRoute);
+worldRouter.get('/frame', frameRoute);
+
+const PULSE_WAIT_MS = 3000;
 worldRouter.get('/country/:iso3', async (req: Request, res: Response) => {
   const iso3 = String(req.params.iso3).toUpperCase();
   const meta = BY_ISO3[iso3];
@@ -86,7 +92,11 @@ worldRouter.get('/country/:iso3', async (req: Request, res: Response) => {
   const [indicators, fx, pulse] = await Promise.all([
     settle(getIndicators(iso3)),
     settle(getUsdRates()),
-    settle(ensurePulse(iso3)),
+    // The facts don't wait for a slow news search: the last reading is sent, and
+    // the client asks once more when there is none yet.
+    settle(Promise.race([ensurePulse(iso3), new Promise<null>((r) => setTimeout(() => r(null), PULSE_WAIT_MS))])).then(
+      (p) => p ?? pulseFor(iso3) ?? null,
+    ),
   ]);
 
   const currency = meta.currencies[0];
@@ -96,6 +106,7 @@ worldRouter.get('/country/:iso3', async (req: Request, res: Response) => {
     meta,
     government: null,
     indicators,
+    fxFailed: !fx,
     weather: null,
     weatherAt: meta.capital || meta.name,
     fx:
@@ -124,6 +135,7 @@ worldRouter.get('/country/:iso3/gov', async (req: Request, res: Response) => {
     government: gov,
     weather,
     weatherAt: gov?.capital?.name ?? (meta.capital || meta.name),
+    weatherAtDe: gov?.capital?.nameDe,
   });
 });
 
@@ -166,7 +178,7 @@ worldRouter.get('/telegram/status', (_req: Request, res: Response) => {
 });
 
 worldRouter.get('/brief/world', async (req: Request, res: Response) => {
-  res.json({ ...(await getWorldBrief(asLang(req.query.lang))), ai: llmEnabled() });
+  res.json({ ...(await getWorldBrief(asLang(req.query.lang), req.query.retry === '1')), ai: llmEnabled() });
 });
 
 // Only countries the sweep tracks get AI briefs; concurrent requests for the same
@@ -197,14 +209,16 @@ worldRouter.get('/brief/country/:iso3', async (req: Request, res: Response) => {
   }
 });
 
+// Errors are codes; the client has the wording in each language (chat.err.*).
 worldRouter.post('/chat', async (req: Request, res: Response) => {
+  const refuse = (status: number, code: ChatError) => void res.status(status).json({ error: code });
   if (!llmEnabled()) {
-    res.status(503).json({ error: 'AI is not configured on this server.' });
+    refuse(503, 'ai-off');
     return;
   }
   const limited = rateLimited(req.ip ?? 'unknown');
   if (limited) {
-    res.status(429).json({ error: limited });
+    refuse(429, limited);
     return;
   }
   const body = (req.body ?? {}) as { messages?: unknown; iso3?: unknown; lang?: unknown };
@@ -215,13 +229,16 @@ worldRouter.post('/chat', async (req: Request, res: Response) => {
     )
     .slice(-12);
   if (!turns.length || turns[turns.length - 1].role !== 'user') {
-    res.status(400).json({ error: 'Send at least one user message.' });
+    refuse(400, 'bad-request');
     return;
   }
   const iso3 = typeof body.iso3 === 'string' && BY_ISO3[body.iso3.toUpperCase()] ? body.iso3.toUpperCase() : undefined;
-  const reply = await answer(turns, { iso3, lang: asLang(body.lang) });
+  const reply = await answer(turns, { iso3, lang: asLang(body.lang) }).catch((err) => {
+    console.error('[chat] failed', (err as Error).message);
+    return null;
+  });
   if (!reply) {
-    res.status(502).json({ error: 'The AI didn’t answer — try again in a moment.' });
+    refuse(502, 'ai-failed');
     return;
   }
   res.json({ reply });

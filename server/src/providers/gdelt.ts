@@ -36,9 +36,13 @@ async function throttle(): Promise<void> {
   if (wait) await new Promise((r) => setTimeout(r, wait));
 }
 
+/** GDELT turned the request away (HTTP 429 or its plain-text notice); asking again soon won't help. */
+export class GdeltRefused extends Error {}
+
 /**
  * Query GDELT for recent coverage of a country's instability themes.
- * Returns null on any failure so callers fall back gracefully.
+ * Returns null when there is no coverage; throws when the request failed
+ * (GdeltRefused when GDELT is limiting us), so the caller can say why.
  */
 export async function fetchInstability(term: string, windowDays = 7): Promise<GdeltSignal | null> {
   const query = `${term} ${INSTABILITY_TERMS}`;
@@ -54,10 +58,11 @@ export async function fetchInstability(term: string, windowDays = 7): Promise<Gd
       signal: controller.signal,
       headers: { 'User-Agent': 'Mozilla/5.0 (AsteriaSentinel/1.0)' },
     });
-    if (!res.ok) return null;
+    if (res.status === 429) throw new GdeltRefused('HTTP 429: too many requests');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     // GDELT rate-limits with a plain-text notice instead of JSON.
     const raw = await res.text();
-    if (!raw.trim().startsWith('{')) return null;
+    if (!raw.trim().startsWith('{')) throw new GdeltRefused(raw.trim().slice(0, 120) || 'empty answer');
     const json = JSON.parse(raw) as { tonechart?: ToneBin[] };
     const bins = json.tonechart;
     if (!bins || bins.length === 0) return null;
@@ -79,8 +84,6 @@ export async function fetchInstability(term: string, windowDays = 7): Promise<Gd
     else if (total > 150) instability = clamp(instability + 3, 0, 100);
 
     return { volume: total, avgTone: Number(avgTone.toFixed(2)), instability: Math.round(instability) };
-  } catch {
-    return null;
   } finally {
     clearTimeout(timer);
   }

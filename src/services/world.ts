@@ -109,6 +109,8 @@ export interface ThreatBreakdown {
 export interface Leader {
   name: string;
   office: string;
+  /** `…De`: Wikidata's German label; absent when it has none (the English one is shown). */
+  officeDe?: string;
   photo: string | null;
   wikidata: string;
   /** Acting / interim holder of the office. */
@@ -117,8 +119,9 @@ export interface Leader {
 
 export interface Chamber {
   name: string;
+  nameDe?: string;
   seats: number | null;
-  parties: { name: string; seats: number; color: string }[];
+  parties: { name: string; nameDe?: string; seats: number; color: string }[];
   wikidata: string;
   nonpartisan?: boolean;
 }
@@ -136,6 +139,7 @@ export interface CountryProfile {
     subregion: string;
     area: number;
     languages: string[];
+    languagesDe?: string[];
     currencies: { code: string; name: string; symbol: string }[];
     borders: string[];
     unMember: boolean;
@@ -143,18 +147,22 @@ export interface CountryProfile {
   };
   government: {
     system: string[];
+    systemDe?: string[];
     headOfState: Leader | null;
     headOfGovernment: Leader | null;
-    capital: { name: string; lat: number; lon: number } | null;
-    legislature: { name: string; chambers: Chamber[] } | null;
+    capital: { name: string; nameDe?: string; lat: number; lon: number } | null;
+    legislature: { name: string; nameDe?: string; chambers: Chamber[] } | null;
     wikidata: string;
   } | null;
-  indicators: Partial<
+  indicators:
+    | (Partial<
     Record<
       'population' | 'gdp' | 'gdpGrowth' | 'gdpPerCapita' | 'inflation' | 'unemployment' | 'debt' | 'military',
       { value: number; year: string }
     >
-  > | null;
+  > & { failed?: string[] }) | null;
+  /** The exchange-rate service didn't answer. */
+  fxFailed?: boolean;
   weather: {
     tempC: number;
     code: number;
@@ -168,6 +176,7 @@ export interface CountryProfile {
     daily: { date: string; code: number; max: number; min: number }[];
   } | null;
   weatherAt: string;
+  weatherAtDe?: string;
   fx: { code: string; name: string; symbol: string; perUsd: number; usd: number; updatedAt: number } | null;
   threat: Threat | null;
   headlines: Headline[];
@@ -181,15 +190,15 @@ export async function getWorld(): Promise<WorldResponse> {
 }
 
 export async function getCountry(iso3: string): Promise<CountryProfile> {
-  const res = await fetch(`/api/country/${encodeURIComponent(iso3)}`);
+  const res = await fetch(`/api/country/${encodeURIComponent(iso3)}`, { signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`country ${res.status}`);
   return res.json();
 }
 
 export async function getCountryGov(
   iso3: string,
-): Promise<Pick<CountryProfile, 'government' | 'weather' | 'weatherAt'>> {
-  const res = await fetch(`/api/country/${encodeURIComponent(iso3)}/gov`);
+): Promise<Pick<CountryProfile, 'government' | 'weather' | 'weatherAt' | 'weatherAtDe'>> {
+  const res = await fetch(`/api/country/${encodeURIComponent(iso3)}/gov`, { signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`country gov ${res.status}`);
   return res.json();
 }
@@ -234,6 +243,13 @@ export interface FeedItem {
   kind: 'telegram' | 'news';
   source: string;
   sourceNote?: string;
+  /** German version of sourceNote, when the server has one. */
+  sourceNoteDe?: string;
+  /** Source tier, 1 (wires) to 4 (state media, aggregators). */
+  tier?: 1 | 2 | 3 | 4;
+  state?: boolean;
+  /** Countries only mentioned, not where it happens. */
+  mentioned?: string[];
   url: string;
   title: string;
   text?: string;
@@ -257,7 +273,7 @@ export async function getFeed(p: FeedParams = {}): Promise<FeedItem[]> {
   if (p.cat) qs.set('cat', p.cat);
   if (p.q) qs.set('q', p.q);
   qs.set('limit', String(p.limit ?? 200));
-  const res = await fetch(`/api/feed?${qs}`);
+  const res = await fetch(`/api/feed?${qs}`, { signal: AbortSignal.timeout(20000) });
   if (!res.ok) throw new Error(`feed ${res.status}`);
   return (await res.json()).items;
 }
@@ -285,14 +301,17 @@ export interface CountryBrief {
   lang: 'en' | 'de';
 }
 
-export async function getWorldBrief(lang: string): Promise<{ brief: WorldBrief | null; generating: boolean; ai: boolean }> {
-  const res = await fetch(`/api/brief/world?lang=${lang}`);
+export async function getWorldBrief(
+  lang: string,
+  retry = false,
+): Promise<{ brief: WorldBrief | null; generating: boolean; ai: boolean; reason?: 'warming' | 'failed' }> {
+  const res = await fetch(`/api/brief/world?lang=${lang}${retry ? '&retry=1' : ''}`);
   if (!res.ok) throw new Error(`brief ${res.status}`);
   return res.json();
 }
 
 export async function getCountryBrief(iso3: string, lang: string): Promise<{ brief: CountryBrief | null; ai: boolean }> {
-  const res = await fetch(`/api/brief/country/${encodeURIComponent(iso3)}?lang=${lang}`);
+  const res = await fetch(`/api/brief/country/${encodeURIComponent(iso3)}?lang=${lang}`, { signal: AbortSignal.timeout(65000) });
   if (!res.ok) throw new Error(`brief ${res.status}`);
   return res.json();
 }
@@ -302,13 +321,31 @@ export interface ChatTurn {
   content: string;
 }
 
+/** Why the chat gave no answer; worded by i18n keys `chat.err.<code>`. */
+export type ChatErrorCode = 'ai-off' | 'rate-minute' | 'rate-day' | 'ai-failed' | 'bad-request' | 'timeout' | 'network';
+export class ChatError extends Error {
+  code: ChatErrorCode;
+  constructor(code: ChatErrorCode) {
+    super(code);
+    this.code = code;
+  }
+}
+const CHAT_CODES: readonly string[] = ['ai-off', 'rate-minute', 'rate-day', 'ai-failed', 'bad-request'];
+
 export async function askChat(messages: ChatTurn[], iso3: string | null, lang: string): Promise<string> {
-  const res = await fetch('/api/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages: messages.slice(-12), iso3, lang }),
-  });
+  let res: Response;
+  try {
+    res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: messages.slice(-12), iso3, lang }),
+      signal: AbortSignal.timeout(65000), // the server gives up after about 50 s
+    });
+  } catch (e) {
+    throw new ChatError((e as Error).name === 'TimeoutError' ? 'timeout' : 'network');
+  }
   const j = (await res.json().catch(() => ({}))) as { reply?: string; error?: string };
-  if (!res.ok || !j.reply) throw new Error(j.error || `chat ${res.status}`);
+  // A proxy's 502/504 page carries no code of ours.
+  if (!res.ok || !j.reply) throw new ChatError(CHAT_CODES.includes(j.error ?? '') ? (j.error as ChatErrorCode) : 'ai-failed');
   return j.reply;
 }

@@ -1,25 +1,33 @@
 // AI world brief (refreshed every 6h on the server), in the UI language.
 import { useEffect, useState } from 'react';
-import { useLang, type StringKey } from '../i18n';
+import { appLocale, useLang, type StringKey } from '../i18n';
+import { useWorld } from '../state/WorldContext';
+import { Retry } from './Retry';
 import { getWorldBrief, type WorldBrief } from '../services/world';
 
 export function BriefCard({ onCountry, compact = false }: { onCountry?: (iso3: string) => void; compact?: boolean }) {
-  const { t, lang, ago } = useLang();
+  const { t, lang, ago, cname } = useLang();
+  const { byIso3 } = useWorld();
+  const [attempt, setAttempt] = useState(0);
   const [brief, setBrief] = useState<WorldBrief | null>(null);
-  const [state, setState] = useState<'loading' | 'ok' | 'generating' | 'none' | 'noai' | 'error'>('loading');
+  const [state, setState] = useState<'loading' | 'ok' | 'generating' | 'none' | 'noai' | 'failed' | 'error'>('loading');
   const [expanded, setExpanded] = useState(!compact);
 
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let fails = 0;
+    let retry = attempt > 0;
+    setBrief(null);
+    setState('loading');
     const load = () =>
-      getWorldBrief(lang)
+      getWorldBrief(lang, retry)
         .then((r) => {
           if (!alive) return;
           fails = 0;
+          retry = false;
           setBrief(r.brief);
-          setState(r.brief ? 'ok' : !r.ai ? 'noai' : r.generating ? 'generating' : 'none');
+          setState(r.brief ? 'ok' : !r.ai ? 'noai' : r.generating ? 'generating' : r.reason === 'failed' ? 'failed' : 'none');
           // While a brief is being written (or none exists yet), check back soon.
           timer = setTimeout(load, r.generating || !r.brief ? 20000 : 10 * 60 * 1000);
         })
@@ -36,9 +44,12 @@ export function BriefCard({ onCountry, compact = false }: { onCountry?: (iso3: s
       alive = false;
       if (timer) clearTimeout(timer);
     };
-  }, [lang]);
+  }, [lang, attempt]);
 
-  if (state === 'loading') return <div className="brief brief-empty">…</div>;
+  if (state === 'loading') return <div className="brief brief-empty">{t('mk.loading')}</div>;
+  if (!brief && (state === 'failed' || state === 'error')) {
+    return <Retry text={t(state === 'failed' ? 'brief.failed' : 'brief.loadFailed')} onRetry={() => setAttempt((n) => n + 1)} />;
+  }
   if (!brief) {
     return (
       <div className="brief brief-empty">
@@ -46,8 +57,6 @@ export function BriefCard({ onCountry, compact = false }: { onCountry?: (iso3: s
           ? t('brief.noAi')
           : state === 'generating'
           ? t('brief.generating')
-          : state === 'error'
-          ? t('brief.loadFailed')
           : t('brief.none')}
       </div>
     );
@@ -70,7 +79,7 @@ export function BriefCard({ onCountry, compact = false }: { onCountry?: (iso3: s
               <div className="brief-sec-t">{t('brief.watch')}</div>
               {brief.watch.map((w) => (
                 <button key={w.iso3} className="brief-watch" onClick={() => onCountry?.(w.iso3)}>
-                  <strong>{w.country}</strong> — {w.reason}
+                  <strong>{cname(byIso3[w.iso3], w.country)}</strong> — {w.reason}
                 </button>
               ))}
             </div>
@@ -83,7 +92,7 @@ export function BriefCard({ onCountry, compact = false }: { onCountry?: (iso3: s
           {brief.tension && (
             <span className="brief-asof">
               {t('brief.asof', {
-                clock: new Date(brief.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                clock: new Date(brief.generatedAt).toLocaleTimeString(appLocale(), { hour: '2-digit', minute: '2-digit' }),
                 score: brief.tension.score,
                 label: t(`tension.${brief.tension.label}` as StringKey),
               })}

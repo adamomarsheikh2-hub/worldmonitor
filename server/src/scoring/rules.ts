@@ -33,6 +33,7 @@ export interface Facts {
 }
 
 import { tagCountries } from '../world/geotag';
+import { offTopicKind } from '../world/newsfilter';
 
 const words = (list: string[]) =>
   new RegExp(`(?<![\\p{L}])(?:${list.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}])`, 'iu');
@@ -62,7 +63,7 @@ const HYPOTHETICAL = stems([
 const NOT_EVENT = stems([
   'anniversary', 'commemorat', 'memorial', 'mourns', 'remembers', 'remembered', 'remembering', 'remembrance',
   'retrospective', 'looking back', 'look back', 'years ago', 'years after', 'years since', 'history:',
-  'decades after', 'history of', 'in history', 'sci-fi', 'episode', 'trailer',
+  'decades after', 'history of', 'today in history', 'sci-fi', 'episode', 'trailer',
   'netflix', 'tv series', 'tv show', 'drama series', 'web series', 'anime series', 'new series', 'docuseries', 'miniseries',
   'series finale', 'series premiere', 'season finale', 'season premiere', 'new season', 'box office',
   'anime', 'video game', 'documentary', 'podcast', 'opinion:', 'review:', 'quiz', 'crossword',
@@ -107,6 +108,23 @@ const JUDICIAL = stems([
   'charged over', 'charged in', 'prosecut', 'verdict', 'on trial', 'stand trial', 'goes on trial', 'jailed for', 'arraign', 'pleads guilty',
   'inquiry', 'investigation into', 'probe into', 'commission of inquiry',
 ]);
+// "Manslaughter charges filed over 2010 mine explosion": an event of an earlier
+// year in the news again. "Worst since the 2010 quake" is about today.
+const DATED_EVENT =
+  /(?<!(?:since|than)\s+(?:the\s+)?)(?<!\d)((?:19|20)\d\d)\s+(?:[\p{L}’'-]+\s+){0,4}(?:attacks?|massacre|explosion|crash|bombings?|earthquake|war|killings?|shootings?|coup|genocide|blast|fire|floods?|tsunami|disaster|strikes?|invasion|murders?|riots?)(?![\p{L}])/iu;
+const isPastEvent = (t: string): boolean => {
+  const m = DATED_EVENT.exec(t);
+  return m != null && Number(m[1]) < new Date().getUTCFullYear();
+};
+// "Saudi attack on Yemen", "the bridge is under attack".
+const ATTACK_ON = /(?<![\p{L}])(?:under (?:\p{L}+ )?attack|\p{Lu}\p{L}+(?:i|an|ian|ish|ese|li) attacks? on (?:the )?\p{Lu}|(?:came|come|comes) under (?:fire|attack))(?![\p{L}])/u;
+// "Tanker hit off the coast of Oman": an attack on shipping, unless weather, a
+// collision or an illness did it.
+const SHIP_HIT = /(?<!cruise )(?<![\p{L}])(?:tankers?|vessels?|ships?|freighters?)\s+(?:[\p{L}\d]+\s+){0,6}?(?:hit|struck|attacked|targeted)(?![\p{L}])(?!\s+(?:a|an|the|with|by (?:storm|norovirus|virus|fees?|tariffs?|sanctions?|lightning|cyber\p{L}*|waves?))(?![\p{L}]))/iu;
+// A crash of an aircraft or vehicle is an accident, also an army's, unless it
+// was shot down or attacked: "jet-truck crash that killed 2", "army helicopter crash".
+const CRASH = /(?<![\p{L}])(?:jets?|planes?|aircraft|airliner|helicopters?|chopper|truck|bus|train|vehicle)(?:[\s-]+\p{L}+){0,3}?[\s-]+crash(?:es|ed)?(?![\p{L}])/iu;
+const CRASH_HOSTILE = /shot down|shoots? down|downed|attack|missile|drone|strikes?(?![\p{L}])|struck|rebels?|militants?|hit by|enemy|bomb/iu;
 const DENIED = stems(['denies', 'denied', 'deny ', 'rejects claim', 'rejected claim', 'no evidence', 'false claim', 'fake ', 'hoax', 'debunk']);
 
 const ACTION = stems([
@@ -122,7 +140,7 @@ const ARMED_WORDS = words(['rocket', 'rockets', 'jet', 'jets', 'tank', 'tanks'])
 const ARMED_STEMS = stems([
   'missile', 'drone', 'artillery', 'airstrike', 'air strike', 'air raid', 'warplane', 'fighter jet',
   'mortar', 'troops', 'army', 'soldier', 'forces', 'military', 'militia', 'militant',
-  'rebel', 'insurgent', 'gunmen', 'gunman', 'jihadist', 'paramilitar', 'hamas', 'hezbollah', 'houthi',
+  'rebel', 'insurgent', 'separatist', 'gunmen', 'gunman', 'jihadist', 'paramilitar', 'hamas', 'hezbollah', 'houthi',
   'idf', 'rsf', 'taliban', 'isis', 'islamic state', 'al-shabaab', 'al shabaab', 'boko haram', 'wagner',
   'navy', 'warship', 'sniper', 'grenade', 'explosive', 'ied', 'car bomb', 'shelling', 'bombard', 'cartel',
   'gang', 'armed', 'battlefield', 'frontline', 'front line', 'air defense', 'air defence',
@@ -263,7 +281,7 @@ export function deathsIn(text: string): number | null {
   const n = (s: string) => (/^\d+$/.test(s) ? Number(s) : NUMBER_WORDS[s] ?? NaN);
   const pats = [
     // "could kill thousands", "threatens to kill": a modal before the verb is no toll.
-    /(?<!(?:could|may|might|would|will|'ll|can|to|would not|could not)\s+)(?:kill(?:s|ed|ing)?)\s+(?:at least\s+|over\s+|more than\s+|nearly\s+|about\s+)?(\d+|[a-z]+)\s*(?:people|civilians|dead|soldiers|children|others)?/,
+    /(?<!(?:could|may|might|would|will|'ll|can|to|would not|could not)\s+)(?:kill(?:s|ed|ing)?)\s+(?:all\s+|at least\s+|over\s+|more than\s+|nearly\s+|about\s+)?(\d+|[a-z]+)\s*(?:people|civilians|dead|soldiers|children|others)?/,
     // "leave(s)/left N" is a toll only with a death word ("leave 30 dead"), not "homeless", "injured", "displaced".
     /(?:leaves?|left)\s+(?:at least\s+|over\s+|more than\s+|nearly\s+|about\s+)?(\d+|[a-z]+)\s+(?:(?:people|civilians|soldiers|children|others)\s+)?(?:dead|killed)(?![\p{L}])/u,
     /(?:death toll|toll)\s+(?:rises|climbs|jumps|reaches|hits|passes|tops)?\s*(?:to\s+)?(?:at least\s+)?(\d+|[a-z]+)/,
@@ -330,6 +348,9 @@ export function vetoOf(text: string, channel: Channel, deaths: number | null = n
   if (NOT_EVENT.test(t) || EXPLAINER.test(t)) return info('not-current-event');
   if (NOT_EVENT_SOFT.test(t) && !strongConflict(t)) return info('not-current-event');
   if (isSport(t)) return info('sport');
+  const off = offTopicKind(t);
+  if (off) return info(off === 'sport' ? 'sport' : 'not-current-event');
+  if (isPastEvent(t)) return info('not-current-event');
   if (channel === 'info' || channel === 'deescalation') return null;
   const scrubbed = t.replace(NOT_VIOLENT, ' ');
   const d = deaths ?? deathsIn(scrubbed);
@@ -350,18 +371,22 @@ export function classifyText(text: string): Classification {
 
   const deesc = DEESCALATION.test(scrubbed) && !CEASEFIRE_BROKEN.test(scrubbed);
   const countryActor =
-    MILITARY_VERB.test(scrubbed) && !POLITICAL.test(scrubbed) && !NATURAL.test(scrubbed) && tagCountries(scrubbed).length > 0;
+    !(CRASH.test(scrubbed) && !CRASH_HOSTILE.test(scrubbed)) &&
+    (MILITARY_VERB.test(scrubbed) || ATTACK_ON.test(scrubbed)) && !POLITICAL.test(scrubbed) && !NATURAL.test(scrubbed) && tagCountries(scrubbed).length > 0;
   // A natural disaster "strikes" and is filmed by drones; it is not an attack.
   const natural = NATURAL.test(scrubbed) && !CONFLICT_STRONG.test(scrubbed);
+  const accident = CRASH.test(scrubbed) && !CRASH_HOSTILE.test(scrubbed);
   const conflictMatch =
     CONFLICT_STRONG.test(scrubbed) ||
-    (!natural && ACTION_RE.test(scrubbed) && ARMED.test(scrubbed)) ||
+    (!natural && !accident && ACTION_RE.test(scrubbed) && ARMED.test(scrubbed)) ||
     countryActor ||
     (deaths != null && BOMB.test(scrubbed)) ||
     (WEAPON_LAUNCH.test(scrubbed) && !NOT_WEAPON_LAUNCH.test(scrubbed) && (ARMED.test(scrubbed) || tagCountries(scrubbed).length > 0)) ||
+    (SHIP_HIT.test(scrubbed) && !natural && !POLITICAL.test(scrubbed)) ||
     CEASEFIRE_BROKEN.test(scrubbed);
   const hazardMatch =
     HAZARD.test(scrubbed) ||
+    (accident && deaths != null) ||
     (BLAST.test(scrubbed) && BLAST_CONTEXT.test(scrubbed) && !BLAST_FIGURATIVE.test(scrubbed)) ||
     (deaths != null && WEATHER_TOLL.test(scrubbed));
   const unrestMatch = UNREST.test(scrubbed) || COUP.test(scrubbed);

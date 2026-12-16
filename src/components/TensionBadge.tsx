@@ -5,12 +5,14 @@ import { useWorld } from '../state/WorldContext';
 import { useApp } from '../state/AppContext';
 import { TENSION_COLORS } from '../services/world';
 import { useLang, type StringKey } from '../i18n';
+import { useTerm } from '../lib/terms';
 
 export function TensionBadge() {
   const { tension } = useWorld();
   const label = (l: string) => t(`tension.${l}` as StringKey);
   const { openPanel } = useApp();
-  const { t, ago, cname } = useLang();
+  const { t, ago, cname, num } = useLang();
+  const term = useTerm();
   const { byIso3 } = useWorld();
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<string | null>('conflict');
@@ -18,14 +20,14 @@ export function TensionBadge() {
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    window.addEventListener('mousedown', onDown);
+    window.addEventListener('pointerdown', onDown);
     window.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('pointerdown', onDown);
       window.removeEventListener('keydown', onKey);
     };
   }, [open]);
@@ -102,7 +104,7 @@ export function TensionBadge() {
               </button>
               {expanded === c.key && (
                 <div className="tp-comp-body">
-                  <div className="tp-faint">{c.detail}</div>
+                  <div className="tp-faint">{term(c.detail)}</div>
                   {c.drivers.map((d) => (
                     <button
                       className="tp-driver"
@@ -116,7 +118,7 @@ export function TensionBadge() {
                       <span className="tp-driver-v" style={{ color: TENSION_COLORS[Math.min(4, Math.floor(d.score / 20))] }}>
                         {d.score}
                       </span>
-                      {d.weight > 1 && <span className="tp-faint">×{d.weight}</span>}
+                      {d.weight > 1 && <span className="tp-faint">×{num(d.weight)}</span>}
                     </button>
                   ))}
                 </div>

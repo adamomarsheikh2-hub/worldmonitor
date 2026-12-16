@@ -12,6 +12,7 @@ import { ESC_LAYER, useDialogFocus, useEscape } from '../lib/useEscape';
 import { THREAT_COLORS } from '../services/world';
 import { getChanges, type ChangeEvent, type ChangeFloor, type ChangeMover, type ChangeSource, type ChangesDigest } from '../services/changes';
 import { Flag } from './Flag';
+import { SourceLink } from './SourceLink';
 import './changes.css';
 
 // ---- shared state (button in the top bar, drawer in App) -------------------------
@@ -318,10 +319,10 @@ function Sources({ list }: { list: ChangeSource[] }) {
         return (
           <li key={i} title={tip}>
             {s.url && /^https?:\/\//i.test(s.url) ? (
-              <a href={s.url} target="_blank" rel="noreferrer noopener" className="chgsrc">
+              <SourceLink to={{ url: s.url, title: s.title, source: s.source, publishedMs: s.publishedMs }} className="chgsrc">
                 <span className="chgsrc-t">{s.title}</span>
                 {meta}
-              </a>
+              </SourceLink>
             ) : (
               <span className="chgsrc">
                 <span className="chgsrc-t">{s.title}</span>

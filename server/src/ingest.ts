@@ -20,7 +20,7 @@ import {
 import { cleanSource, fetchNewsStrict, isJunkHeadline } from './providers/googleNews';
 import { fetchPublisherFeeds, publisherFeedStatus, type PublisherItem } from './providers/rss';
 import { fetchEconomics } from './providers/worldbank';
-import { fetchInstability, type GdeltSignal } from './providers/gdelt';
+import { fetchInstability, GdeltRefused, type GdeltSignal } from './providers/gdelt';
 import { fetchPolicyEvents, type PolicyEvent } from './providers/policy';
 import { enrichNews, analysisEnabled, canEnrich } from './providers/analysis';
 import { llmInfo, llmRemaining } from './providers/llm';
@@ -32,8 +32,11 @@ import { computeWfvi, deriveAlerts, restoreWfviHistory, wfviHistorySnapshot, wfv
 import { predictPolicyPassage, type PolicyPassage } from './lib/predict';
 import type { CountryData, EconStats, NewsItem } from './types';
 import { onWake, whileActive } from './activity';
+import { withDeadline } from './lib/deadline';
 import { BY_ISO3 } from './world/countryIndex';
-import { isActorAlias, tagCountries, tagMentions } from './world/geotag';
+import { isOffTopic } from './world/newsfilter';
+import { sourceTier } from './world/newsSources';
+import { placeOf } from './world/place';
 import { kvGet, kvSet } from './world/persist';
 import { ingestItems, pipelineStatus } from './scoring/pipeline';
 import { extractStatus } from './scoring/extract';
@@ -47,7 +50,8 @@ const TOTAL_CAP = 80;
 const COUNTRY_CONCURRENCY = 3; // WFVI jurisdictions ingested in parallel
 const ENRICH_CONCURRENCY = 3; // LLM enrichment workers
 const PUBLISHER_REFRESH_MS = 10 * 60 * 1000;
-const PUBLISHER_KEEP = 120;
+const PUBLISHER_KEEP = 360;
+const PUBLISHER_PER_FEED = 30; // newest of each feed, so a 100-item feed can't crowd out the rest
 const PUBLISHER_SLOTS = 30; // of TOTAL_CAP, kept for publisher items so ingest scores can't crowd them out
 const REFRESH_MS = 30 * 60 * 1000; // 30 min
 // Headline feed age policy: items older than 72 h are dropped, unless fewer
@@ -127,7 +131,7 @@ const status = {
   news: { ok: false, lastOk: null as number | null },
   publishers: { ok: false, lastOk: null as number | null },
   economics: { ok: false, lastOk: null as number | null },
-  gdelt: { ok: false, lastOk: null as number | null },
+  gdelt: { ok: false, lastOk: null as number | null, error: null as string | null },
   policy: { ok: false, lastOk: null as number | null },
   llm: { enabled: false, ok: false, lastOk: null as number | null },
 };
@@ -210,7 +214,7 @@ let publishersRunning = false;
 const CONFIG_NAME = new Map(COUNTRIES.map((c) => [c.iso3, c.name]));
 
 function publisherToNews(p: PublisherItem): NewsItem {
-  const iso = tagCountries(`${p.title} ${p.summary}`)[0];
+  const iso = placeOf(p.title, p.summary).countries[0];
   const country = (iso && (CONFIG_NAME.get(iso) ?? BY_ISO3[iso]?.name)) || 'World';
   const item = scoreArticle(
     {
@@ -232,11 +236,10 @@ function publisherToNews(p: PublisherItem): NewsItem {
 // ---- Story de-duplication (lib/dedupe.ts) --------------------------------------
 // The same story arrives from several outlets and syndicators ("… - Reuters",
 // "… By Reuters - Investing.com"); the copy from the best source is kept.
-const MAJOR = /^(?:reuters|associated press|ap news|afp|bloomberg|bbc|financial times|the guardian|al jazeera|dw|un news|the new york times|the wall street journal|the washington post|cnbc|the economist|nikkei|politico)/i;
 function sourceRank(n: NewsItem): number {
   if (n.provider?.startsWith('rss:')) return 3; // official publisher feed, direct link
   if (isAggregated(n.source, n.headline)) return 0;
-  if (MAJOR.test(n.source)) return 2;
+  if (sourceTier(n.source) <= 2) return 2;
   return 1;
 }
 function dedupeStories(items: NewsItem[]): NewsItem[] {
@@ -289,7 +292,8 @@ async function refreshPublishers(): Promise<void> {
   if (publishersRunning) return;
   publishersRunning = true;
   try {
-    const raw = await fetchPublisherFeeds();
+    // Sport, entertainment and history never reach the feed or the scores.
+    const raw = (await fetchPublisherFeeds()).filter((r) => !isOffTopic(r.title, r.publisher));
     if (raw.length === 0) {
       status.publishers.ok = false;
       return;
@@ -299,8 +303,14 @@ async function refreshPublishers(): Promise<void> {
       raw.map((r) => ({ title: r.title, url: r.url, source: r.publisher, publishedMs: r.publishedMs })),
       'publisher',
     ).catch((err) => console.error('[ingest] publisher event ingest failed', (err as Error).message));
+    const perFeed = new Map<string, number>();
     publisherNews = raw
       .sort((a, b) => b.publishedMs - a.publishedMs)
+      .filter((r) => {
+        const n = (perFeed.get(r.provider) ?? 0) + 1;
+        perFeed.set(r.provider, n);
+        return n <= PUBLISHER_PER_FEED;
+      })
       .slice(0, PUBLISHER_KEEP)
       .map(publisherToNews);
     status.publishers.ok = true;
@@ -339,10 +349,10 @@ async function enrichPending(): Promise<void> {
       while (queue.length && llmRemaining() > enrichReserve()) {
         const item = queue.shift()!;
         attempted.add(item.id);
-        const articleText = item.url ? await fetchArticleText(item.url) : null;
+        const articleText = item.url ? await withDeadline(fetchArticleText(item.url), 45_000, 'article').catch(() => null) : null;
         if (!canEnrich(item, articleText)) continue; // nothing retrieved to summarise: skip, spend nothing
         if (articleText) withBody += 1;
-        const patch = await enrichNews(item, articleText);
+        const patch = await withDeadline(enrichNews(item, articleText), 3 * 60 * 1000, 'summary').catch(() => null);
         if (!patch) continue;
         enrichCache.set(item.id, patch);
         for (const n of cache.news) if (n.id === item.id) Object.assign(n, patch);
@@ -378,24 +388,38 @@ async function enrichPending(): Promise<void> {
 // Macro Stability sub-score on the next cycle.
 const gdeltCache = new Map<string, GdeltSignal>();
 let gdeltRunning = false;
+let gdeltPausedUntil = 0;
+const GDELT_REFUSALS = 3; // in a row: it is limiting this address, so stop asking …
+const GDELT_PAUSE_MS = 3 * 60 * 60 * 1000; // … for this long
 
 async function refreshGdelt(): Promise<void> {
-  if (gdeltRunning) return;
+  if (gdeltRunning || Date.now() < gdeltPausedUntil) return;
   gdeltRunning = true;
   let ok = false;
+  let refused = 0;
+  let error: string | null = null;
   try {
     for (const c of COUNTRIES) {
       try {
-        const g = await fetchInstability(c.term); // throttled inside the provider
+        // Throttled inside the provider; the deadline keeps one hung download from stopping the lane for good.
+        const g = await withDeadline(fetchInstability(c.term), 40_000, 'GDELT');
+        refused = 0;
         if (g) {
           gdeltCache.set(c.name, g);
           ok = true;
         }
       } catch (err) {
-        console.error(`[ingest] gdelt failed for ${c.name}`, err);
+        error = (err as Error).message;
+        refused = err instanceof GdeltRefused ? refused + 1 : 0;
+        if (refused >= GDELT_REFUSALS) {
+          gdeltPausedUntil = Date.now() + GDELT_PAUSE_MS;
+          console.warn(`[ingest] gdelt refuses requests (${error}); next try in ${GDELT_PAUSE_MS / 3600000} h`);
+          break;
+        }
       }
     }
     status.gdelt.ok = ok;
+    status.gdelt.error = ok ? null : error;
     if (ok) status.gdelt.lastOk = Date.now();
   } finally {
     gdeltRunning = false;
@@ -426,12 +450,11 @@ async function ingestCountry(c: (typeof COUNTRIES)[number], now: number): Promis
     const fresh = (n: NewsItem) => (Date.now() - (n.publishedMs ?? 0) <= MAX_AGE_MS ? 1 : 0);
     // A country search also returns stories about other countries ("Ho Chi Minh
     // City FDI" for Switzerland). A headline is filed under the country it
-    // names first (its lead; people and organisations like "Trump" don't count),
+    // is about (world/place.ts: where it happens, not places it only mentions),
     // and kept out of this country's WFVI and dossier when that is another
     // country; headlines naming no place stay here.
     for (const a of raw) {
-      const lead = tagMentions(a.title).find((m) => !isActorAlias(a.title.slice(m.index, m.index + m.length)));
-      const home = lead?.iso3 ?? c.iso3;
+      const home = placeOf(a.title).countries[0] ?? c.iso3;
       if (home === c.iso3) scoredAll.push(scoreArticle(a, c.name));
       else elsewhere.push(scoreArticle(a, CONFIG_NAME.get(home) ?? BY_ISO3[home]?.name ?? 'World'));
     }
@@ -497,6 +520,9 @@ async function ingestCountry(c: (typeof COUNTRIES)[number], now: number): Promis
   };
 }
 
+// Each country's latest policy events, reused when a cycle has to skip it.
+const lastPolicyEvents = new Map<string, PolicyEvent[]>();
+
 async function refresh(): Promise<void> {
   if (refreshing) return;
   refreshing = true;
@@ -512,7 +538,18 @@ async function refresh(): Promise<void> {
     const queue = [...COUNTRIES];
     const worker = async () => {
       for (let c = queue.shift(); c; c = queue.shift()) {
-        const r = await ingestCountry(c, now);
+        let r: CountryResult;
+        try {
+          r = await withDeadline(ingestCountry(c, now), 5 * 60 * 1000, c.name);
+        } catch (err) {
+          // Stuck or failed: keep what was published for this country and go on.
+          console.error('[ingest] country skipped:', (err as Error).message);
+          const prev = cache.wfvi.find((w) => w.country === c.name);
+          if (prev) wfviResults.push(prev);
+          collected.push(...ingestNews.filter((n) => n.country === c.name));
+          allPolicyEvents.push(...(lastPolicyEvents.get(c.name) ?? []));
+          continue;
+        }
         // A failed news search (error / 429) keeps the country's previous news,
         // WFVI and profile instead of scoring it as if nothing happened.
         const prevWfvi = r.newsFailed ? cache.wfvi.find((w) => w.country === c.name) : undefined;
@@ -521,6 +558,7 @@ async function refresh(): Promise<void> {
         else collected.push(...r.news);
         wfviResults.push(wfvi);
         allPolicyEvents.push(...r.policyEvents);
+        lastPolicyEvents.set(c.name, r.policyEvents);
         if (r.policyEvents.length > 0) policyOk = true;
         if (r.dossier) cache.countries[c.name] = r.dossier;
         else if (!cache.countries[c.name]) cache.countries[c.name] = { signals: buildSignals([]), intelligence: buildIntelligence([]), agreements: [] };
@@ -623,7 +661,7 @@ export async function restoreIngest(): Promise<void> {
     return item;
   };
   ingestNews = (v.ingestNews ?? []).filter((n) => !isJunkHeadline(n.headline, n.source)).map(rescore);
-  publisherNews = (v.publisherNews ?? []).filter((n) => n.url).map((n) =>
+  publisherNews = (v.publisherNews ?? []).filter((n) => n.url && !isOffTopic(n.headline, n.source)).map((n) =>
     publisherToNews({
       title: n.headline,
       summary: n.feedSummary ?? '',

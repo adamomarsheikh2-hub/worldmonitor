@@ -2,7 +2,7 @@
 // so the dashboard globe can build synchronously once the intro has loaded it
 // (no second fetch, no async gap → no flash on the intro→monitor handoff).
 import { feature } from 'topojson-client';
-import { geoCentroid, geoCircle, geoDistance } from 'd3';
+import { geoCentroid, geoDistance } from 'd3';
 import { MICROSTATES } from '../data/microstates';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -44,15 +44,16 @@ export function loadWorldFeatures(): Promise<CountryFeature[]> {
   inflight = fetchAtlas('/countries-110m.json')
     .then((w: any) => {
       const shapes = (feature(w, w.objects.countries) as any).features as CountryFeature[];
-      // Microstates the atlas has no shape for: a small disc each (about 60 km).
+      // Microstates the atlas has no shape for are points, drawn as a small dot
+      // of constant size until their real shape is big enough to see.
       const have = new Set(shapes.map((f) => String(f.id)));
-      const discs: CountryFeature[] = MICROSTATES.filter(([id]) => !have.has(id)).map(([id, name, lon, lat]) => ({
+      const dots: CountryFeature[] = MICROSTATES.filter(([id]) => !have.has(id)).map(([id, name, lon, lat]) => ({
         type: 'Feature',
         id,
         properties: { name, micro: true },
-        geometry: geoCircle().center([lon, lat]).radius(0.55)(),
+        geometry: { type: 'Point', coordinates: [lon, lat] },
       }));
-      cache = [...shapes, ...discs];
+      cache = [...shapes, ...dots];
       return cache;
     })
     .catch((e) => {
@@ -70,6 +71,9 @@ export interface DetailShape {
   center: [number, number];
   /** Angular radius in radians that holds the whole shape. */
   radius: number;
+  /** Microstates only: angular radius of the largest island or part, and the shape with the dot added. */
+  main?: number;
+  dotted?: CountryFeature;
 }
 
 // Areas the 1:110m atlas draws as part of a country but 1:50m keeps apart;
@@ -77,9 +81,6 @@ export interface DetailShape {
 // Åland, and the Siachen Glacier (by name: it has no id), which the 1:110m
 // atlas puts in Pakistan. Both maps must show the same borders.
 const PART_OF: Record<string, string> = { '344': '156', '446': '156', '248': '246', 'Siachen Glacier': '586' };
-// Microstates keep their clickable disc unless their real shape is at least
-// this big (radians, ~10 km): Bahrain and Singapore get their real coast.
-const MIN_REAL_SHAPE = 0.0016;
 
 let detail: Map<CountryFeature, DetailShape> | null = null;
 let detailInflight = false;
@@ -122,8 +123,17 @@ export function loadDetailShapes(onReady: () => void): void {
         const center = geoCentroid(shape) as [number, number];
         let radius = 0;
         for (const poly of polygonsOf(shape)) for (const pt of poly[0]) radius = Math.max(radius, geoDistance(center, pt));
-        if (b.properties.micro && radius < MIN_REAL_SHAPE) continue;
-        out.set(b, { feature: shape, center, radius });
+        if (!b.properties.micro) {
+          out.set(b, { feature: shape, center, radius });
+          continue;
+        }
+        let main = 0;
+        for (const poly of polygonsOf(shape)) {
+          const c = geoCentroid({ type: 'Polygon', coordinates: poly });
+          main = Math.max(main, ...poly[0].map((pt: [number, number]) => geoDistance(c, pt)));
+        }
+        const dotted = { ...b, geometry: { type: 'GeometryCollection', geometries: [b.geometry, shape.geometry] } };
+        out.set(b, { feature: shape, center, radius, main, dotted });
       }
       detail = out;
       onReady();

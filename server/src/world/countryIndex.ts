@@ -4,6 +4,35 @@
 // neutral backbone the all-country features hang off.
 import countries from 'world-countries';
 
+// Language names in German (CLDR via Intl); the few it lacks are listed here.
+const LANG_DE = new Intl.DisplayNames(['de'], { type: 'language', fallback: 'none' });
+const LANG_DE_EXTRA: Record<string, string> = {
+  bjz: 'Belize-Kreolisch', zdj: 'Komorisch', ber: 'Berberisch', mey: 'Hassania', pov: 'Guineabissauisches Kreol',
+  hgm: 'Khoekhoegowab', kwn: 'Kwangali', smi: 'Samisch', nzs: 'Neuseeländische Gebärdensprache', bwg: 'Chibarwe',
+  kck: 'Kalanga', khi: 'Khoisan', ndc: 'Ndau', toi: 'Tonga', zib: 'Simbabwische Gebärdensprache',
+};
+const languageDe = (code: string, en: string): string => {
+  try {
+    return LANG_DE_EXTRA[code] ?? LANG_DE.of(code) ?? en;
+  } catch {
+    return en;
+  }
+};
+
+// Where the bundled currency list is out of date or in the wrong order (the first
+// one is the rate shown): Cuba dropped the CUC in 2021, Sierra Leone redenominated
+// in 2022, Zimbabwe uses the ZiG since 2024, Bulgaria the euro since January 2026,
+// the Palestinian territories use the shekel, and Micronesia (blank) the US dollar.
+const CURRENCY_FIX: Record<string, [code: string, name: string, symbol: string][]> = {
+  BGR: [['EUR', 'Euro', '€']],
+  CUB: [['CUP', 'Cuban peso', '$']],
+  FSM: [['USD', 'United States dollar', '$']],
+  PSE: [['ILS', 'Israeli new shekel', '₪'], ['JOD', 'Jordanian dinar', 'JD']],
+  SLE: [['SLE', 'Sierra Leonean leone', 'Le']],
+  ZWE: [['ZWG', 'Zimbabwe Gold', 'ZiG'], ['USD', 'United States dollar', '$']],
+  ESH: [['MAD', 'Moroccan dirham', 'DH'], ['DZD', 'Algerian dinar', 'دج'], ['MRU', 'Mauritanian ouguiya', 'UM']],
+};
+
 export interface CountryMeta {
   iso3: string;
   iso2: string;
@@ -18,6 +47,7 @@ export interface CountryMeta {
   area: number;
   latlng: [number, number];
   languages: string[];
+  languagesDe: string[];
   currencies: { code: string; name: string; symbol: string }[];
   borders: string[];
   unMember: boolean;
@@ -42,11 +72,14 @@ export const COUNTRY_LIST: CountryMeta[] = countries
     area: c.area,
     latlng: c.latlng as [number, number],
     languages: Object.values(c.languages ?? {}),
-    currencies: Object.entries(c.currencies ?? {}).map(([code, v]) => ({
-      code,
-      name: (v as { name: string }).name,
-      symbol: (v as { symbol?: string }).symbol ?? '',
-    })),
+    languagesDe: Object.entries(c.languages ?? {}).map(([code, en]) => languageDe(code, en)),
+    currencies:
+      CURRENCY_FIX[c.cca3]?.map(([code, name, symbol]) => ({ code, name, symbol })) ??
+      Object.entries(c.currencies ?? {}).map(([code, v]) => ({
+        code,
+        name: (v as { name: string }).name,
+        symbol: (v as { symbol?: string }).symbol ?? '',
+      })),
     borders: c.borders ?? [],
     unMember: c.unMember,
     landlocked: c.landlocked,

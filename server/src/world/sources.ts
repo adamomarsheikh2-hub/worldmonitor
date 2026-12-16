@@ -7,6 +7,8 @@
 // Every fetch is cached and fails soft (null), so one dead source never blanks
 // the panel.
 
+import { kvGet, kvSet } from './persist';
+
 const UA = 'worldmonitor/1.0 (open-source country dashboard)';
 
 // ---- tiny TTL cache --------------------------------------------------------
@@ -53,19 +55,41 @@ async function getJson<T>(url: string, init: RequestInit = {}, timeoutMs = 20000
 interface SparqlRow {
   [k: string]: { value: string } | undefined;
 }
+// The query service allows 5 queries at once per address; stay below that.
+let sparqlFree = 3;
+const sparqlWaiting: (() => void)[] = [];
 async function sparql(query: string): Promise<SparqlRow[] | null> {
+  if (sparqlFree > 0) sparqlFree--;
+  else await new Promise<void>((go) => sparqlWaiting.push(go));
+  try {
+    return await runSparql(query);
+  } finally {
+    const next = sparqlWaiting.shift();
+    if (next) next();
+    else sparqlFree++;
+  }
+}
+async function runSparql(query: string): Promise<SparqlRow[] | null> {
   const url = `https://query.wikidata.org/sparql?query=${encodeURIComponent(query)}`;
   // The public endpoint times out or rate-limits now and then: one retry.
+  let why = '';
+  let wait = 3;
   for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt) await new Promise((r) => setTimeout(r, 3000));
-    const json = await getJson<{ results: { bindings: SparqlRow[] } }>(
-      url,
-      { headers: { Accept: 'application/sparql-results+json' } },
-      30000,
-    );
-    if (json) return json.results.bindings;
+    if (attempt) await new Promise((r) => setTimeout(r, wait * 1000));
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': UA, Accept: 'application/sparql-results+json' },
+        signal: AbortSignal.timeout(30000),
+      });
+      if (res.ok) return ((await res.json()) as { results: { bindings: SparqlRow[] } }).results.bindings;
+      why = `HTTP ${res.status}`;
+      wait = Number(res.headers.get('retry-after')) || 3;
+      if (wait > 60) break;
+    } catch (e) {
+      why = (e as Error).name;
+    }
   }
-  console.warn(`[wikidata] query failed twice: ${query.replace(/\s+/g, ' ').trim().slice(0, 90)}…`);
+  console.warn(`[wikidata] query failed (${why}): ${query.replace(/\s+/g, ' ').trim().slice(0, 90)}…`);
   return null;
 }
 
@@ -77,12 +101,27 @@ const PARTIAL = new WeakSet<object>();
 // "mul" (multilingual) label, so English alone can leave a bare Q-id as the name.
 const LABEL_LANGS = 'en,mul,de,fr,es,it,pt,nl,sv,pl,cs,hr,sl,ro,tr,id';
 
+/**
+ * SPARQL for the German label of ?x as ?xDe; part of the same query, so no extra
+ * request. Must stand where ?x is always bound (inside its own OPTIONAL):
+ * unbound, it would match every label in Wikidata.
+ */
+const german = (v: string) => `OPTIONAL { ?${v} rdfs:label ?${v}De . FILTER(LANG(?${v}De) = "de") }`;
+/** `{ key: label }` when there is one, so absent labels leave no empty field. */
+const label = <K extends string>(k: K, v?: { value: string }) =>
+  // Some offices carry the German title of a Wikipedia list ("Liste der Staatsoberhäupter …"), which is no title.
+  (v?.value && !/^Liste /.test(v.value) ? { [k]: v.value } : {}) as { [P in K]?: string };
+
 const qid = (uri?: string) => (uri ? uri.split('/').pop()! : '');
 const img = (uri?: string) => (uri ? `${uri.replace(/^http:/, 'https:')}?width=120` : null);
 
+// The UI shows official names in the visitor's language: `…De` fields hold
+// Wikidata's own German label, and are absent when Wikidata has none (the UI then
+// shows the English one). Nothing here is ever machine-translated.
 export interface Leader {
   name: string;
   office: string;
+  officeDe?: string;
   photo: string | null;
   wikidata: string;
   /** Holds the office in an acting / interim capacity. */
@@ -90,11 +129,13 @@ export interface Leader {
 }
 export interface Party {
   name: string;
+  nameDe?: string;
   seats: number;
   color: string;
 }
 export interface Chamber {
   name: string;
+  nameDe?: string;
   seats: number | null;
   parties: Party[];
   wikidata: string;
@@ -103,10 +144,12 @@ export interface Chamber {
 }
 export interface Government {
   system: string[];
+  /** Same order as `system`; an entry without a German label keeps the English one. */
+  systemDe?: string[];
   headOfState: Leader | null;
   headOfGovernment: Leader | null;
-  capital: { name: string; lat: number; lon: number } | null;
-  legislature: { name: string; chambers: Chamber[] } | null;
+  capital: { name: string; nameDe?: string; lat: number; lon: number } | null;
+  legislature: { name: string; nameDe?: string; chambers: Chamber[] } | null;
   wikidata: string;
 }
 
@@ -115,24 +158,33 @@ function parsePoint(wkt?: string): { lat: number; lon: number } | null {
   return m ? { lon: Number(m[1]), lat: Number(m[2]) } : null;
 }
 
+// Wikidata's ISO 3166-1 alpha-3 statement differs from our code for Kosovo.
+const WIKIDATA_ISO3: Record<string, string> = { UNK: 'XKS' };
+// NLD is the Kingdom (Q29999) on Wikidata; the parliament is listed on the Netherlands (Q55).
+const LEGISLATURE_ITEM: Record<string, string> = { NLD: 'wd:Q55' };
+
 async function fetchGovernment(iso3: string): Promise<Government | null> {
-  const iso = iso3.replace(/[^A-Z]/g, '');
+  const iso = WIKIDATA_ISO3[iso3] ?? iso3.replace(/[^A-Z]/g, '');
   const base = await sparql(`
-    SELECT ?c ?govLabel ?hos ?hosLabel ?hosImg ?hosOffice ?hosOfficeLabel ?hosOwn ?hog ?hogLabel ?hogImg ?hogOffice ?hogOfficeLabel ?hogOwn
-           ?capLabel ?capCoord ?leg ?legLabel WHERE {
+    SELECT ?c ?gov ?govLabel ?hos ?hosLabel ?hosImg ?hosOffice ?hosOfficeLabel ?hosOwn ?hog ?hogLabel ?hogImg ?hogOffice ?hogOfficeLabel ?hogOwn
+           ?cap ?capLabel ?capCoord ?leg ?legLabel ?govDe ?hosOfficeDe ?hogOfficeDe ?capDe ?legDe WHERE {
       ?c wdt:P298 "${iso}" .
-      OPTIONAL { ?c p:P122 ?govSt . ?govSt ps:P122 ?gov . FILTER NOT EXISTS { ?govSt pq:P582 ?govEnd } }
+      OPTIONAL { ?c p:P122 ?govSt . ?govSt ps:P122 ?gov . FILTER NOT EXISTS { ?govSt pq:P582 ?govEnd } ${german('gov')} }
       OPTIONAL { ?c wdt:P35 ?hos . OPTIONAL { ?hos wdt:P18 ?hosImg } }
-      OPTIONAL { ?c wdt:P1906 ?hosOffice . BIND(EXISTS { ?hosOffice wdt:P1001|wdt:P17 ?c } AS ?hosOwn) }
+      OPTIONAL { ?c wdt:P1906 ?hosOffice . BIND(EXISTS { ?hosOffice wdt:P1001|wdt:P17 ?c } AS ?hosOwn) ${german('hosOffice')} }
       OPTIONAL { ?c wdt:P6 ?hog . OPTIONAL { ?hog wdt:P18 ?hogImg } }
-      OPTIONAL { ?c wdt:P1313 ?hogOffice . BIND(EXISTS { ?hogOffice wdt:P1001|wdt:P17 ?c } AS ?hogOwn) }
-      OPTIONAL { ?c wdt:P36 ?cap . OPTIONAL { ?cap wdt:P625 ?capCoord } }
-      OPTIONAL { ?c wdt:P194 ?leg }
+      OPTIONAL { ?c wdt:P1313 ?hogOffice . BIND(EXISTS { ?hogOffice wdt:P1001|wdt:P17 ?c } AS ?hogOwn) ${german('hogOffice')} }
+      OPTIONAL { ?c wdt:P36 ?cap . OPTIONAL { ?cap wdt:P625 ?capCoord } ${german('cap')} }
+      OPTIONAL { ${LEGISLATURE_ITEM[iso3] ?? '?c'} wdt:P194 ?leg ${german('leg')} }
       SERVICE wikibase:label { bd:serviceParam wikibase:language "${LABEL_LANGS}". }
     } LIMIT 60`);
   if (!base || base.length === 0) return null;
   const r0 = base[0];
-  const system = [...new Set(base.map((r) => r.govLabel?.value).filter(Boolean) as string[])].slice(0, 3);
+  const forms = new Map<string, string>();
+  for (const r of base) if (r.gov && r.govLabel) forms.set(qid(r.gov.value), r.govLabel.value);
+  const systemIds = [...forms.keys()].slice(0, 3);
+  const system = systemIds.map((id) => forms.get(id)!);
+  const systemDe = systemIds.map((id, i) => base.find((x) => qid(x.gov?.value) === id)?.govDe?.value ?? system[i]);
 
   // Fallback when the statement-level lookup fails: the country's best-rank value.
   const truthy = (k: 'hos' | 'hog'): Leader | null => {
@@ -142,6 +194,7 @@ async function fetchGovernment(iso3: string): Promise<Government | null> {
     return {
       name: r[`${k}Label`]?.value ?? '',
       office,
+      ...label('officeDe', r[`${k}OfficeDe`]),
       photo: img(base.find((x) => x[k]?.value === r[k]?.value && x[`${k}Img`])?.[`${k}Img`]?.value),
       wikidata: qid(r[k]?.value),
       ...(ACTING_LABEL.test(office) ? { acting: true } : {}),
@@ -159,15 +212,15 @@ async function fetchGovernment(iso3: string): Promise<Government | null> {
     const c = current?.[k];
     if (!c) return truthy(k);
     const office = offices[k]?.[`${k}OfficeLabel`]?.value ?? (k === 'hos' ? 'Head of state' : 'Head of government');
-    return { name: c.name, office, photo: c.photo, wikidata: c.id, ...(c.acting || ACTING_LABEL.test(office) ? { acting: true } : {}) };
+    return { name: c.name, office, ...label('officeDe', offices[k]?.[`${k}OfficeDe`]), photo: c.photo, wikidata: c.id, ...(c.acting || ACTING_LABEL.test(office) ? { acting: true } : {}) };
   };
 
   const capRow = base.find((r) => r.capCoord) ?? base.find((r) => r.capLabel);
   const capPoint = parsePoint(capRow?.capCoord?.value);
-  const capital = capRow?.capLabel && capPoint ? { name: capRow.capLabel.value, ...capPoint } : null;
+  const capital = capRow?.capLabel && capPoint ? { name: capRow.capLabel.value, ...label('nameDe', capRow.capDe), ...capPoint } : null;
 
   let legislature: Government['legislature'] = null;
-  let partialGov = false;
+  let partialGov = !current; // the leader lookup failed: best-rank values, retried soon
   const legs = new Map<string, string>();
   for (const r of base) if (r.leg) legs.set(qid(r.leg.value), r.legLabel?.value ?? '');
   if (legs.size) {
@@ -178,11 +231,12 @@ async function fetchGovernment(iso3: string): Promise<Government | null> {
     // One listed body (e.g. "Austrian Parliament") names the whole thing; with
     // several (e.g. Bundestag + Bundesrat) they are the chambers themselves.
     const name = legs.size === 1 ? [...legs.values()][0] : 'Parliament';
-    legislature = { name, chambers };
+    legislature = { name, ...(legs.size === 1 ? label('nameDe', base.find((x) => x.legDe)?.legDe) : {}), chambers };
   }
 
   const gov: Government = {
     system,
+    ...(system.length ? { systemDe } : {}),
     headOfState: leader('hos'),
     headOfGovernment: leader('hog'),
     capital,
@@ -213,55 +267,48 @@ interface Holder {
  * 2019), so the office's own officeholder (P1308) statements are read too.
  * Country statement: preferred rank first, then the latest start. Office side:
  * the latest dated start. Whichever started later wins. Ended statements and
- * dead people never count. Uses the entity API (two small requests), not the
- * query service: the equivalent SPARQL times out.
+ * dead people never count. Three small queries: joined into one, they time out.
  */
-type Claim = {
-  rank: string;
-  mainsnak: { datavalue?: { value: any } };
-  qualifiers?: Record<string, { datavalue?: { value: any } }[]>;
-};
-type Entity = { claims?: Record<string, Claim[]>; labels?: Record<string, { value: string }> };
-async function entities(ids: string[], props: string): Promise<Record<string, Entity> | null> {
-  const list = [...new Set(ids.filter(Boolean))];
-  if (!list.length) return {};
-  const url =
-    `https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=${props}` +
-    `&languages=${LABEL_LANGS.replace(/,/g, '|')}&ids=${list.slice(0, 50).join('|')}`;
-  const j = await getJson<{ entities?: Record<string, Entity> }>(url, {}, 15000);
-  return j?.entities ?? null;
-}
-const qualIds = (c: Claim, p: string) => (c.qualifiers?.[p] ?? []).map((q) => q.datavalue?.value?.id).filter(Boolean);
-const qualTime = (c: Claim, p: string) => {
-  const t = c.qualifiers?.[p]?.[0]?.datavalue?.value?.time as string | undefined;
-  return t ? Date.parse(t.replace(/^\+/, '').replace(/-00/g, '-01')) || 0 : 0;
-};
-
 async function fetchLeaders(
   country: string,
   office: { hos: string | null; hog: string | null },
 ): Promise<Record<'hos' | 'hog', Holder | null> | null> {
   if (!country) return null;
-  const top = await entities([country, office.hos ?? '', office.hog ?? ''], 'claims');
-  if (!top) return null;
   type Cand = { id: string; start: number; preferred: boolean; acting: boolean };
-  const cands = (claims: Claim[] | undefined): Cand[] =>
-    (claims ?? [])
-      .filter((c) => c.rank !== 'deprecated' && !c.qualifiers?.P582 && c.mainsnak.datavalue?.value?.id)
-      .map((c) => ({
-        id: c.mainsnak.datavalue!.value.id as string,
-        start: qualTime(c, 'P580'),
-        preferred: c.rank === 'preferred',
-        acting: ['P805', 'P1552', 'P5102'].some((p) => qualIds(c, p).includes(ACTING)),
-      }));
-  const own = {
-    hos: cands(top[country]?.claims?.P35),
-    hog: cands(top[country]?.claims?.P6),
-  };
-  const held = {
-    hos: office.hos ? cands(top[office.hos]?.claims?.P1308) : [],
-    hog: office.hog ? cands(top[office.hog]?.claims?.P1308) : [],
-  };
+  const own: Record<'hos' | 'hog', Cand[]> = { hos: [], hog: [] };
+  const held: Record<'hos' | 'hog', Cand[]> = { hos: [], hog: [] };
+  const cand = (r: SparqlRow): Cand | null =>
+    (r.rank?.value ?? '').endsWith('DeprecatedRank') || !/^Q\d+$/.test(qid(r.p?.value))
+      ? null
+      : {
+          id: qid(r.p?.value),
+          start: r.start ? Date.parse(r.start.value) || 0 : 0,
+          preferred: (r.rank?.value ?? '').endsWith('PreferredRank'),
+          acting: r.acting?.value === 'true',
+        };
+  const OPEN = `?st wikibase:rank ?rank .
+        FILTER NOT EXISTS { ?st pq:P582 ?end }
+        OPTIONAL { ?st pq:P580 ?start }
+        OPTIONAL { ?st pq:P805|pq:P1552|pq:P5102 ?q . FILTER(?q = wd:${ACTING}) BIND(true AS ?acting) }`;
+  // The query service, not www.wikidata.org/w/api.php: the latter allows 10
+  // requests a minute to clients without a contact address and answered 429.
+  // OPEN stands inside each branch; after the UNION the query times out.
+  const branch = (item: string, prop: string, k: string) =>
+    `{ wd:${item} p:${prop} ?st . ?st ps:${prop} ?p . BIND("${k}" AS ?k) ${OPEN} }`;
+  const named = await sparql(`
+      SELECT ?k ?p ?start ?rank ?acting WHERE {
+        ${[
+          branch(country, 'P35', 'own hos'),
+          branch(country, 'P6', 'own hog'),
+          ...(['hos', 'hog'] as const).filter((k) => office[k]).map((k) => branch(office[k]!, 'P1308', `held ${k}`)),
+        ].join(' UNION ')}
+      }`);
+  if (!named) return null;
+  for (const r of named) {
+    const [where, k] = (r.k?.value ?? '').split(' ') as ['own' | 'held', 'hos' | 'hog'];
+    const c = cand(r);
+    if (c) (where === 'own' ? own : held)[k].push(c);
+  }
   // People whose own "position held" (P39) is the office, still open: often
   // the only place a new holder appears (Sudan's PM since May 2025). A plain
   // query per office is fast; joined with the rest it times out.
@@ -270,37 +317,35 @@ async function fetchLeaders(
     const rows = await sparql(`
       SELECT ?office ?p ?start ?rank ?acting WHERE {
         VALUES ?office { ${offices.map((k) => `wd:${office[k]}`).join(' ')} }
-        ?p p:P39 ?st . ?st ps:P39 ?office ; wikibase:rank ?rank .
-        FILTER NOT EXISTS { ?st pq:P582 ?end }
-        OPTIONAL { ?st pq:P580 ?start }
-        OPTIONAL { ?st pq:P805|pq:P1552|pq:P5102 ?q . FILTER(?q = wd:${ACTING}) BIND(true AS ?acting) }
+        ?p p:P39 ?st . ?st ps:P39 ?office .
+        ${OPEN}
       }`);
-    for (const r of rows ?? []) {
+    if (!rows) return null;
+    for (const r of rows) {
       const k = offices.find((x) => office[x] === qid(r.office?.value));
-      if (!k || (r.rank?.value ?? '').endsWith('DeprecatedRank')) continue;
-      held[k].push({
-        id: qid(r.p?.value),
-        start: r.start ? Date.parse(r.start.value) || 0 : 0,
-        preferred: (r.rank?.value ?? '').endsWith('PreferredRank'),
-        acting: r.acting?.value === 'true',
-      });
+      const c = cand(r);
+      if (k && c) held[k].push(c);
     }
   }
-  const people = await entities(
-    [...own.hos, ...own.hog, ...held.hos, ...held.hog].map((c) => c.id),
-    'labels|claims',
-  );
-  if (!people) return null;
-  const alive = (c: Cand) => !people[c.id]?.claims?.P570;
+  const ids = [...new Set([...own.hos, ...own.hog, ...held.hos, ...held.hog].map((c) => c.id))].slice(0, 80);
+  if (!ids.length) return { hos: null, hog: null };
+  const rows = await sparql(`
+      SELECT ?p ?pLabel ?img ?dead WHERE {
+        VALUES ?p { ${ids.map((id) => `wd:${id}`).join(' ')} }
+        OPTIONAL { ?p wdt:P18 ?img }
+        BIND(EXISTS { ?p wdt:P570 ?died } AS ?dead)
+        SERVICE wikibase:label { bd:serviceParam wikibase:language "${LABEL_LANGS}". }
+      }`);
+  if (!rows) return null;
+  const people = new Map(rows.map((r) => [qid(r.p?.value), r]));
+  const alive = (c: Cand) => people.get(c.id)?.dead?.value !== 'true';
   const holder = (c: Cand | undefined): Holder | null => {
     if (!c) return null;
-    const e = people[c.id];
-    const name = LABEL_LANGS.split(',').map((l) => e?.labels?.[l]?.value).find(Boolean) ?? c.id;
-    const file = e?.claims?.P18?.[0]?.mainsnak.datavalue?.value as string | undefined;
+    const e = people.get(c.id);
     return {
       id: c.id,
-      name,
-      photo: file ? img(`https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(file)}`) : null,
+      name: e?.pLabel?.value ?? c.id,
+      photo: img(e?.img?.value),
       start: c.start,
       preferred: c.preferred,
       acting: c.acting,
@@ -325,12 +370,13 @@ async function fetchChambers(legIds: string[]): Promise<Chamber[]> {
   // Candidates: each listed legislature, plus any parts of it that are actual
   // legislative houses (has-part also lists libraries, member roles, etc.).
   const rows = await sparql(`
-    SELECT ?leg ?ch ?chLabel ?seats ?lower WHERE {
+    SELECT ?leg ?ch ?chLabel ?chDe ?seats ?lower WHERE {
       VALUES ?leg { ${values} }
       { ?leg wdt:P527 ?ch . ?ch wdt:P31/wdt:P279* wd:Q10553309 . }
       UNION { VALUES (?leg ?ch) { ${pairs} } }
       OPTIONAL { ?ch wdt:P1342 ?seats }
       OPTIONAL { ?ch wdt:P31 ?lowerT . FILTER(?lowerT = wd:Q375928) BIND(true AS ?lower) }
+      ${german('ch')}
       SERVICE wikibase:label { bd:serviceParam wikibase:language "${LABEL_LANGS}". }
     }`);
   if (!rows) {
@@ -349,7 +395,7 @@ async function fetchChambers(legIds: string[]): Promise<Chamber[]> {
     const seats = r.seats ? Math.round(Number(r.seats.value)) : null;
     const prev = byId.get(id);
     if (!prev || (seats ?? 0) > (prev.seats ?? 0)) {
-      byId.set(id, { name: r.chLabel?.value ?? '', seats, parties: [], wikidata: id, lower: !!r.lower, parent });
+      byId.set(id, { name: r.chLabel?.value ?? '', ...label('nameDe', r.chDe), seats, parties: [], wikidata: id, lower: !!r.lower, parent });
     }
   }
   // A bicameral parliament lists itself + its chambers; keep just the chambers.
@@ -360,7 +406,13 @@ async function fetchChambers(legIds: string[]): Promise<Chamber[]> {
   const LOWER_NAME = /commons|representatives|national assembly|lok sabha|duma|bundestag|deputies|lower/i;
   const isLower = (c: { lower: boolean; name: string }) => c.lower || LOWER_NAME.test(c.name);
   all.sort((a, b) => Number(isLower(b)) - Number(isLower(a)) || (b.seats ?? 0) - (a.seats ?? 0));
-  const chambers: Chamber[] = all.slice(0, 2).map(({ name, seats, parties, wikidata }) => ({ name, seats, parties, wikidata }));
+  const chambers: Chamber[] = all.slice(0, 2).map(({ name, nameDe, seats, parties, wikidata }) => ({
+    name,
+    ...(nameDe ? { nameDe } : {}),
+    seats,
+    parties,
+    wikidata,
+  }));
   // Party composition for the largest chamber (best effort — Wikidata coverage varies).
   if (chambers[0]?.seats) {
     const parties = await fetchParties(chambers[0].wikidata, chambers[0].seats);
@@ -380,7 +432,7 @@ async function fetchParties(chamberId: string, total: number): Promise<Party[] |
   // (P2937), only the newest term counts; otherwise preferred rank wins, then
   // the latest date.
   const rows = await sparql(`
-    SELECT ?party ?partyLabel ?seats ?color ?when ?end ?rank ?term ?termStart WHERE {
+    SELECT ?party ?partyLabel ?partyDe ?seats ?color ?when ?end ?rank ?term ?termStart WHERE {
       ?party p:P1410 ?st .
       ?st ps:P1410 ?seats ; ?q wd:${chamberId} ; wikibase:rank ?rank .
       FILTER(?rank != wikibase:DeprecatedRank)
@@ -390,12 +442,14 @@ async function fetchParties(chamberId: string, total: number): Promise<Party[] |
       OPTIONAL { ?st pq:P2937 ?term . OPTIONAL { ?term wdt:P580 ?termStart } }
       ?party wdt:P31/wdt:P279* wd:Q7278 .
       OPTIONAL { ?party wdt:P465 ?color }
+      ${german('party')}
       SERVICE wikibase:label { bd:serviceParam wikibase:language "${LABEL_LANGS}". }
     }`);
   if (!rows) return null;
   interface Stmt {
     party: string;
     name: string;
+    nameDe?: string;
     seats: number;
     color: string;
     when: number;
@@ -408,6 +462,7 @@ async function fetchParties(chamberId: string, total: number): Promise<Party[] |
     .map((r) => ({
       party: qid(r.party?.value),
       name: r.partyLabel?.value ?? '',
+      ...label('nameDe', r.partyDe),
       seats: Math.round(Number(r.seats?.value ?? 0)),
       color: r.color ? `#${r.color.value}` : '',
       when: r.when ? Date.parse(r.when.value) || 0 : 0,
@@ -455,13 +510,45 @@ async function fetchParties(chamberId: string, total: number): Promise<Party[] |
   const staleSeats = sumOf(dated.filter((p) => Date.now() - dateOf(p) > STALE_MS));
   if (dated.length && staleSeats > sumOf(dated) / 2) return [];
   const parties = [...chosen].sort((a, b) => b.seats - a.seats);
-  return parties.map(({ name, seats, color }) => ({ name, seats, color }));
+  return parties.map(({ name, nameDe, seats, color }) => ({ name, ...(nameDe ? { nameDe } : {}), seats, color }));
 }
 
 const GOV_TTL = 12 * 3600 * 1000;
-export async function getGovernment(iso3: string) {
+const GOV_KEEP = 45 * 86400 * 1000;
+const govKey = (iso3: string) => `gov:v3:${iso3}`;
+
+/**
+ * Government profile. Complete results are also kept in the database: a restart
+ * doesn't ask Wikidata for all 198 countries again, and a failed or timed-out
+ * query shows the last good profile instead of a blank panel.
+ */
+export async function getGovernment(iso3: string, background = false) {
   const key = `gov:${iso3}`;
-  const g = await cached(key, GOV_TTL, () => fetchGovernment(iso3));
+  const g = await cached(key, GOV_TTL, async () => {
+    const saved = await kvGet<Government>(govKey(iso3));
+    const age = saved ? Date.now() - saved.updatedAt : Infinity;
+    if (saved && age < GOV_TTL) return saved.value;
+    const refresh = async () => {
+      const fresh = await fetchGovernment(iso3);
+      if (fresh && !PARTIAL.has(fresh)) await kvSet(govKey(iso3), fresh);
+      return fresh;
+    };
+    // A visitor gets the saved profile at once and it is refreshed behind them.
+    if (saved && age < GOV_KEEP && !background) {
+      void refresh().catch(() => undefined);
+      const old = { ...saved.value };
+      PARTIAL.add(old); // read the refreshed one soon
+      return old;
+    }
+    const fresh = await refresh();
+    if (fresh && !PARTIAL.has(fresh)) return fresh;
+    if (saved && age < GOV_KEEP) {
+      const old = { ...saved.value };
+      PARTIAL.add(old); // try again soon
+      return old;
+    }
+    return fresh;
+  });
   // A failed party lookup is retried after 10 minutes rather than 12 hours.
   if (g && PARTIAL.has(g)) {
     const hit = cache.get(key);
@@ -529,7 +616,7 @@ export function getUsdRates() {
 }
 
 // ---- World Bank ----------------------------------------------------------------
-const WB: Record<string, string> = {
+const WB = {
   population: 'SP.POP.TOTL',
   gdp: 'NY.GDP.MKTP.CD',
   gdpGrowth: 'NY.GDP.MKTP.KD.ZG',
@@ -538,28 +625,36 @@ const WB: Record<string, string> = {
   unemployment: 'SL.UEM.TOTL.ZS',
   debt: 'GC.DOD.TOTL.GD.ZS',
   military: 'MS.MIL.XPND.GD.ZS',
+} as const;
+export type IndicatorKey = 'population' | 'gdp' | 'gdpGrowth' | 'gdpPerCapita' | 'inflation' | 'unemployment' | 'debt' | 'military';
+export type Indicators = Partial<Record<IndicatorKey, { value: number; year: string }>> & {
+  /** Figures whose request failed just now: "not available right now", not "no data". */
+  failed?: IndicatorKey[];
 };
-export type Indicators = Partial<Record<keyof typeof WB, { value: number; year: string }>>;
+
+const OLDEST = () => new Date().getUTCFullYear() - 8; // older figures are left out
 
 export function getIndicators(iso3: string) {
-  return cached(`wb:${iso3}`, 24 * 3600 * 1000, async (): Promise<Indicators | null> => {
+  return cached(`wb:${iso3}`, 24 * 3600 * 1000, async (): Promise<Indicators> => {
     const out: Indicators = {};
     const wbCode = iso3 === 'UNK' ? 'XKX' : iso3; // Kosovo: the World Bank uses XKX
-    let failed = false;
+    const failed: IndicatorKey[] = [];
     await Promise.all(
-      Object.entries(WB).map(async ([k, code]) => {
-        const j = await getJson<[unknown, { value: number | null; date: string }[] | null]>(
-          `https://api.worldbank.org/v2/country/${wbCode}/indicator/${code}?format=json&mrnev=1`,
-        );
-        if (j == null) failed = true;
+      (Object.entries(WB) as [IndicatorKey, string][]).map(async ([k, code]) => {
+        const url = `https://api.worldbank.org/v2/country/${wbCode}/indicator/${code}?format=json&mrnev=1`;
+        type Reply = [unknown, { value: number | null; date: string }[] | null];
+        const j = (await getJson<Reply>(url, {}, 8000)) ?? (await getJson<Reply>(url, {}, 8000));
+        if (j == null) failed.push(k);
         const row = Array.isArray(j) ? j[1]?.[0] : undefined;
         // Skip figures too old to be meaningful (some series stop decades ago).
-        const fresh = row && Number(row.date) >= new Date().getUTCFullYear() - 8;
-        if (row && fresh && typeof row.value === 'number') out[k as keyof typeof WB] = { value: row.value, year: row.date };
+        if (row && Number(row.date) >= OLDEST() && typeof row.value === 'number')
+          out[k] = { value: row.value, year: row.date };
       }),
     );
-    if (!Object.keys(out).length) return null;
-    if (failed) partial.add(out);
+    if (failed.length) {
+      out.failed = failed;
+      partial.add(out);
+    }
     return out;
   });
 }

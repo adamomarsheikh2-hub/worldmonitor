@@ -100,6 +100,8 @@ export interface ChatOptions {
   temperature?: number;
   json?: boolean;
   timeoutMs?: number;
+  /** Limit for the whole fallback chain, for requests a visitor is waiting on. */
+  totalMs?: number;
   /** Which feature is calling, for the cost breakdown in /api/status. */
   tag?: string;
 }
@@ -117,7 +119,12 @@ export async function complete(
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) return null;
 
+  const deadline = opts.totalMs ? Date.now() + opts.totalMs : Infinity;
   for (const model of models()) {
+    if (deadline - Date.now() < 3000) {
+      fail(model, 'out of time');
+      return null;
+    }
     if (llmRemaining() <= 0) return null;
     const free = isFree(model);
     if (free && freeExhaustedDay === day) continue;
@@ -125,7 +132,7 @@ export async function complete(
     used += 1;
     stats.calls += 1;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 45000);
+    const timer = setTimeout(() => controller.abort(), Math.min(opts.timeoutMs ?? 45000, deadline - Date.now()));
     try {
       const res = await fetch(ENDPOINT, {
         method: 'POST',
@@ -185,6 +192,11 @@ export async function complete(
           json.error ? 'provider error' : `empty content (finish: ${choice?.finish_reason ?? '?'}${choice?.message?.reasoning ? ', reasoning only' : ''})`,
           json.error?.message ?? '',
         );
+        continue;
+      }
+      // JSON cut off at the token limit can't be read: let the next model try.
+      if (opts.json && !parseJsonObject(text)) {
+        fail(json.model ?? model, choice?.finish_reason === 'length' ? 'json cut off' : 'invalid json');
         continue;
       }
       stats.ok += 1;

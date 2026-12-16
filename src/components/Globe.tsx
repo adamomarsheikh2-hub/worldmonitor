@@ -9,18 +9,19 @@ import { GLOBE_MIN_K, globeFitK, globeHandoff } from '../lib/globeHandoff';
 import { detailShapes, loadDetailShapes, loadWorldFeatures, worldFeatures } from '../lib/worldAtlas';
 import { THREAT_COLORS, type ThreatLevel } from '../services/world';
 import type { ThemeName } from '../types';
-import { useLang, type StringKey } from '../i18n';
+import { useLang } from '../i18n';
 import { useMarkets } from '../state/MarketsContext';
-import { changeColor, fmtPct } from '../services/markets';
+import { changeColor } from '../services/markets';
 import { useLayers } from '../state/LayersContext';
 import { drawOverlay, hitTest } from '../lib/overlay';
 import { overlayLabel } from './LayerDetail';
 import { IDLE_EVENT } from '../lib/useIdleFade';
+import { KeyboardSetting } from './TouchKeyboard';
 
 interface CountryFeature {
   type: 'Feature';
   id?: string;
-  properties: { name: string };
+  properties: { name: string; micro?: boolean };
   geometry: unknown;
 }
 
@@ -37,6 +38,15 @@ const SOLID_FROM = 1.3;
 /** Furthest the globe zooms in when focusing a (small) country. */
 const FOCUS_MAX_K = 5;
 const SOLID_TO = 2.6;
+/** Microstates: dot radius (px, at any zoom), and the on-screen size from which the real shape replaces it. */
+const DOT_R = 2.4;
+const MICRO_SHAPE_PX = 8;
+/** Furthest a microstate is zoomed to when opened, so its real shape shows. */
+const FOCUS_MAX_K_MICRO = 10;
+/** Microstate names appear from this zoom (they have no area to fit a name in). */
+const MICRO_LABEL_K = 6;
+/** Invisible tap radius (px) round a microstate on open water; on another country's land it is smaller (see microHit). */
+const MICRO_TAP_PX = 24;
 
 // Momentum after a fling (all speeds in degrees per second at zoom 1; divided by zoom).
 /** Velocity is averaged over the moves in this last stretch of the drag. */
@@ -86,7 +96,6 @@ interface GlobeInstance {
   timer: d3.Timer | null;
   dragging: boolean;
   dragged: boolean;
-  hover: string | null;
   lastInteract: number;
   fly: d3.Timer | null;
   /** Coasting velocity after a fling, [lon, lat] degrees per second; null when not coasting. */
@@ -116,8 +125,6 @@ export function Globe() {
   marketsRef.current = markets;
   const { threat, atlas, byIso3 } = useWorld();
   const { t, cname, lang } = useLang();
-  const tRef = useRef(t);
-  tRef.current = t;
   const cnameRef = useRef(cname);
   const layers = useLayers();
   const layersRef = useRef(layers);
@@ -162,6 +169,22 @@ export function Globe() {
   const isoOf = (d: CountryFeature): string | undefined =>
     (d.id && atlasRef.current[d.id]) || atlasRef.current[d.properties.name];
 
+  // Several shapes can be one country (the atlas draws Northern Cyprus and
+  // Somaliland apart): only the largest, its main part, carries the name and is
+  // flown to. The shapes and borders themselves stay as they are.
+  const markMainParts = (g: GlobeInstance) => {
+    const main = new Map<string, any>();
+    const all = g.cg.selectAll('path').data() as any[];
+    for (const d of all) {
+      const iso = isoOf(d);
+      if (iso && (!main.has(iso) || d.__area > main.get(iso).__area)) main.set(iso, d);
+    }
+    for (const d of all) {
+      const iso = isoOf(d);
+      d.__part = !!iso && main.get(iso) !== d;
+    }
+  };
+
   const paint = (d: CountryFeature, th: ThemeName): string => {
     const iso = isoOf(d);
     if (modeRef.current === 'markets') {
@@ -176,10 +199,6 @@ export function Globe() {
 
   const hostRef = useRef<HTMLDivElement>(null);
   const loadRef = useRef<HTMLDivElement>(null);
-  const tipRef = useRef<HTMLDivElement>(null);
-  const tipDotRef = useRef<HTMLSpanElement>(null);
-  const tipNameRef = useRef<HTMLSpanElement>(null);
-  const tipSubRef = useRef<HTMLDivElement>(null);
 
   const inst = useRef<GlobeInstance | null>(null);
   // Set once the SVG globe exists, so effects that need it re-run after a late build.
@@ -257,6 +276,38 @@ export function Globe() {
       drawLayersRef.current();
     };
 
+    // A microstate is a dot of constant size; zoomed in, its real shape is added
+    // to the dot, and replaces it once the largest part is big enough to see.
+    const microShape = (g: GlobeInstance, d: any) => {
+      const s = d.properties.micro && g.k >= DETAIL_K ? detailShapes()?.get(d) : undefined;
+      if (!s) return d;
+      return (s.main ?? 0) * g.baseR * g.k * 2 >= MICRO_SHAPE_PX ? s.feature : s.dotted;
+    };
+
+    // The microstate meant by a tap at x, y: the nearest one within reach. The
+    // reach is generous on water; on another country's land it starts small and
+    // grows with the zoom, so a small neighbour (Italy round San Marino) can
+    // still be opened.
+    const microHit = (x: number, y: number, target: any): any => {
+      const g = inst.current;
+      if (!g) return null;
+      const under = d3.select(target).classed('country') ? (d3.select(target).datum() as any) : null;
+      if (under?.properties.micro) return under;
+      const center: [number, number] = [-g.rotation[0], -g.rotation[1]];
+      let best: any = null;
+      let reach = under ? Math.min(MICRO_TAP_PX, Math.max(5, 4 * g.k)) : MICRO_TAP_PX;
+      for (const d of g.cg.selectAll('path').data() as any[]) {
+        if (!d.properties.micro || d3.geoDistance(d.__centroid, center) > 1.5) continue;
+        const p = g.proj(d.__centroid);
+        const dist = p ? Math.hypot(p[0] - x, p[1] - y) : Infinity;
+        if (dist <= reach) {
+          reach = dist;
+          best = d;
+        }
+      }
+      return best;
+    };
+
     // Zoomed in, countries use their finer shape once the view rests; while it
     // moves the light 1:110m map is drawn, because the fine one costs 2-3 times
     // a frame's budget. Fine shapes outside the window are skipped or cut off
@@ -264,20 +315,22 @@ export function Globe() {
     let fineView = ''; // the view the fine map is drawn for; '' while the coarse one shows
     const drawCountries = (g: GlobeInstance) => {
       const paths = g.cg.selectAll('path');
+      // The moving map: light shapes, and the microstates as they are at rest.
+      const coarse = (d: any) => g.path(microShape(g, d) as any);
       const near = g.k >= DETAIL_K;
       if (near) loadDetailShapes(() => inst.current?.render());
       const fine = near ? detailShapes() : null;
       window.clearTimeout(fineTimer);
       if (!fine) {
         fineView = '';
-        paths.attr('d', g.path as any);
+        paths.attr('d', coarse);
         return;
       }
       const [tx, ty] = g.proj.translate();
       const view = [...g.rotation, g.k, g.baseR, tx, ty, window.innerWidth, window.innerHeight].join();
       if (view === fineView) return;
       fineView = '';
-      paths.attr('d', g.path as any);
+      paths.attr('d', coarse);
       fineTimer = window.setTimeout(() => {
         const r = host.getBoundingClientRect();
         const x0 = -r.left;
@@ -296,7 +349,7 @@ export function Globe() {
         paths.attr('d', (d: any) => {
           const s = fine.get(d);
           if (!s) return g.path(d);
-          return d3.geoDistance(s.center, center) > s.radius + angle ? null : g.path(s.feature as any);
+          return d3.geoDistance(s.center, center) > s.radius + angle ? null : g.path((d.properties.micro ? microShape(g, d) : s.feature) as any);
         });
         g.proj.clipExtent(null);
         fineView = view;
@@ -314,13 +367,17 @@ export function Globe() {
       const minArea = 1400 / Math.min(g.k, 6);
       g.lg.selectAll('text').each(function (this: SVGTextElement, d: any) {
         const el = d3.select(this);
-        const c = d.__centroid as [number, number];
+        if (d.__part) {
+          el.attr('display', 'none');
+          return;
+        }
+        const c = d.__label as [number, number];
         if (d3.geoDistance(c, center) > 1.35) {
           el.attr('display', 'none');
           return;
         }
-        const area = g.path.area(d);
-        if (area < minArea) {
+        const micro = !!d.properties.micro;
+        if (micro ? g.k < MICRO_LABEL_K : g.path.area(d) < minArea) {
           el.attr('display', 'none');
           return;
         }
@@ -329,7 +386,7 @@ export function Globe() {
           el.attr('display', 'none');
           return;
         }
-        el.attr('display', null).attr('x', p[0]).attr('y', p[1]);
+        el.attr('display', null).attr('x', p[0]).attr('y', p[1] + (micro ? 12 : 0));
       });
     };
 
@@ -497,36 +554,6 @@ export function Globe() {
     const onResize = () => layout();
     const stageObs = new ResizeObserver(onResize);
 
-    const enter = (d: CountryFeature) => {
-      const g = inst.current;
-      const iso = isoOf(d);
-      const name = cnameRef.current(iso ? byIsoRef.current[iso] : undefined, d.properties.name);
-      if (g) g.hover = name;
-      const t = iso ? threatRef.current[iso] : undefined;
-      const mk = iso && modeRef.current === 'markets' ? marketsRef.current.countries[iso] : undefined;
-      if (tipRef.current) tipRef.current.classList.add('show');
-      if (tipDotRef.current)
-        tipDotRef.current.style.background =
-          modeRef.current === 'markets' ? changeColor(mk?.changePct) : t ? THREAT_COLORS[t.level as ThreatLevel] : NEUTRAL_TINT;
-      if (tipNameRef.current) tipNameRef.current.textContent = name;
-      if (tipSubRef.current) {
-        const tr = tRef.current;
-        tipSubRef.current.textContent = modeRef.current === 'markets'
-          ? mk
-            ? `${mk.name} ${fmtPct(mk.changePct)} · ${tr('globe.open')}`
-            : `${tr('mk.noIndex')} · ${tr('globe.open')}`
-          : t
-          ? `${tr('globe.threat')} ${t.score} · ${tr(`lvl.${t.level}` as StringKey)} · ${tr('globe.open')}`
-          : tr('globe.open');
-      }
-    };
-
-    const leave = () => {
-      const g = inst.current;
-      if (g) g.hover = null;
-      if (tipRef.current) tipRef.current.classList.remove('show');
-    };
-
     const build = (features: CountryFeature[]) => {
       if (cancelled || !host) return;
       const w = host.clientWidth;
@@ -548,7 +575,7 @@ export function Globe() {
 
       const g = svg.append('g');
       const proj = d3.geoOrthographic().clipAngle(90);
-      const path = d3.geoPath(proj);
+      const path = d3.geoPath(proj).pointRadius(DOT_R);
       const sphere = g
         .append('path')
         .datum({ type: 'Sphere' } as any)
@@ -564,17 +591,25 @@ export function Globe() {
       const cg = g.append('g');
       const lg = g.append('g').attr('class', 'glabels').attr('pointer-events', 'none');
 
-      for (const f of features as any[]) f.__centroid = d3.geoCentroid(f);
+      for (const f of features as any[]) {
+        f.__centroid = d3.geoCentroid(f);
+        f.__area = d3.geoArea(f);
+        // The name goes at the centre, or on the largest part when the centre
+        // falls outside the country (France with its overseas land: mid-Atlantic).
+        f.__label = f.__centroid;
+        if (f.geometry.type === 'MultiPolygon' && !d3.geoContains(f, f.__centroid)) {
+          const parts = f.geometry.coordinates.map((c: any) => ({ type: 'Polygon', coordinates: c }));
+          f.__label = d3.geoCentroid(d3.greatest(parts, (p: any) => d3.geoArea(p)) as any);
+        }
+      }
 
       cg.selectAll('path')
         .data(features as any[])
         .join('path')
-        .attr('class', 'country prof')
+        .attr('class', (d: any) => `country prof${d.properties.micro ? ' micro' : ''}`)
         .attr('fill', (d: any) => paint(d, themeRef.current))
         .attr('stroke', gt0.stroke)
         .attr('stroke-width', 0.5)
-        .on('mouseenter', (_ev: any, d: any) => enter(d))
-        .on('mouseleave', () => leave())
         .on('click', (_ev: any, d: any) => {
           if (inst.current?.dragged || (inst.current && Date.now() < inst.current.noClickUntil)) return;
           const iso = isoOf(d);
@@ -592,15 +627,6 @@ export function Globe() {
           const iso = (d.id && atlasRef.current[d.id]) || atlasRef.current[d.properties.name];
           return cnameRef.current(iso ? byIsoRef.current[iso] : undefined, d.properties.name).toUpperCase();
         });
-
-      svg.on('mousemove', (ev: MouseEvent) => {
-        const tip = tipRef.current;
-        if (tip) {
-          const [x, y] = d3.pointer(ev, host);
-          tip.style.left = `${x}px`;
-          tip.style.top = `${y}px`;
-        }
-      });
 
       // Continue from the intro globe's rotation so the handoff is seamless.
       const startRotation: [number, number] = globeHandoff.rotation
@@ -717,7 +743,6 @@ export function Globe() {
         timer: null,
         dragging: false,
         dragged: false,
-        hover: null,
         lastInteract: 0,
         fly: null,
         coast: null,
@@ -781,8 +806,7 @@ export function Globe() {
           renderGlobe();
           return;
         }
-        // While the UI is idle a pointer left resting on a country doesn't stop it.
-        if (g2.dragging || (g2.hover && !g2.idleRest) || g2.fly || panelRef.current) return;
+        if (g2.dragging || g2.fly || panelRef.current) return;
         if (g2.k > 1.15 || Date.now() - g2.lastInteract < 8000) return;
         if (reducedMotion()) return;
         g2.rotation[0] += SPIN_DEG_PER_S * dt;
@@ -813,18 +837,31 @@ export function Globe() {
           ev.preventDefault();
           return;
         }
+        if (!gi.svg.node().contains(ev.target as Node)) return; // the Retry button
         const L = layersRef.current;
-        if (!Object.values(L.on).some(Boolean)) return;
         const [x, y] = d3.pointer(ev, host);
-        const hit = hitTest(x, y, view(), L.on, L.data);
+        const hit = Object.values(L.on).some(Boolean) ? hitTest(x, y, view(), L.on, L.data) : null;
         if (hit) {
           ev.stopPropagation();
           ev.preventDefault();
           L.pick(hit);
+          return;
+        }
+        const micro = microHit(x, y, ev.target);
+        const iso = micro && isoOf(micro);
+        if (iso) {
+          ev.stopPropagation();
+          openPanelRef.current(iso);
         }
       };
       let raf = 0;
-      const onPointHover = (ev: MouseEvent) => {
+      // Names of ships, planes and chokepoints on hover, for a real mouse only:
+      // a finger doesn't hover, and tapping opens the card.
+      const canHover = window.matchMedia('(any-hover: hover)');
+      const onPointHover = (ev: PointerEvent) => {
+        if (ev.pointerType !== 'mouse' || !canHover.matches) return;
+        // The globe must not start to turn under a mouse that is in use.
+        if (inst.current) inst.current.lastInteract = Date.now();
         if (raf) return;
         raf = requestAnimationFrame(() => {
           raf = 0;
@@ -840,21 +877,21 @@ export function Globe() {
             tip.style.top = `${y}px`;
             tip.classList.add('show');
             gi.svg.style('cursor', 'pointer');
-            if (tipRef.current) tipRef.current.classList.remove('show');
           } else if (tip.classList.contains('show')) {
             tip.classList.remove('show');
             gi.svg.style('cursor', 'grab');
-            // The point hid the country tooltip; the pointer never left the
-            // country, so no mouseenter will bring it back. Restore it here.
-            if (gi.hover && tipRef.current) tipRef.current.classList.add('show');
           }
         });
       };
       host.addEventListener('click', onPointClick, true);
-      host.addEventListener('mousemove', onPointHover);
+      const onPointLeave = () => ltipRef.current?.classList.remove('show');
+      host.addEventListener('pointermove', onPointHover);
+      host.addEventListener('pointerleave', onPointLeave);
       cleanupPoints = () => {
         host.removeEventListener('click', onPointClick, true);
-        host.removeEventListener('mousemove', onPointHover);
+        host.removeEventListener('pointermove', onPointHover);
+        host.removeEventListener('pointerleave', onPointLeave);
+        cancelAnimationFrame(raf);
       };
     };
     let cleanupPoints: (() => void) | null = null;
@@ -917,6 +954,7 @@ export function Globe() {
     const g = inst.current;
     if (!g) return;
     g.cg.selectAll('path').attr('fill', (d: CountryFeature) => paint(d, themeRef.current));
+    markMainParts(g);
     g.lg.selectAll('text').text((d: any) => {
       const iso = isoOf(d);
       return cname(iso ? byIso3[iso] : undefined, d.properties.name).toUpperCase();
@@ -982,7 +1020,7 @@ export function Globe() {
     if (focused.current === panelIso3) return;
     // Not found yet when the panel opened before /api/world loaded (no atlas
     // to map shapes to ISO3); the [atlas] dependency retries once it arrives.
-    const feat = (g.cg.selectAll('path').data() as any[]).find((d) => isoOf(d) === panelIso3);
+    const feat = (g.cg.selectAll('path').data() as any[]).find((d) => isoOf(d) === panelIso3 && !d.__part);
     if (!feat) return;
     focused.current = panelIso3;
     // Opened from the idle view: return to the zoom from before it, not the idle one.
@@ -999,7 +1037,7 @@ export function Globe() {
         [x1, y1],
       ].map((p) => d3.geoDistance(c, p as [number, number])),
     );
-    const targetK = Math.max(1, Math.min(FOCUS_MAX_K, 0.42 / Math.sin(Math.min(Math.PI / 2, Math.max(0.02, span)))));
+    const targetK = Math.max(1, Math.min(feat.properties.micro ? FOCUS_MAX_K_MICRO : FOCUS_MAX_K, 0.42 / Math.sin(Math.min(Math.PI / 2, Math.max(0.02, span)))));
     const [lon, lat] = c;
     flyTo(g, [-lon, Math.max(-60, Math.min(60, -lat))], targetK, 750);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1052,13 +1090,6 @@ export function Globe() {
           )}
         </div>
       </div>
-      <div className="tip" ref={tipRef}>
-        <div className="tipn">
-          <span className="tipdot" ref={tipDotRef} />
-          <span ref={tipNameRef} />
-        </div>
-        <div className="tipt" ref={tipSubRef} />
-      </div>
       {zoomSlot &&
         createPortal(
           <div className="gctl glass">
@@ -1071,6 +1102,7 @@ export function Globe() {
             <button onClick={resetView} aria-label={t('globe.zoomReset')} className="gctl-reset">
               ⟲
             </button>
+            <KeyboardSetting />
           </div>,
           zoomSlot,
         )}

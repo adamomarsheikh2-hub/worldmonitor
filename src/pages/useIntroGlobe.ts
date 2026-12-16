@@ -224,7 +224,8 @@ export function useIntroGlobe(
 
     loadWorldFeatures()
       .then((f) => {
-        state.countries = f;
+        // Microstates are points here; the intro has no use for the dots.
+        state.countries = f.filter((c) => !c.properties.micro);
       })
       .catch(() => {});
 

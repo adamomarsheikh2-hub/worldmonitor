@@ -32,7 +32,8 @@ export interface StockDetail {
   currency: string;
   exchange: string;
   type: string;
-  price: number;
+  /** Null for a listing only TradingView has (no quote). */
+  price: number | null;
   change: number | null;
   changePct: number | null;
   dayHigh: number | null;
@@ -45,9 +46,34 @@ export interface StockDetail {
   digits?: number | null;
   stale: boolean;
   tv: string | null;
+  /** The free TradingView widget can draw `tv`; otherwise the app draws its own chart. */
+  widget: boolean;
+  /** The chart is a spot price while the header quotes the front-month future. */
+  spot: boolean;
+  /** Home country, when known. */
+  iso3: string | null;
   closes: number[];
   times: number[];
-  news: { title: string; source: string; url: string; publishedMs: number }[];
+}
+
+export interface StockNews {
+  title: string;
+  source: string;
+  url: string;
+  publishedMs: number;
+}
+
+/** One listing found by the market search. */
+export interface SearchHit {
+  symbol: string;
+  ticker: string;
+  name: string;
+  exchange: string;
+  exchangeIso3: string | null;
+  iso3: string | null;
+  kind: 'stock' | 'etf' | 'index' | 'currency' | 'commodity' | 'crypto' | 'other';
+  tv: string | null;
+  chart: 'tv' | 'own' | 'none';
 }
 
 export interface StockNote {
@@ -57,8 +83,8 @@ export interface StockNote {
   generatedAt: number;
 }
 
-async function get<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`${url} ${res.status}`);
   return res.json();
 }
@@ -66,6 +92,10 @@ async function get<T>(url: string): Promise<T> {
 export const getMarkets = () => get<MarketsSnapshot>('/api/markets');
 export const getCountryMarkets = (iso3: string) => get<CountryMarkets>(`/api/markets/country/${encodeURIComponent(iso3)}`);
 export const getStock = (symbol: string) => get<StockDetail>(`/api/stock/${encodeURIComponent(symbol)}`);
+/** Null items = the news search didn't answer (as opposed to an empty list). */
+export const getStockNews = (symbol: string) => get<{ items: StockNews[] | null }>(`/api/stock/${encodeURIComponent(symbol)}/news`);
+export const searchMarkets = (q: string, signal?: AbortSignal) =>
+  get<{ hits: SearchHit[]; partial: boolean }>(`/api/markets/search?q=${encodeURIComponent(q)}`, signal);
 export const getStockNote = (symbol: string, lang: string) =>
   get<{ note: StockNote | null; ai: boolean }>(`/api/stock/${encodeURIComponent(symbol)}/ai?lang=${lang}`);
 

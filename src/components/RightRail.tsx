@@ -8,8 +8,10 @@ import { matchNews } from '../lib/filters';
 import { Flag } from './Flag';
 import { THREAT_COLORS, getHotspots, type Headline } from '../services/world';
 import { useLang, type StringKey } from '../i18n';
+import { useCountryName, useTerm } from '../lib/terms';
 import { BriefCard } from './BriefCard';
 import { CyberRail } from './CyberRail';
+import { SourceLink } from './SourceLink';
 
 const SIGNALS_SHOWN = 18;
 
@@ -18,6 +20,8 @@ export function RightRail({ drawerOpen = false }: { drawerOpen?: boolean } = {})
   const { news } = useData();
   const { threat, byIso3, isoForName } = useWorld();
   const { t, ago, cname } = useLang();
+  const term = useTerm();
+  const country = useCountryName();
   const [signals, setSignals] = useState<(Headline & { iso3: string })[]>([]);
   // Minimized to its header on wide screens (remembered). The narrow-screen
   // drawer has its own open/close button and ignores this.
@@ -109,7 +113,7 @@ export function RightRail({ drawerOpen = false }: { drawerOpen?: boolean } = {})
         <div className="rsec">
           <div className="rhd">
             <div className="rhl">{t('rail.brief')}</div>
-            <div className="rhc">AI</div>
+            <div className="rhc">{term('AI')}</div>
           </div>
           <BriefCard compact onCountry={openPanel} />
         </div>
@@ -156,9 +160,7 @@ export function RightRail({ drawerOpen = false }: { drawerOpen?: boolean } = {})
               <div className="sigsrc">
                 {s.source}
                 {s.url && (
-                  <a href={s.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
-                    {t('rail.read')} ↗
-                  </a>
+                  <SourceLink to={{ url: s.url, title: s.title, source: s.source, publishedMs: s.publishedMs }}>{t('rail.read')}</SourceLink>
                 )}
               </div>
             </div>
@@ -176,15 +178,15 @@ export function RightRail({ drawerOpen = false }: { drawerOpen?: boolean } = {})
             <div key={n.id} className={`hicard t-${tierFromScore(n.score)}`} onClick={() => openNews(n.id)}>
               <div className="hitop">
                 <span className="hiscore">{n.score}</span>
-                <span className="hicat">{n.category}</span>
-                <span className="hitime">{n.time}</span>
+                <span className="hicat">{term(n.category)}</span>
+                <span className="hitime">{n.publishedMs ? ago(n.publishedMs) : n.time}</span>
               </div>
               <div className="hihead">{n.headline}</div>
-              <div className="hicountry">{n.country}</div>
+              <div className="hicountry">{country(n.country)}</div>
               <div className="hiaction">
                 <span className={`act ${actClass(displayAction(n))}`}>
                   <span className="actd" />
-                  {displayAction(n)}
+                  {term(displayAction(n))}
                 </span>
                 <span className="hiarrow">→</span>
               </div>

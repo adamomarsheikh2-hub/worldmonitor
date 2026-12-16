@@ -6,6 +6,7 @@ import { actClass, tierFromScore, tintHex } from '../lib/scoring';
 import { BookmarkIcon, StarIcon } from './icons';
 import type { NewsItem } from '../types';
 import { useLang } from '../i18n';
+import { useCountryName, useTerm } from '../lib/terms';
 
 /** `text` with its `{b}` placeholder filled by `b` in bold. */
 function withBold(text: string, b: string) {
@@ -23,6 +24,8 @@ export function MyListDrawer() {
   const { listOpen, closeList, saved, prio, openFromList } = useApp();
   const { news } = useData();
   const { t } = useLang();
+  const term = useTerm();
+  const country = useCountryName();
   useEscape(listOpen, ESC_LAYER.list, closeList);
   const dlg = useRef<HTMLDivElement>(null);
   useDialogFocus(listOpen, dlg);
@@ -38,12 +41,12 @@ export function MyListDrawer() {
       <div className="lmain">
         <div className="lhead">{n.headline}</div>
         <div className="lmeta">
-          {n.country} · {n.category}
+          {country(n.country)} · {term(n.category)}
         </div>
       </div>
       <span className={`act ${actClass(n.action)}`}>
         <span className="actd" />
-        {n.action}
+        {term(n.action)}
       </span>
       <span className="lgo">→</span>
     </div>

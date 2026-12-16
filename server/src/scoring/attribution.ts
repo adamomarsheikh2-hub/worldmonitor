@@ -6,7 +6,7 @@ import { tagMentions, isDemonym, isActorAlias, OPEN_WATERS } from '../world/geot
 
 // A country named right after one of these is where it happened / the target.
 // Not "from": "Missile from Iran hits Israel" — Iran is the origin, not the target.
-const TARGET_BEFORE = /(?:^|\s)(?:in|on|at|across|into|inside|against|near|over|off|hits?|struck|strikes?|targets?|invades?|attacks?|bombs?|shells?)\s+(?:the\s+|northern\s+|southern\s+|eastern\s+|western\s+|central\s+)?$/i;
+const TARGET_BEFORE = /(?:^|\s)(?:in|on|at|across|into|inside|against|near|over|off|hits?|struck|strikes?|targets?|invades?|attacks?|bombs?|shells?)\s+(?:an?\s+|the\s+|northern\s+|southern\s+|eastern\s+|western\s+|central\s+)?$/i;
 
 // A country named right before one of these is the attacker, not the place.
 const ACTOR_AFTER = /^\s*(?:-led\s+|-backed\s+|'s\s+|’s\s+)?(?:air\s*strikes?|airstrikes?|strikes?|attacks?|forces|troops|army|military|drones?|missiles?|shelling|bombing|raids?|jets|warplanes|navy|soldiers|coalition|artillery)\b/i;
@@ -35,6 +35,8 @@ export function attribute(title: string, feedIso3?: string): string[] {
     (m) =>
       // "Russia helps foil Niger coup": the coup's country is the place.
       COUP_AFTER.test(title.slice(m.index + m.length, m.index + m.length + 32)) ||
+      // "Iran says its Kuwait attack hit …"
+      /(?:^|\s)(?:its|their)\s+$/i.test(title.slice(Math.max(0, m.index - 8), m.index)) ||
       (TARGET_BEFORE.test(title.slice(Math.max(0, m.index - 24), m.index)) &&
         // "killed in Saudi strike on …": a demonym before a military noun is the actor.
         !ACTOR_AFTER.test(title.slice(m.index + m.length, m.index + m.length + 32))),

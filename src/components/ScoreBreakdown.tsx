@@ -8,6 +8,7 @@
 import { useId, useState } from 'react';
 import { useLang, type StringKey } from '../i18n';
 import { THREAT_COLORS, type ScoreMsg, type Threat, type ThreatBreakdown } from '../services/world';
+import { SourceLink } from './SourceLink';
 
 type Channel = ThreatBreakdown['channels'][number];
 type PartKey = Channel['key'] | 'base';
@@ -274,9 +275,9 @@ function Part({ c, color, title, detail, pts }: { c: Channel; color: string; tit
                   <span className={`sb-sev s${e.severity}`} title={tr('sc.sev', { n: e.severity })} aria-label={tr('sc.sev', { n: e.severity })} />
                   <span className="sb-ev-body">
                     {e.url ? (
-                      <a className="sb-ev-t" href={e.url} target="_blank" rel="noopener noreferrer">
+                      <SourceLink className="sb-ev-t" to={{ url: e.url, title: e.title, source: e.source, publishedMs: e.ts }}>
                         {e.title}
-                      </a>
+                      </SourceLink>
                     ) : (
                       <span className="sb-ev-t">{e.title}</span>
                     )}

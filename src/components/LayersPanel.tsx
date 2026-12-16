@@ -5,6 +5,7 @@ import { useLang, type StringKey } from '../i18n';
 import { LAYER_COLORS, SHIP_COLORS, SHIP_LEGEND, type LayerKey } from '../services/layers';
 import { riskColor } from '../lib/overlay';
 import { PLANE_MODEL_DEFS, SHIP_MODEL_DEFS, polysToSvg, type ModelDef, type PlaneKind } from '../lib/models';
+import { SourceLink } from './SourceLink';
 
 const ORDER: LayerKey[] = ['chokepoints', 'aircraft', 'ships', 'cyber'];
 
@@ -146,13 +147,9 @@ export function LayersPanel() {
           {on.aircraft && (
             <div className="lyr-note">
               {t('layers.flightsCredit')}{' '}
-              <a href="https://adsb.fi" target="_blank" rel="noreferrer">
-                adsb.fi
-              </a>
+              <SourceLink to={{ url: 'https://adsb.fi', title: 'adsb.fi', source: 'adsb.fi', kind: 'page' }}>adsb.fi</SourceLink>
               {', '}
-              <a href="https://adsb.lol" target="_blank" rel="noreferrer">
-                adsb.lol
-              </a>
+              <SourceLink to={{ url: 'https://adsb.lol', title: 'adsb.lol', source: 'adsb.lol', kind: 'page' }}>adsb.lol</SourceLink>
             </div>
           )}
           {/* Any other layer switched on with nothing to show says so. */}

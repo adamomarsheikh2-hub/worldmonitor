@@ -7,44 +7,71 @@ import { BY_ISO3, TRACKED } from './countryIndex';
 // Names that are also common words / other things — never matched alone.
 // ("niger" gets its own matcher below, which skips the Niger Delta and river.)
 const AMBIGUOUS = new Set(['georgia', 'jordan', 'chad', 'guinea', 'turkey', 'china', 'dominica', 'niger']);
+// Capitals that are more often another place or thing (the Australian state, the
+// US university, the Ontario city, the county in New York).
+const CAPITAL_SKIP = new Set(['Victoria', 'San José', 'Georgetown', 'Kingston', 'Kingstown', 'Nassau', 'Hamilton', 'Stanley', 'Monaco', 'San Marino', 'Moroni', 'Wellington']);
 
 const EXTRA: Record<string, string[]> = {
   USA: ['U.S.', 'US', 'USA', 'White House', 'Pentagon', 'Trump', 'Americans'],
-  GBR: ['UK', 'Britain', 'British', 'London', 'Downing Street', 'England', 'Scotland', 'Wales', 'Northern Ireland'],
+  GBR: ['UK', 'Scottish', 'Welsh', 'Britain', 'British', 'London', 'Downing Street', 'England', 'Scotland', 'Wales', 'Northern Ireland'],
   MMR: ['Burma'],
   TLS: ['East Timor'],
-  RUS: ['Kremlin', 'Moscow', 'Putin', 'Russian'],
-  UKR: ['Kyiv', 'Kiev', 'Zelensky', 'Zelenskyy'],
-  ISR: ['IDF', 'Netanyahu', 'Knesset', 'Israeli'],
-  PSE: ['Gaza', 'West Bank', 'Hamas', 'Palestinian', 'Palestinians'],
+  RUS: ['Kremlin', 'Moscow', 'Putin', 'Russian', 'Kursk', 'Belgorod', 'Bryansk', 'Taganrog', 'Dagestan', 'Chechnya', 'Novosibirsk', 'Perm region', 'Lavrov'],
+  UKR: ['Kyiv', 'Kiev', 'Zelensky', 'Zelenskyy', 'Kharkiv', 'Kharkov', 'Odesa', 'Odessa', 'Zaporizhzhia', 'Zaporizhia', 'Donetsk', 'Luhansk', 'Kherson', 'Dnipro', 'Lviv',
+    'Mykolaiv', 'Pokrovsk', 'Donbas', 'Crimea', 'Chernihiv', 'Poltava', 'Kryvyi Rih', 'Kramatorsk', 'Verkhovna Rada'],
+  ISR: ['IDF', 'Netanyahu', 'Knesset', 'Israeli', 'Tel Aviv', 'Haifa'],
+  PSE: ['Gaza', 'West Bank', 'Hamas', 'Palestinian', 'Palestinians', 'Rafah', 'Khan Younis', 'Jenin', 'Nablus', 'Ramallah'],
   LBN: ['Hezbollah', 'Beirut'],
-  YEM: ['Houthi', 'Houthis', 'Sanaa'],
-  IRN: ['Tehran', 'IRGC', 'Iranian'],
-  CHN: ['China', 'Beijing', 'PLA', 'Chinese', 'Xi Jinping'],
+  YEM: ['Houthi', 'Houthis', 'Sanaa', "Sana'a", 'Hodeidah', 'Taiz'],
+  IRN: ['Tehran', 'IRGC', 'Iranian', 'Isfahan', 'Shiraz', 'Tabriz', 'Mashhad', 'Bandar Abbas', 'Araghchi', 'Pezeshkian'],
+  IRQ: ['Mosul', 'Basra', 'Erbil', 'Kirkuk', "Kata'ib Hezbollah", 'Kata’ib Hezbollah', 'Kataib Hezbollah'],
+  BIH: ['Bosnia', 'Bosnian', 'Republika Srpska', 'Dodik'],
+  CHN: ['China', 'Beijing', 'PLA', 'Chinese', 'Xi Jinping', 'Shanghai', 'Xinjiang', 'Tibet', 'Shenzhen', 'Hong Kong'],
   TWN: ['Taiwan', 'Taipei', 'Taiwanese'],
-  PRK: ['North Korea', 'Pyongyang', 'Kim Jong Un'],
-  KOR: ['South Korea', 'Seoul'],
-  SYR: ['Damascus', 'Syrian'],
+  PRK: ['North Korea', 'N. Korea', 'N. Korean', 'Pyongyang', 'Kim Jong Un'],
+  KOR: ['South Korea', 'S. Korea', 'S. Korean', 'Seoul'],
+  SYR: ['Damascus', 'Syrian', 'Aleppo', 'Idlib', 'Homs', 'Latakia'],
+  ETH: ['Tigray', 'Amhara', 'Oromia'],
+  PAK: ['Balochistan', 'Khyber Pakhtunkhwa', 'Karachi', 'Lahore', 'Peshawar', 'Quetta'],
+  IND: ['Mumbai', 'Kolkata', 'Manipur', 'Gujarat', 'Bengaluru', 'Chennai', 'Uttar Pradesh'],
+  MEX: ['Sinaloa', 'Michoacan', 'Michoacán', 'Chiapas', 'Tijuana', 'Ciudad Juarez'],
+  LBY: ['Benghazi', 'Misrata'],
+  HTI: ['Port-au-Prince'],
   AFG: ['Taliban', 'Kabul'],
-  TUR: ['Turkey', 'Türkiye', 'Ankara', 'Erdogan', 'Turkish'],
-  GEO: ['Tbilisi', 'Georgian'],
+  TUR: ['Turkey', 'Türkiye', 'Ankara', 'Erdogan', 'Turkish', 'Istanbul'],
+  GEO: ['Tbilisi', 'Georgian', 'Abkhazia', 'South Ossetia', 'Batumi'],
   JOR: ['Amman', 'Jordanian'],
   TCD: ['Ndjamena', "N'Djamena", 'Chadian'],
   NER: ['Niamey', 'Nigerien'],
   GIN: ['Conakry', 'Guinean'],
-  COD: ['DR Congo', 'DRC', 'Kinshasa', 'Congolese', 'M23'],
-  SDN: ['Khartoum', 'RSF', 'Sudanese'],
+  COD: ['DR Congo', 'DRC', 'Kinshasa', 'Congolese', 'M23', 'North Kivu', 'South Kivu', 'Goma', 'Bukavu', 'Ituri'],
+  SDN: ['Khartoum', 'RSF', 'Sudanese', 'Darfur', 'El Fasher', 'Omdurman', 'Kordofan', 'Port Sudan'],
+  DMA: ['Dominica'],
   SAU: ['Riyadh', 'Saudi'],
-  ARE: ['UAE', 'Abu Dhabi', 'Dubai', 'Emirati'],
+  SOM: ['Lower Shabelle', 'Middle Shabelle', 'Baidoa', 'Kismayo'],
+  ARE: ['Fujairah', 'Sharjah', 'UAE', 'Abu Dhabi', 'Dubai', 'Emirati'],
   VNM: ['Vietnamese', 'Hanoi', 'Ho Chi Minh City'],
-  NGA: ['Nigerian', 'Lagos', 'Abuja', 'Benin City'],
+  NGA: ['Nigerian', 'Lagos', 'Abuja', 'Benin City', 'Borno', 'Zamfara', 'Kaduna'],
 };
+
+// Regions and cities above that are distinctive places in their own right: the
+// scorer keeps them when it compares two headlines for the same incident.
+const REGIONS = new Set(
+  ['Kharkiv', 'Kharkov', 'Odesa', 'Odessa', 'Zaporizhzhia', 'Zaporizhia', 'Donetsk', 'Luhansk', 'Kherson', 'Dnipro', 'Lviv', 'Mykolaiv', 'Pokrovsk', 'Donbas', 'Crimea',
+    'Chernihiv', 'Poltava', 'Kryvyi Rih', 'Kramatorsk', 'Kursk', 'Belgorod', 'Bryansk', 'Taganrog', 'Dagestan', 'Chechnya', 'Novosibirsk', 'Perm region', 'Tel Aviv', 'Haifa', 'Rafah',
+    'Khan Younis', 'Jenin', 'Nablus', 'Ramallah', 'Hodeidah', 'Taiz', 'Isfahan', 'Shiraz', 'Tabriz', 'Mashhad', 'Bandar Abbas', 'Mosul', 'Basra', 'Erbil', 'Kirkuk', 'Shanghai',
+    'Xinjiang', 'Tibet', 'Shenzhen', 'Hong Kong', 'Aleppo', 'Idlib', 'Homs', 'Latakia', 'Tigray', 'Amhara', 'Oromia', 'Balochistan', 'Khyber Pakhtunkhwa', 'Karachi', 'Lahore',
+    'Peshawar', 'Quetta', 'Mumbai', 'Kolkata', 'Manipur', 'Gujarat', 'Bengaluru', 'Chennai', 'Uttar Pradesh', 'Sinaloa', 'Michoacan', 'Michoacán', 'Chiapas', 'Tijuana',
+    'Ciudad Juarez', 'Benghazi', 'Misrata', 'Istanbul', 'Abkhazia', 'South Ossetia', 'Batumi', 'North Kivu', 'South Kivu', 'Goma', 'Bukavu', 'Ituri', 'Darfur', 'El Fasher',
+    'Omdurman', 'Kordofan', 'Port Sudan', 'Borno', 'Zamfara', 'Kaduna', 'Republika Srpska'].map((x) => x.toLowerCase()),
+);
+export const isRegion = (matched: string): boolean => REGIONS.has(matched.toLowerCase());
 
 // People and organisations stand for a country in a headline but don't make
 // it the story's lead country ("Trump praises Kazakhstan deal" is about Kazakhstan).
 const ACTOR_ALIASES = new Set(
   ['Trump', 'White House', 'Pentagon', 'Kremlin', 'Putin', 'Zelensky', 'Zelenskyy', 'IDF', 'Netanyahu', 'Knesset', 'Hamas',
-    'Hezbollah', 'Houthi', 'Houthis', 'IRGC', 'PLA', 'Xi Jinping', 'Kim Jong Un', 'Taliban', 'Erdogan', 'M23', 'RSF', 'Downing Street'].map((s) => s.toLowerCase()),
+    'Hezbollah', 'Lavrov', 'Araghchi', 'Pezeshkian', 'Dodik', 'Houthi', 'Houthis', 'IRGC', 'PLA', 'Xi Jinping', 'Kim Jong Un', 'Taliban', 'Erdogan', 'M23', 'RSF', 'Downing Street'].map((s) => s.toLowerCase()),
 );
 /** True when the matched text is a person or organisation alias, not a place or nationality. */
 export const isActorAlias = (matched: string): boolean => ACTOR_ALIASES.has(matched.toLowerCase());
@@ -65,7 +92,8 @@ function dropShadowed<T extends { index: number; length: number }>(hits: Map<str
 }
 
 // Terms that must be capitalised to count ("turkey farms" is poultry).
-const CASE_SENSITIVE = new Set(['Turkey']);
+// "Polish" / "polish", "Togo" / "to go", "Danish" / "danish" the pastry.
+const CASE_SENSITIVE = new Set(['Turkey', 'Polish', 'Togo', 'Danish', 'Chile', 'Homs', 'Goma']);
 
 interface Matcher {
   iso3: string;
@@ -90,9 +118,10 @@ function buildMatchers(): Matcher[] {
     if (!AMBIGUOUS.has(name.toLowerCase())) add(c.cca3, name);
     if (c.name.official !== name && !AMBIGUOUS.has(c.name.official.toLowerCase())) add(c.cca3, c.name.official);
     const dem = c.demonyms?.eng?.m;
-    if (dem && dem.length > 4) add(c.cca3, dem);
+    // "Dominican" is the Dominican Republic, not Dominica.
+    if (dem && dem.length > 4 && c.cca3 !== 'DMA') add(c.cca3, dem);
     const cap = c.capital?.[0];
-    if (cap && cap.length > 3) add(c.cca3, cap);
+    if (cap && cap.length > 3 && !CAPITAL_SKIP.has(cap)) add(c.cca3, cap);
   }
   for (const [iso, terms] of Object.entries(EXTRA)) for (const t of terms) add(iso, t);
 
@@ -149,18 +178,35 @@ MATCHERS.push({ iso3: 'USA', find: washington });
 const NIGER = /(?<![\p{L}])Niger(?![\p{L}])(?!\s+(?:Delta|delta|State|state|River|river|Basin|basin)\b)/u;
 if (BY_ISO3.NER && TRACKED.some((c) => c.iso3 === 'NER')) MATCHERS.push({ iso3: 'NER', find: (t) => NIGER.exec(t) });
 
+// Countries that are also first names or a US state count only in phrasing that
+// means the country. "Georgia" alone is the US state unless the Caucasus is named.
+const push = (iso3: string, re: RegExp, when?: RegExp) => {
+  if (TRACKED.some((c) => c.iso3 === iso3)) MATCHERS.push({ iso3, find: (t) => (when && !when.test(t) ? null : re.exec(t)) });
+};
+const STATE_NOUN = "(?:king|queen|crown prince|government|president|prime minister|foreign minister|army|military|parliament|capital|border|economy|ruling|opposition|junta|constitution|central bank|police|supreme court)";
+const PLACE_PREP = '(?:in|into|to|from|near|across|via|between|neighbou?ring|of|and|with|against|over|leaves|visits)';
+const dualUse = (name: string) =>
+  new RegExp(
+    `(?<=(?<![\\p{L}])${PLACE_PREP}\\s)${name}(?![\\p{L}])(?!\\s+\\p{Lu})|(?<![\\p{L}])${name}(?=['’]s\\s+${STATE_NOUN})|^${name}(?=\\s+(?:and|says|launches|signs|bans|rejects|condemns|closes|opens|declares|arrests|seeks|hosts|receives|expels|shoots|intercepts|to)\\s)|(?<![\\p{L}])${name}(?=,\\s+(?:Egypt|Israel|Syria|Iraq|Lebanon|Saudi|Sudan|Niger|Nigeria|Cameroon|Libya|Mali)(?![\\p{L}]))`,
+    'u',
+  );
+push('JOR', dualUse('Jordan'), /^(?!.*(?:Michael Jordan|Air Jordan|Jordan Peterson|Jordan River|NBA|Jordan Bardella))/u);
+push('TCD', dualUse('Chad'));
+push('GIN', /(?<!(?:New|Equatorial|Papua New|of)\s)(?<![\p{L}])Guinea(?!-Bissau|\s+Bissau|\s+(?:pig|fowl|worm))(?![\p{L}])/u);
+push('GEO', /(?<![\p{L}])Georgia(?![\p{L}])/u, /Tbilisi|Georgian Dream|Abkhaz|Ossetia|Batumi|Kobakhidze|Zourabichvili|Zurabishvili|Kavelashvili|Caucasus|Armenia|Azerbaijan|Georgian/u);
+
 // Seas, gulfs and other geographic names that contain a country or demonym are
 // not mentions of that country ("Indian Ocean", "Gulf of Mexico", "South China
 // Sea"). Masked with spaces before matching, so match positions stay the same.
 export const GEO_NAMES =
-  /(?<![\p{L}])(?:Indian Ocean|Arabian (?:Sea|Gulf|Peninsula)|Persian Gulf|(?:South|East) China Sea|Gulf of (?:Mexico|Oman|Thailand|Guinea)|Sea of Japan|Philippine Sea|Andaman Sea|Irish Sea|Norwegian Sea|Japan Sea|Caribbean Sea|New Mexico|Mexican Gulf|Turkish Straits|Libyan (?:Sea|Desert)|Arabian Desert|Spanish flu|Guinea worm|Indian Point)(?![\p{L}])/giu;
+  /(?<![\p{L}])(?:Indian Ocean|Arabian (?:Sea|Gulf|Peninsula)|Persian Gulf|(?:South|East) China Sea|Gulf of (?:Mexico|Oman|Thailand|Guinea)|Sea of Japan|Philippine Sea|Andaman Sea|Irish Sea|Norwegian Sea|Japan Sea|Caribbean Sea|New Mexico|Mexican Gulf|Turkish Straits|Gulf of Aden|Libyan (?:Sea|Desert)|Arabian Desert|Spanish flu|Guinea worm|Indian Point)(?![\p{L}])/giu;
 // International waters and chokepoints: a named place that is no country.
 export const OPEN_WATERS =
   /(?<![\p{L}])(?:Hormuz|Red Sea|Gulf of Aden|Bab el-Mandeb|Bab al-Mandab|Black Sea|Mediterranean|Strait of Malacca|Malacca Strait|Taiwan Strait|Indian Ocean|Arabian Sea|Persian Gulf|South China Sea|East China Sea|Gulf of Oman|Gulf of Guinea|Atlantic|Pacific|Baltic Sea|North Sea|Caspian Sea|Suez Canal|English Channel)(?![\p{L}])/iu;
 // Other phrases that contain a country, capital or demonym but don't refer to
 // it: regions, people named after places, the Thanksgiving bird.
 const NOT_PLACES =
-  /(?<![\p{L}])(?:Latin Americans?|South Americans?|Central Americans?|Latin America|New England|New South Wales|Paris Hilton|Paris Jackson|Paris Saint-Germain|Thanksgiving turkeys?|turkey (?:farms?|farmers?|farming|flocks?|dinners?|sandwich(?:es)?|breasts?|legs?|pardons?|day|trot|hunt(?:ing|ers?)?|season|vultures?|recipes?|prices)|(?:cold|wild|roast|pardoned|pardons? (?:the|a)|national) turkeys?)(?![\p{L}])/giu;
+  /(?<![\p{L}])(?:(?:The |the )?(?:Times of (?:Israel|India|Malta|Oman)|China Daily|South China Morning Post|Korea (?:Times|Herald)|Japan Times|Kyiv (?:Independent|Post)|Moscow Times|Tehran Times|India Today|Israel Hayom|Kuwait Times|Jordan Times|Sudan Tribune|Iran International|Agence France-Presse|France 24|Radio France|Bank of America|Voice of America|American Express|London Stock Exchange|Paris Agreement|Geneva Conventions?|Vienna Convention)|Panama City(?:,? (?:Beach|Fla|Florida|Dive|News Herald))|US(?=\s*\$)|American Samoa|American Indians?|Indian (?:River County|Wells|Land|Trail)|Georgian (?:Bay|era|architecture|mansion|townhouse|house)|Israel Adesanya|Israel Folau|Cuba Gooding|Jamaica Kincaid|India Walton|Ireland Baldwin|Brazil nuts?|French (?:fries|toast|bulldogs?|press|Open)|Swiss (?:cheese|army knife)|Danish pastr(?:y|ies)|Canada geese|Canada goose|(?:speaks?|speaking|spoken|in|learn(?:s|ing)?|fluent)\s+(?:Portuguese|Spanish|French|German|Russian|Chinese|Japanese|Turkish|Persian|Italian|Dutch|Georgian)(?=\s*(?:[.,;:]|$))|(?:Lebanon|Peru|Cuba|Mexico|Poland|Norway|China|Panama|Jordan),? (?:Pa|Tenn|Ohio|Ind|Indiana|Ill|Mo|Missouri|N\.H|N\.Y|Ore|Ky|Maine|Utah|County|Township|High School)|Latin Americans?|South Americans?|Central Americans?|Latin America|New England|New South Wales|Paris Hilton|Paris Jackson|Paris Saint-Germain|Thanksgiving turkeys?|turkey (?:farms?|farmers?|farming|flocks?|dinners?|sandwich(?:es)?|breasts?|legs?|pardons?|day|trot|hunt(?:ing|ers?)?|season|vultures?|recipes?|prices)|(?:cold|wild|roast|pardoned|pardons? (?:the|a)|national) turkeys?)(?![\p{L}])/giu;
 const maskGeo = (text: string): string =>
   text.replace(GEO_NAMES, (m) => ' '.repeat(m.length)).replace(NOT_PLACES, (m) => ' '.repeat(m.length));
 

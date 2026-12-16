@@ -5,6 +5,9 @@ import { useRef, useState } from 'react';
 import { ESC_LAYER, useDialogFocus, useEscape } from '../lib/useEscape';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
+import { SourceLink } from './SourceLink';
+import { useLang } from '../i18n';
+import { useCountryName, useTerm, useWfviText } from '../lib/terms';
 import type { Alert, PolicyPassage, TierGroup, WfviResult } from '../services/api';
 
 const ALERT_COLOR: Record<string, string> = {
@@ -21,8 +24,9 @@ function wfviColor(v: number): string {
 }
 
 function Sparkline({ points, color }: { points: number[]; color: string }) {
+  const T = useTerm();
   // Points are recorded daily readings only (no generated history).
-  if (!points || points.length < 2) return <span className="ig-spark-empty">Trend builds up over days</span>;
+  if (!points || points.length < 2) return <span className="ig-spark-empty">{T('Trend builds up over days')}</span>;
   const w = 90;
   const h = 26;
   const min = Math.min(...points);
@@ -34,7 +38,7 @@ function Sparkline({ points, color }: { points: number[]; color: string }) {
     .join(' ');
   return (
     <svg className="ig-spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
-      <title>{`WFVI, ${points.length} recorded daily readings`}</title>
+      <title>{`WFVI, ${points.length} ${T('recorded daily readings')}`}</title>
       <polyline points={d} fill="none" stroke={color} strokeWidth={1.6} />
     </svg>
   );
@@ -42,8 +46,11 @@ function Sparkline({ points, color }: { points: number[]; color: string }) {
 
 
 function AlertBoard({ alerts, onOpen }: { alerts: Alert[]; onOpen: (c: string) => void }) {
+  const T = useTerm();
+  const country = useCountryName();
+  const why = useWfviText();
   if (alerts.length === 0)
-    return <div className="ig-empty">No active alerts — all monitored markets at baseline.</div>;
+    return <div className="ig-empty">{T('No active alerts — all monitored markets at baseline.')}</div>;
   return (
     <div className="ig-alerts">
       {alerts.map((a) => (
@@ -55,9 +62,9 @@ function AlertBoard({ alerts, onOpen }: { alerts: Alert[]; onOpen: (c: string) =
         >
           <div className="ig-alert-top">
             <span className="ig-alert-badge" style={{ background: ALERT_COLOR[a.level] }}>
-              {a.level}
+              {T(a.level)}
             </span>
-            <span className="ig-alert-country">{a.country}</span>
+            <span className="ig-alert-country">{country(a.country)}</span>
             <span className="ig-alert-wfvi">
               WFVI {a.wfvi}
               {a.delta !== 0 && (
@@ -67,10 +74,10 @@ function AlertBoard({ alerts, onOpen }: { alerts: Alert[]; onOpen: (c: string) =
                   {Math.abs(a.delta)}
                 </span>
               )}
-              {a.velocity && <span className="ig-velo"> ⚡ velocity</span>}
+              {a.velocity && <span className="ig-velo"> ⚡ {T('velocity')}</span>}
             </span>
           </div>
-          <div className="ig-alert-just">{a.justification}</div>
+          <div className="ig-alert-just">{why(a.justification, a.country)}</div>
         </button>
       ))}
     </div>
@@ -79,23 +86,25 @@ function AlertBoard({ alerts, onOpen }: { alerts: Alert[]; onOpen: (c: string) =
 
 function TierBoard({ tiers, wfvi, onOpen }: { tiers: TierGroup[]; wfvi: WfviResult[]; onOpen: (c: string) => void }) {
   const wByCountry = new Map(wfvi.map((w) => [w.country, w]));
+  const T = useTerm();
+  const country = useCountryName();
   return (
     <div className="ig-tiers">
       {tiers.map((t) => (
         <div className="ig-tier" key={t.tier}>
-          <div className="ig-tier-hd">{t.label}</div>
+          <div className="ig-tier-hd">{T(t.label)}</div>
           <div className="ig-tier-grid">
             {t.countries.map((c) => {
               const w = wByCountry.get(c.name);
               return (
                 <div className="ig-tcard" key={c.name} onClick={() => onOpen(c.name)} role="button" tabIndex={0}>
                   <div className="ig-tcard-top">
-                    <span className="ig-tcard-name">{c.name}</span>
+                    <span className="ig-tcard-name">{country(c.name)}</span>
                     <span className="ig-tcard-score" style={{ color: wfviColor(c.wfvi) }}>
                       {c.wfvi}
                     </span>
                   </div>
-                  <div className="ig-tcard-struct">{c.structures.join(' · ')}</div>
+                  <div className="ig-tcard-struct">{c.structures.map(T).join(' · ')}</div>
                   {w && <Sparkline points={w.trend} color={wfviColor(c.wfvi)} />}
                 </div>
               );
@@ -108,7 +117,9 @@ function TierBoard({ tiers, wfvi, onOpen }: { tiers: TierGroup[]; wfvi: WfviResu
 }
 
 function PolicyPassageList({ items }: { items: PolicyPassage[] }) {
-  if (items.length === 0) return <div className="ig-empty">No pending policy of note.</div>;
+  const T = useTerm();
+  const country = useCountryName();
+  if (items.length === 0) return <div className="ig-empty">{T('No pending policy of note.')}</div>;
   return (
     <div className="ig-policies">
       {items.map((p, i) => (
@@ -121,19 +132,17 @@ function PolicyPassageList({ items }: { items: PolicyPassage[] }) {
           <div className="ig-policy-main">
             <div className="ig-policy-title">
               {p.url ? (
-                <a href={p.url} target="_blank" rel="noopener noreferrer">
-                  {p.title}
-                </a>
+                <SourceLink to={{ url: p.url, title: p.title, source: p.source }}>{p.title}</SourceLink>
               ) : (
                 p.title
               )}
             </div>
             <div className="ig-policy-meta">
-              <span className="ig-chip">{p.country}</span>
-              <span className="ig-chip">{p.policyType}</span>
-              {p.stage && <span className="ig-chip">{p.stage}</span>}
+              <span className="ig-chip">{country(p.country)}</span>
+              <span className="ig-chip">{T(p.policyType)}</span>
+              {p.stage && <span className="ig-chip">{T(p.stage)}</span>}
               {p.source && <span>{p.source}</span>}
-              {p.estimatedEnactment && <span>Est. {p.estimatedEnactment}</span>}
+              {p.estimatedEnactment && <span>{T('Est.')} {p.estimatedEnactment}</span>}
             </div>
           </div>
         </div>
@@ -146,6 +155,9 @@ function PolicyPassageList({ items }: { items: PolicyPassage[] }) {
 export function IntelligenceView() {
   const { intelOpen, closeIntel, selectCountry } = useApp();
   const { wfvi, alerts, predictions, tiers, updatedAt, live } = useData();
+  const { lang, ago: since } = useLang();
+  const T = useTerm();
+  const country = useCountryName();
   const [q, setQ] = useState('');
   const [tierSel, setTierSel] = useState<'all' | 'alerts' | 0 | 1 | 2 | 3>('all');
   useEscape(intelOpen, ESC_LAYER.intel, closeIntel);
@@ -159,7 +171,7 @@ export function IntelligenceView() {
     selectCountry(name);
   };
 
-  const ago = updatedAt ? `${Math.max(0, Math.round((Date.now() - updatedAt) / 60000))} min ago` : '—';
+  const ago = since(updatedAt);
   const critical = alerts.filter((a) => a.level === 'Critical' || a.level === 'High').length;
 
   // ---- Search + tier filtering across every panel ----
@@ -167,7 +179,7 @@ export function IntelligenceView() {
   const alertCountries = new Set(alerts.map((a) => a.country));
   const tierByCountry = new Map(wfvi.map((w) => [w.country, w.tier]));
   const tierOf = (name: string) => tierByCountry.get(name) ?? 1;
-  const nameHit = (name: string) => !ql || name.toLowerCase().includes(ql);
+  const nameHit = (name: string) => !ql || name.toLowerCase().includes(ql) || country(name).toLowerCase().includes(ql);
   const tierHit = (name: string, tier: number) =>
     tierSel === 'all' || (tierSel === 'alerts' ? alertCountries.has(name) : tier === tierSel);
   const keep = (name: string, tier: number) => nameHit(name) && tierHit(name, tier);
@@ -180,33 +192,33 @@ export function IntelligenceView() {
   const fPolicy = (predictions?.policyPassage ?? []).filter((p) => keep(p.country, tierOf(p.country)));
 
   return (
-    <div className="ig-overlay" ref={dlg} role="dialog" aria-modal="true" aria-label="Intelligence" tabIndex={-1}>
+    <div className="ig-overlay" ref={dlg} role="dialog" aria-modal="true" aria-label={T('Intelligence')} tabIndex={-1}>
       <div className="ig-wrap">
+        <button className="ig-close" onClick={closeIntel}>
+          ← {lang === 'de' ? 'Globus' : 'Globe'}
+        </button>
         <div className="ig-hero">
-          <button className="ig-close" onClick={closeIntel}>
-            ← Globe
-          </button>
           <div className="ig-hero-main">
-            <div className="ig-hero-title">Intelligence</div>
-            <div className="ig-hero-sub">WFVI live scoring · alerts · policy passage · {wfvi.length} jurisdictions</div>
+            <div className="ig-hero-title">{T('Intelligence')}</div>
+            <div className="ig-hero-sub">{T('WFVI live scoring · alerts · policy passage')} · {wfvi.length} {T('jurisdictions')}</div>
           </div>
           <div className="ig-hero-stats">
             <div className="ig-hero-stat">
               <div className="ig-hero-num" style={{ color: critical ? '#ff5a3c' : '#37b26b' }}>
                 {critical}
               </div>
-              <div className="ig-hero-lbl">High / Critical</div>
+              <div className="ig-hero-lbl">{T('High / Critical')}</div>
             </div>
             <div className="ig-hero-stat">
               <div className="ig-hero-num">{alerts.length}</div>
-              <div className="ig-hero-lbl">Active Alerts</div>
+              <div className="ig-hero-lbl">{T('Active Alerts')}</div>
             </div>
             <div className="ig-hero-stat">
               <div className="ig-hero-num ig-live">
                 <span className={`ig-dot ${live ? 'on' : ''}`} />
                 {ago}
               </div>
-              <div className="ig-hero-lbl">Last refresh</div>
+              <div className="ig-hero-lbl">{T('Last refresh')}</div>
             </div>
           </div>
         </div>
@@ -216,12 +228,12 @@ export function IntelligenceView() {
             <span className="ig-search-icon">⌕</span>
             <input
               type="text"
-              placeholder="Search countries, entities…"
+              placeholder={T('Search countries…')}
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
             {q && (
-              <button className="ig-search-clear" onClick={() => setQ('')} aria-label="Clear search">
+              <button className="ig-search-clear" onClick={() => setQ('')} aria-label={T('Clear search')}>
                 ×
               </button>
             )}
@@ -241,49 +253,48 @@ export function IntelligenceView() {
                 className={`ig-fchip ${tierSel === k ? 'on' : ''}`}
                 onClick={() => setTierSel(k)}
               >
-                {label}
+                {T(label)}
               </button>
             ))}
           </div>
           {filtering && (
             <span className="ig-filter-count">
-              {fTiers.reduce((n, g) => n + g.countries.length, 0)} match
+              {fTiers.reduce((n, g) => n + g.countries.length, 0)} {T('match')}
             </span>
           )}
         </div>
 
         {!live && (
           <div className="ig-warming">
-            Acquiring global intelligence — the first ingest cycle is running. Live WFVI, alerts and
-            policy predictions will populate within a minute.
+            {T('Acquiring global intelligence — the first ingest cycle is running. Live WFVI, alerts and policy predictions will populate within a minute.')}
           </div>
         )}
 
         <div className="ig-grid">
           <section className="ig-panel ig-span2">
             <div className="ig-panel-hd">
-              <span>Alert Board</span>
-              <span className="ig-panel-sub">WFVI threshold + velocity triggers</span>
+              <span>{T('Alert Board')}</span>
+              <span className="ig-panel-sub">{T('WFVI threshold + velocity triggers')}</span>
             </div>
             <AlertBoard alerts={fAlerts} onOpen={openCountry} />
           </section>
 
           <section className="ig-panel ig-span2">
             <div className="ig-panel-hd">
-              <span>Wealth Flight Vulnerability Index — by target-market tier</span>
-              <span className="ig-panel-sub">0.40 Policy · 0.25 Social · 0.20 Corporate · 0.15 Macro</span>
+              <span>{T('Wealth Flight Vulnerability Index — by target-market tier')}</span>
+              <span className="ig-panel-sub">{T('0.40 Policy · 0.25 Social · 0.20 Corporate · 0.15 Macro')}</span>
             </div>
             {fTiers.length ? (
               <TierBoard tiers={fTiers} wfvi={wfvi} onOpen={openCountry} />
             ) : (
-              <div className="ig-empty">No jurisdictions match the current filter.</div>
+              <div className="ig-empty">{T('No jurisdictions match the current filter.')}</div>
             )}
           </section>
 
           <section className="ig-panel ig-span2">
             <div className="ig-panel-hd">
-              <span>Policy Passage Prediction</span>
-              <span className="ig-panel-sub">Likelihood pending wealth policy is enacted</span>
+              <span>{T('Policy Passage Prediction')}</span>
+              <span className="ig-panel-sub">{T('Likelihood pending wealth policy is enacted')}</span>
             </div>
             <PolicyPassageList items={fPolicy} />
           </section>

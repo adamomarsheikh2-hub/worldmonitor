@@ -4,7 +4,9 @@
 // breakdown — comes from the scorer; this keyword share only fills the gap.
 import type { RawArticle } from '../types';
 import type { Breakdown } from '../scoring/scorer';
-import { deathsIn } from '../scoring/rules';
+import { classifyText, deathsIn } from '../scoring/rules';
+import { isOffTopic } from './newsfilter';
+import { speakerPrefix } from './place';
 import { tagCountries } from './geotag';
 import { isAggregated, sameStory, titleTokens } from '../lib/dedupe';
 
@@ -59,60 +61,20 @@ const FIGURATIVE = words([
   'media offensive', 'offensive remark', 'offensive remarks', 'offensive comment', 'offensive comments',
   'offensive content', 'offensive post', 'offensive joke', 'offensive tweet', 'fighting corruption', 'fighting fire',
   'fighting fires', 'fighting for', 'fighting back', 'fighting chance', 'firefighting', 'fighting inflation',
-  'fighting climate', 'attack on inflation', 'export crackdown', 'chip crackdown',
+  'fighting climate', 'strikes oil', 'strike oil', 'struck oil', 'strikes gas', 'strikes gold', 'elephant attack', 'elephant attacks', 'dog attack',
+  'dog attacks', 'crocodile attack', 'animal attacks', 'assault ship', 'assault ships', 'political warfare', 'information warfare', 'attack on inflation', 'export crackdown', 'chip crackdown',
 ]);
 // "war on/against X" is figurative unless X is a country or an armed group.
 const WAR_ON = /(?<![\p{L}])wars? (?:on|against) ((?:the )?[\p{L}'’-]+(?: [\p{L}'’-]+)?)/giu;
 const REAL_FOE = stems(['terror', 'militant', 'jihad', 'rebel', 'insurgent', 'cartel', 'gang', 'hamas', 'hezbollah', 'houthi', 'isis', 'islamic state', 'taliban', 'civilians', 'army', 'troops']);
 
-// Sport, betting, culture: never a threat event.
-const SPORT = stems([
-  'premier league', 'champions league', 'europa league', 'la liga', 'serie a', 'bundesliga', 'ligue 1', 'nfl', 'nba', 'nhl',
-  'mlb', 'ufc', 'formula 1', 'formula one', 'grand prix', 'world cup', 'super bowl', 'playoff', 'transfer window', 'striker',
-  'midfielder', 'quarterback', 'touchdown', 'innings', 'wicket', 'fixture', 'betting', 'sportsbook', 'betting odds', 'odds to win', 'esports',
-  'e-sports', 'high school', 'varsity', 'football', 'soccer', 'basketball', 'baseball', 'cricket', 'rugby', 'tennis',
-  'volleyball', 'hockey', 'semifinal', 'semi-final', 'quarterfinal', 'quarter-final', 'qualifier', 'friendly match',
-  'scoreless', 'hat-trick', 'hat trick', 'goalkeeper', 'head coach', 'squad list', 'named in squad', 'cup squad', 'starting xi',
-]);
-const NOT_EVENT = stems([
-  'anniversary', 'commemorat', 'years after', 'years since', 'decades after', 'movie', 'film ', 'films ', 'netflix', 'novel ',
-  'documentary', 'podcast', 'trailer', 'video game', 'museum', 'exhibition', 'review:', 'quiz', 'crossword', 'opinion:',
-]);
 
-// ---- conflict ----
-const CONFLICT_STRONG = stems([
-  'airstrike', 'air strike', 'air raid', 'shelling', 'bombardment', 'bombard', 'artillery', 'massacre', 'drone strike',
-  'missile strike', 'missile attack', 'rocket attack', 'rocket fire', 'ground offensive', 'military offensive',
-  'counteroffensive', 'counter-offensive', 'gunfire', 'gunbattle', 'gun battle', 'firefight ', 'firefights', 'clashes', 'heavy fighting',
-  'fierce fighting', 'fighting in', 'fighting between', 'fighting erupt', 'killed in fighting', 'insurgen', 'guerrilla',
-  'militia', 'rebels', 'paramilitar', 'armed group', 'armed conflict', 'deadliest conflict', 'frontline', 'front line',
-  'invasion', 'ceasefire', 'cease-fire', 'truce', 'genocide', 'warplane', 'war crimes',
-]);
-// "war" itself, after figurative uses are scrubbed.
-const WAR = words(['war', 'wars', 'wartime', 'war-torn']);
-const ACTION = stems([
-  'attack', 'strike', 'strikes', 'struck', 'shell', 'bomb', 'clash', 'kill', 'raid', 'ambush', 'shot ', 'shoot', 'opened fire',
-  'fire on', 'fired on', 'fires missile', 'fired missile', 'launches missile', 'launched missile', 'hit ', 'hits ', 'assault',
-  'massacre', 'executed', 'behead', 'wound', 'injur', 'seize', 'captur', 'downed', 'shot down', 'intercept',
-]);
-const ARMED = stems([
-  'missile', 'rocket', 'drone', 'artillery', 'warplane', 'fighter jet', 'tank ', 'tanks', 'mortar', 'troops', 'army',
-  'soldier', 'forces', 'military', 'militia', 'militant', 'rebel', 'insurgent', 'guerrilla', 'dissident', 'gunmen', 'gunman',
-  'jihadist', 'paramilitar', 'hamas', 'hezbollah', 'houthi', 'idf', 'rsf', 'taliban', 'isis', 'islamic state', 'al-shabaab',
-  'al shabaab', 'boko haram', 'wagner', 'navy', 'warship', 'sniper', 'grenade', 'explosive', 'ied', 'car bomb', 'cartel',
-  'gang', 'armed', 'bandit', 'death squad', 'police', 'security forces', 'terrorist', 'extremist', 'air defense', 'air defence',
-]);
-// Procurement, production and legal process about arms or armed groups.
-const NOT_ACTION = stems([
-  'orders', 'ordered', 'order for', 'buys', 'bought', 'purchase', 'procure', 'contract', 'deliver', 'sale ', 'sales', 'sells',
-  'export', 'manufactur', 'production', 'unveil', 'test-fire', 'test fire', 'parade', 'exercise', 'drill', 'budget',
-  'extradit', 'sentenced', 'convicted', 'trial', 'charged', 'indicted', 'court', 'lawsuit', 'acquitted', 'ruling', 'icj', 'tribunal',
-]);
 const HYPOTHETICAL = stems([
   'could ', 'may ', 'might ', 'would ', 'will ', 'threatens', 'threatened to', 'threaten to', 'warns of', 'warned of',
   'plans to', 'vows to', 'vowed to', 'considering', 'fears of', 'risk of', 'prepares to', 'preparing to', 'ready to', 'if ',
 ]);
-const VIOLENT_DEATH = stems(['violence', 'violent', 'attack', 'gunmen', 'gunman', 'armed', 'clash', 'shot', 'shooting', 'ambush', 'massacre', 'bomb']);
+// Courts, studies and old cases stay out of "conflict" even with an attack verb.
+const JUDICIAL_OR_STUDY = /(?<![\p{L}])(?:court|trial|tribunal|judge|sentenc\p{L}*|convict\p{L}*|charged|charges|indict\p{L}*|extradit\p{L}*|prosecut\p{L}*|inquiry|arrest\p{L}*|study|survey|opinion|lawsuit|retrain\p{L}*|talks|review|nominee|cocaine|cigarettes|narcotics|drugs|smuggl\p{L}*)(?![\p{L}])/iu;
 
 // ---- terrorism: a perpetrator group or an attack mode typical of terrorism ----
 const TERROR_ACTOR = stems([
@@ -172,21 +134,64 @@ const ESCALATION = stems([
 const THREATENS = stems(['threatens', 'threatened', 'threat to']);
 const THREAT_OBJECT = stems(['strike', 'attack', 'war', 'military', 'retaliat', 'invade', 'nuclear', 'missile', 'troops', 'force']);
 
+const LABOUR = /(?<![\p{L}])(?:unions?|workers|walkouts?|flights|airlines?|air travel|pilots|nurses|teachers|pay (?:dispute|rise|deal)|general strike)(?![\p{L}])/iu;
+
 function scrubWarOn(t: string): string {
   return t.replace(WAR_ON, (m, obj: string) => (tagCountries(obj).length > 0 || REAL_FOE.test(obj) ? m : ' '));
 }
 
-export function classify(title: string): ThreatCategory[] {
+// "War" as background, not an event: prisoner swaps, the war being talked about,
+// world wars, aircraft named after storms, "abuse epidemic".
+const BACKGROUND =
+  /(?<![\p{L}])(?:prisoners?[- ]of[- ]war|war prisoners?|pows?|war crimes?|war criminals?|war veterans?|war[- ]time|post-?war|world war (?:i+|one|two|1|2)|cold war|civil war|end(?:ing)? (?:the |of the )?war|(?:the )?war in \p{Lu}\p{L}+|\p{Lu}\p{L}+ war|(?:since|after|during|before) (?:the )?(?:start|beginning|outbreak) of the war|eurofighter typhoons?|typhoon (?:jets?|fighters?|aircraft)|(?:abuse|drug|opioid|loneliness|obesity|crime) epidemic|epidemic of \p{L}+|join(?:s|ed|ing)? forces|derail(?:s|ed|ing)? (?:(?:the|a|its|mcc|peace) )?(?:deal|compact|talks|plans?|process|bid|reforms?|agreement|efforts?)|mobili[sz]\p{L}* (?:the )?(?:(?:full|domestic|private|climate) )?(?:potential|resources|funds?|funding|finance|investments?|savings|capital|support|revenue)|humanitarian (?:aid|initiatives?|support|cargo|goods|corridors?|pause)|bomb (?:threat|scare|hoax)s?|no explosives?|trade truce|tariff truce)(?![\p{L}])/giu;
+// Not a report of fighting: reports and studies, courts and arrests, arms deals,
+// exercises, talks, swaps, opinion, profiles. Unless the headline says people
+// were killed in an attack now, none of these is "armed conflict".
+const NOT_FIGHTING = new RegExp(
+  '(?<![\\p{L}])(?:stud(?:y|ies)|survey|poll|report (?:finds|says|shows|warns)|new report|annual report|index|ranking|tops? (?:the )?\\p{L}+ list|analysis|opinion|explain\\p{L}*|briefing|interview|profile|inside|how|why|what|' +
+    'retrain\\p{L}*|veterans?|memorial|funeral|' +
+    'court|trial|tribunal|judge|lawsuit|sentenc\\p{L}*|convict\\p{L}*|charged|indict\\p{L}*|extradit\\p{L}*|prosecut\\p{L}*|acquit\\p{L}*|inquiry|investigat\\p{L}*|arrest\\p{L}*|detain\\p{L}*|' +
+    'exercises?|drills?|war games?|parade|unveil\\p{L}*|buys?|bought|purchas\\p{L}*|procure\\p{L}*|contracts?|sales?|sells?|deliver\\p{L}*|export\\p{L}*|manufactur\\p{L}*|production|budget|spending|' +
+    'review|nominee|hearing|senators?|downplays?|reports?$|commission(?:s|ed)|stock markets?|shares|whether|for every|hybrid|cocaine|cigarettes|narcotics|drugs|smuggl\\p{L}*|talks|negotiat\\p{L}*|summit|declaration|swaps?|exchang\\p{L}*|ceasefire|truce|peace (?:deal|plan|talks|agreement)|disarm\\p{L}*|dissolv\\p{L}*|dissolution|recruit\\p{L}*|lure[sd]?|mercenar\\p{L}*|pipeline|' +
+    'fears? (?:of|that)|risk(?:s|ing)?|at risk|tensions? (?:mount|rise|grow)|would|could|might|may|if|plans? to|threaten\\p{L}*|warn\\p{L}*|vow\\p{L}*|calls? (?:for|on)|urges?|condemn\\p{L}*)(?![\\p{L}])',
+  'iu',
+);
+// An attack that is happening or just happened, stated as a fact.
+const ATTACK_NOW =
+  /(?<![\p{L}])(?:kill(?:s|ed|ing)|struck|strikes? (?:on|hits?|kills?)|hits?|shell(?:s|ed|ing)|bomb(?:s|ed|ards?|arded)|airstrikes?|air strikes?|drone (?:strikes?|attacks?)|missile (?:strikes?|attacks?)|attack(?:s|ed) (?:kill|in|near|\p{L}+ in)|attacks? on|opens? fire|opened fire|clash(?:es|ed)? (?:in|near|with|between|kill|leave)|ambush\p{L}*|intercept\p{L}*|fires? (?:\p{L}+[ -]){0,3}missiles?|shot down|shoots down|raids?|under attack|advance[sd]?|captur\p{L}*|seize[sd]?)(?![\p{L}])/iu;
+// Talk, not news of an attack: a quote about what others do or should do.
+const OPINION_VOICE = /(?<![\p{L}])(?:i|i'm|i’m|we|we're|we’re|our|my|me|us|you|should|must|need|want|believe|think|cannot|can't|can’t|they have been|never|always|if)(?![\p{L}])/iu;
+
+export function classify(title: string, body = ''): ThreatCategory[] {
+  const head = classifyOne(title);
+  if (head.length || !body) return head;
+  // The headline says nothing: the first sentence of the summary or post may
+  // ("🗺 Approximate flight paths …: launched 8 missiles"), by the same rules.
+  const first = body.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+(?=\p{Lu})/u)[0]?.slice(0, 260) ?? '';
+  return first && !title.startsWith(first.slice(0, 60)) && !speakerPrefix(title) ? classifyOne(first, true) : head;
+}
+
+/** `strict`: a summary talks around its subject, so only an attack stated as a fact counts as conflict there. */
+function classifyOne(title: string, strict = false): ThreatCategory[] {
   const raw = ` ${title.replace(/\s+/g, ' ')} `;
-  if (SPORT.test(raw) || NOT_EVENT.test(raw)) return [];
-  const t = scrubWarOn(raw.replace(new RegExp(FIGURATIVE.source, 'giu'), ' '));
+  if (isOffTopic(title)) return [];
+  const t = scrubWarOn(raw.replace(BACKGROUND, ' ').replace(new RegExp(FIGURATIVE.source, 'giu'), ' '));
   const out = new Set<ThreatCategory>();
   const deaths = deathsIn(t);
+  const cut = speakerPrefix(title.replace(/\s+/g, ' ').trim());
+  // "Zelensky: they have been attacking hospitals" is a statement; "Air force:
+  // Russia launched 120 drones overnight" is a report.
+  const statement = cut > 0 && (OPINION_VOICE.test(t.slice(cut)) || !ATTACK_NOW.test(t.slice(cut)));
+  if (statement) {
+    if (ESCALATION.test(t)) out.add('escalation');
+    return [...out];
+  }
   const hypothetical = HYPOTHETICAL.test(t);
 
   const blastPhysical = BLAST.test(t) && BLAST_CONTEXT.test(t);
   const explosion = blastPhysical || /explosion|exploded|explodes/i.test(t);
   const industrial = INDUSTRIAL.test(t) && !ATTACK_WORDS.test(t);
+  const unrest = UNREST.test(t) || COUP.test(t);
 
   // Terrorism: a perpetrator group, or a terror-type attack, in an attack context.
   const militaryBombing = /bomb/i.test(t) && MILITARY_ACTOR.test(t) && !TERROR_ACTOR.test(t);
@@ -196,28 +201,28 @@ export function classify(title: string): ThreatCategory[] {
     out.add('terror');
   }
 
-  // Armed conflict.
-  // Protesters clashing with police is unrest, not armed conflict.
-  const unrest = UNREST.test(t) || COUP.test(t);
-  const armedActor = unrest ? ARMED.test(t.replace(/police|security forces/gi, ' ')) : ARMED.test(t);
-  const armedAction = ACTION.test(t) && armedActor && !(NOT_ACTION.test(t) && deaths == null);
-  // Legal / procurement framing ("genocide ruling", "orders missiles") is not
-  // fighting unless someone was hurt or an attack is reported.
-  const paperwork = NOT_ACTION.test(t) && deaths == null && !ACTION.test(t);
-  const conflict =
+  // Armed conflict: the scorer's own rules must read the headline as fighting,
+  // strikes or an attack (a weapon or armed actor and an action, scoring/rules.ts).
+  const c = classifyText(t.trim());
+  const attackNow = ATTACK_NOW.test(t);
+  const killedNow = deaths != null && attackNow;
+  const aboutIt = NOT_FIGHTING.test(t);
+  const police = /police|officers?/i.test(t) && !/gunm[ae]n|militant|rebel|insurgent|gang|cartel|troops|army/i.test(t);
+  if (
     !industrial &&
-    !paperwork &&
-    (CONFLICT_STRONG.test(t) || WAR.test(t) || armedAction || (deaths != null && VIOLENT_DEATH.test(t) && !CRISIS.test(t)));
-  if (conflict) {
-    if (hypothetical && deaths == null && !CONFLICT_STRONG.test(t) && !WAR.test(t)) out.add('escalation');
-    else out.add('conflict');
-  }
+    c.channel === 'conflict' &&
+    !(unrest && police) &&
+    !(strict && (!attackNow || aboutIt)) &&
+    (killedNow || (attackNow && !JUDICIAL_OR_STUDY.test(t) && !hypothetical) || !aboutIt)
+  ) {
+    out.add('conflict');
+  } else if (c.channel === 'conflict' && hypothetical) out.add('escalation');
 
   // Disasters, accidents, humanitarian emergencies.
-  if (industrial || CRISIS.test(t) || (explosion && !out.has('terror') && !out.has('conflict'))) out.add('crisis');
+  if (industrial || CRISIS.test(t) || c.channel === 'hazard' || (explosion && !out.has('terror') && !out.has('conflict'))) out.add('crisis');
 
   if (unrest) out.add('unrest');
-  if (ESCALATION.test(t) || (THREATENS.test(t) && THREAT_OBJECT.test(t))) out.add('escalation');
+  if (ESCALATION.test(t) || (THREATENS.test(t) && THREAT_OBJECT.test(t) && !LABOUR.test(t))) out.add('escalation');
 
   return [...out].sort((a, b) => CATS.indexOf(a) - CATS.indexOf(b));
 }

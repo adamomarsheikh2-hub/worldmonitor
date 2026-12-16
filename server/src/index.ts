@@ -4,6 +4,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import compression from 'compression';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
+import { installSafeFetch } from './lib/safeFetch';
 import { createStore, withDbRetry, type Mark } from './store';
 import { worldRouter } from './world/routes';
 import { onHotspotPass, restorePulses, startSweep } from './world/sweep';
@@ -34,6 +35,8 @@ import {
   startIngestion,
   subscribe,
 } from './ingest';
+
+installSafeFetch(); // before any background job starts
 
 // Load a local .env in development; in production the platform injects env vars.
 try {

@@ -1,7 +1,7 @@
 // Countries too small for the 1:110m world atlas (/countries-110m.json has no
-// shape for them). The globe draws each as a small disc at these coordinates
-// (from the world-countries package) so it can be coloured, hovered, selected
-// and focused like any other country. [ISO numeric, name, lon, lat]
+// shape for them). The globe draws each as a small dot at these coordinates
+// (from the world-countries package), and as its real shape once that is big
+// enough to see, so it can be coloured, selected and focused like any other country. [ISO numeric, name, lon, lat]
 export const MICROSTATES: [string, string, number, number][] = [
   ['020', 'Andorra', 1.5, 42.5],
   ['028', 'Antigua and Barbuda', -61.8, 17.05],

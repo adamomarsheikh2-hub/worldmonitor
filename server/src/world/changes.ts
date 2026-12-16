@@ -17,7 +17,7 @@ import { kvGet, kvSet } from './persist';
 import { worldTension } from './sweep';
 import { BANDS, bandFor, scoreFor, scoreHistory, scorerStatus, type LiveChannel } from '../scoring/scorer';
 import { events, type EventRow } from '../scoring/events';
-import { classifyFacts, classifyText, cumulativeToll, deathsIn, type Channel } from '../scoring/rules';
+import { classifyFacts, classifyText, cumulativeToll, deathsIn, type Channel, type Classification } from '../scoring/rules';
 import { attribute, namesPlace } from '../scoring/attribution';
 import { hazardKind } from '../scoring/hazardKinds';
 import { tagCountries } from './geotag';
@@ -209,6 +209,20 @@ const EVENTS_MAX = 8;
 const DEESC_MAX = 6;
 const nameOf = (iso3: string) => BY_ISO3[iso3]?.name ?? iso3;
 
+// Reading a headline runs some 200 patterns; the same rows are read again on
+// every refresh, so the result is kept (it depends only on title and country).
+const readCache = new Map<string, Classification | null>();
+function readRow(title: string, iso3: string): Classification | null {
+  const k = `${iso3}|${title}`;
+  let v = readCache.get(k);
+  if (v === undefined) {
+    if (readCache.size > 40000) readCache.clear();
+    v = attribute(title, iso3).includes(iso3) ? classifyText(title) : null;
+    readCache.set(k, v);
+  }
+  return v;
+}
+
 /** Last-24 h stories (or the given window), re-read with the scorer's current rules. Also used by world/breaking.ts. */
 export async function recentEvents(now: number, windowMs = DAY_MS): Promise<EventRow[]> {
   let rows: EventRow[] = [];
@@ -231,8 +245,8 @@ export async function recentEvents(now: number, windowMs = DAY_MS): Promise<Even
       out.push({ ...r, channel: c.channel, severity: c.severity, rule: c.rule });
       continue;
     }
-    if (!attribute(r.title, r.iso3).includes(r.iso3)) continue;
-    const c = classifyText(r.title);
+    const c = readRow(r.title, r.iso3);
+    if (!c) continue;
     out.push({ ...r, channel: c.channel, severity: c.severity, rule: c.rule });
   }
   return out;

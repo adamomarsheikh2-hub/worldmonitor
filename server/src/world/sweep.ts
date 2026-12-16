@@ -7,8 +7,10 @@ import { fetchNews, isJunkHeadline } from '../providers/googleNews';
 import { BY_ISO3, TRACKED, newsQueryFor, type CountryMeta } from './countryIndex';
 import { scoreThreat, toHeadlines, type Headline, type Threat } from './threat';
 import { getGovernment } from './sources';
-import { tagCountries } from './geotag';
+import { placeOf } from './place';
+import { actorsOf } from '../scoring/attribution';
 import { idle, onWake, whileActive } from '../activity';
+import { withDeadline } from '../lib/deadline';
 import { kvGet, kvSet } from './persist';
 import { ingestItems } from '../scoring/pipeline';
 import { BANDS, bindScores, scoreFor, type CountryScore } from '../scoring/scorer';
@@ -17,6 +19,7 @@ import { BANDS, bindScores, scoreFor, type CountryScore } from '../scoring/score
 // this only sets how many countries are in flight at once.
 const SWEEP_CONCURRENCY = 4;
 const SWEEP_EVERY_MS = 45 * 60 * 1000;
+const SWEEP_COUNTRY_MS = 3 * 60 * 1000; // one stuck country must not stop the sweep
 const WINDOW_DAYS = 3;
 const KEEP_HEADLINES = 40; // kept on the pulse for the feed and briefs
 const MIN_HEADLINE_WORDS = 4; // "Sudan", "Benin news" are not headlines
@@ -24,14 +27,16 @@ const MIN_HEADLINE_WORDS = 4; // "Sudan", "Benin news" are not headlines
 /**
  * True when a search hit belongs on this country's news tab. The Google News
  * search for a name also returns other places that contain it ("Sudan" finds
- * South Sudan, "Benin" finds Benin City in Nigeria) and bare-name stubs: a
- * headline naming countries but not this one, or under four words, is left
- * out. Only the displayed list is filtered; ingest still gets every item.
+ * South Sudan, "Benin" finds Benin City in Nigeria), stories that name it only
+ * in passing, and bare-name stubs: a headline about other countries, or under four
+ * words, is left out; one where this country is the attacker stays. Only the displayed list is filtered; ingest still gets every item.
  */
 export function headlineForCountry(title: string, iso3: string): boolean {
   if (title.trim().split(/\s+/).length < MIN_HEADLINE_WORDS) return false;
-  const named = tagCountries(title);
-  return named.length === 0 || named.includes(iso3);
+  const { countries, mentioned, passing } = placeOf(title);
+  if (!countries.length && !mentioned.length) return true;
+  if (countries.includes(iso3) || actorsOf(title).includes(iso3)) return true;
+  return mentioned.includes(iso3) && !passing?.includes(iso3);
 }
 
 // Swept first so the first minute already shows the world's flashpoints.
@@ -117,6 +122,7 @@ bindScores(
 );
 
 async function sweepCountry(c: CountryMeta): Promise<CountryPulse | null> {
+  const started = Date.now();
   const raw = await fetchNews(newsQueryFor(c), WINDOW_DAYS);
   if (raw.length === 0) return null;
   // Betting, esports, squad lists, cruise/food filler never reach the country
@@ -133,6 +139,9 @@ async function sweepCountry(c: CountryMeta): Promise<CountryPulse | null> {
   } catch (err) {
     console.error(`[sweep] ${c.iso3} event ingest failed`, (err as Error).message);
   }
+  // A run given up as too slow must not overwrite a newer one.
+  const newer = pulses.get(c.iso3);
+  if (newer && newer.updatedAt > started) return newer;
   const scored = scoreFor(c.iso3);
   const pulse: CountryPulse = {
     iso3: c.iso3,
@@ -150,12 +159,19 @@ export async function ensurePulse(iso3: string, maxAgeMs = 60 * 60 * 1000): Prom
   if (have && Date.now() - have.updatedAt < maxAgeMs) return have;
   const c = BY_ISO3[iso3];
   if (!c) return have;
-  try {
-    return (await sweepCountry(c)) ?? have;
-  } catch {
-    return have;
+  // One fetch per country at a time, shared by everyone asking for it.
+  let run = onDemand.get(iso3);
+  if (!run) {
+    run = withDeadline(sweepCountry(c), SWEEP_COUNTRY_MS, iso3)
+      .catch(() => null)
+      .finally(() => onDemand.delete(iso3));
+    onDemand.set(iso3, run);
   }
+  // A visitor waits briefly, less when there is an older reading to show; the
+  // fetch carries on in the background for the next request.
+  return (await withDeadline(run, have?.updatedAt ? 2500 : 8000, iso3).catch(() => null)) ?? have;
 }
+const onDemand = new Map<string, Promise<CountryPulse | null>>();
 
 function sweepOrder(): CountryMeta[] {
   const hot = HOTSPOTS.map((i) => BY_ISO3[i]).filter(Boolean);
@@ -180,7 +196,7 @@ async function sweep(): Promise<void> {
       for (let c = queue.shift(); c; c = queue.shift()) {
         if (idle()) return; // nobody watching: stop so Railway can sleep the app
         try {
-          if (await sweepCountry(c)) ok += 1;
+          if (await withDeadline(sweepCountry(c), SWEEP_COUNTRY_MS, c.iso3)) ok += 1;
         } catch (err) {
           console.error(`[sweep] ${c.iso3} failed`, err);
         }
@@ -353,7 +369,7 @@ async function warmGovernments(): Promise<void> {
   for (const c of sweepOrder()) {
     if (idle()) return;
     try {
-      await getGovernment(c.iso3);
+      await getGovernment(c.iso3, true);
     } catch {
       /* best effort */
     }

@@ -1,12 +1,14 @@
 // AI country brief (generated on first request, cached 6h server-side).
 import { useEffect, useState } from 'react';
 import { useLang } from '../i18n';
+import { Retry } from './Retry';
 import { getCountryBrief, type CountryBrief } from '../services/world';
 
 const cache = new Map<string, { at: number; b: CountryBrief | null; ai: boolean }>();
 
 export function CountryBriefView({ iso3 }: { iso3: string }) {
   const { t, lang, ago } = useLang();
+  const [attempt, setAttempt] = useState(0);
   const key = `${iso3}:${lang}`;
   const [state, setState] = useState<{ b: CountryBrief | null; ai: boolean } | 'loading' | 'error'>(() => {
     const hit = cache.get(key);
@@ -43,7 +45,7 @@ export function CountryBriefView({ iso3 }: { iso3: string }) {
       alive = false;
       if (timer) clearTimeout(timer);
     };
-  }, [iso3, lang, key]);
+  }, [iso3, lang, key, attempt]);
 
   if (state === 'loading') {
     return (
@@ -55,8 +57,10 @@ export function CountryBriefView({ iso3 }: { iso3: string }) {
       </div>
     );
   }
-  if (state === 'error') return <div className="brief brief-empty">{t('brief.failed')}</div>;
-  if (!state.b) return <div className="brief brief-empty">{state.ai ? t('brief.failed') : t('brief.noAi')}</div>;
+  if (state === 'error' || (!state.b && state.ai)) {
+    return <Retry text={t('brief.failed')} onRetry={() => setAttempt((n) => n + 1)} />;
+  }
+  if (!state.b) return <div className="brief brief-empty">{t('brief.noAi')}</div>;
 
   const b = state.b;
   return (

@@ -1,24 +1,30 @@
-// TradingView's free embeddable "Advanced Chart" widget (official embed script).
-import { useEffect, useRef } from 'react';
+// TradingView's free embeddable "Advanced Chart" widget (official embed script),
+// in a sandboxed frame: without allow-top-navigation nothing in it can move this
+// page elsewhere, and without allow-popups its logo opens no tab (fullscreen on
+// a touchscreen there is no way back from one). The logo stays visible, and
+// StockDetail links to TradingView in the in-page reader.
+// Terms, coverage and attribution: docs/providers/tradingview.md.
+import { useEffect, useMemo, useRef } from 'react';
+import { useLang } from '../i18n';
 
 const SRC = 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
 
-export function TradingViewChart({ symbol, lang, theme }: { symbol: string; lang: string; theme: 'dark' | 'light' }) {
-  const host = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = host.current;
-    if (!el) return;
-    // A fresh container per run: the embed script finds its own parent via
-    // document.currentScript, so it must still be in the document when it runs.
-    const box = document.createElement('div');
-    box.style.cssText = 'height:100%;width:100%';
-    box.innerHTML = '<div class="tradingview-widget-container__widget" style="height:100%;width:100%"></div>';
-    const script = document.createElement('script');
-    script.src = SRC;
-    script.async = true;
-    script.type = 'text/javascript';
-    script.innerHTML = JSON.stringify({
+export function TradingViewChart({
+  symbol,
+  lang,
+  theme,
+  onFail,
+}: {
+  symbol: string;
+  lang: string;
+  theme: 'dark' | 'light';
+  /** The widget's script could not be loaded (offline, blocked). */
+  onFail?: () => void;
+}) {
+  const { t } = useLang();
+  const frame = useRef<HTMLIFrameElement>(null);
+  const doc = useMemo(() => {
+    const cfg = JSON.stringify({
       autosize: true,
       symbol,
       interval: 'D',
@@ -32,26 +38,31 @@ export function TradingViewChart({ symbol, lang, theme }: { symbol: string; lang
       details: false,
       calendar: false,
       support_host: 'https://www.tradingview.com',
-    });
-    let ran = false;
-    let stale = false;
-    const done = () => {
-      ran = true;
-      if (stale) box.remove();
-    };
-    script.addEventListener('load', done);
-    script.addEventListener('error', done);
-    box.appendChild(script);
-    el.appendChild(box);
-    return () => {
-      // Removing the script before it has executed makes TradingView's code
-      // throw (its parent is null). Hide the stale container and drop it once
-      // the script has run; if it already ran, drop it now.
-      stale = true;
-      if (ran) box.remove();
-      else box.style.display = 'none';
-    };
+    }).replace(/</g, '\\u003c');
+    return (
+      '<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}</style>' +
+      '<div class="tradingview-widget-container" style="height:100%;width:100%">' +
+      '<div class="tradingview-widget-container__widget" style="height:100%;width:100%"></div>' +
+      `<script async src="${SRC}" onerror="parent.postMessage('tv-fail','*')">${cfg}</` +
+      'script></div>'
+    );
   }, [symbol, lang, theme]);
 
-  return <div className="tradingview-widget-container tvchart" ref={host} />;
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      if (e.data === 'tv-fail' && e.source === frame.current?.contentWindow) onFail?.();
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [onFail]);
+
+  return (
+    <iframe
+      ref={frame}
+      className="tvchart"
+      title={t('mk.chartOf', { s: symbol })}
+      sandbox="allow-scripts allow-same-origin"
+      srcDoc={doc}
+    />
+  );
 }

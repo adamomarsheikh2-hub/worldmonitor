@@ -12,7 +12,7 @@
     "dev:client": "vite",
     "dev:server": "PORT=8080 tsx watch server/src/index.ts",
     "build": "tsc -b && tsc -p tsconfig.server.json --noEmit && vite build",
-    "start": "tsx server/src/index.ts",
+    "start": "tsx --max-old-space-size=512 server/src/index.ts",
     "preview": "vite preview",
     "typecheck": "tsc -b && tsc -p tsconfig.server.json --noEmit"
   },

@@ -80,7 +80,7 @@ const safeLookup: LookupFunction = (hostname, options, callback) => {
 };
 
 /** One GET with the connect-time address check; no redirects followed. */
-function request(url: URL, signal: AbortSignal): Promise<Response> {
+function request(url: URL, signal: AbortSignal, ua = UA): Promise<Response> {
   return new Promise((resolve, reject) => {
     const mod = url.protocol === 'https:' ? https : http;
     const req = mod.request(
@@ -89,7 +89,7 @@ function request(url: URL, signal: AbortSignal): Promise<Response> {
         method: 'GET',
         lookup: safeLookup,
         signal,
-        headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml', 'Accept-Encoding': 'identity' },
+        headers: { 'User-Agent': ua, Accept: 'text/html,application/xhtml+xml', 'Accept-Encoding': 'identity' },
       },
       (res) => {
         const headers = new Headers();
@@ -196,6 +196,38 @@ async function resolveGoogleNewsUrl(gnUrl: string): Promise<string | null> {
     const urls = raw.match(/https?:\/\/[^\\"\s]+/g) ?? [];
     const real = urls.find((u) => !u.includes('google.com') && !u.includes('gstatic'));
     return real ?? null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Says what it is (as the feed adapters do): a site that turns automated
+// requests away is then simply not offered in the popup.
+const PROBE_UA = 'worldmonitor/1.0 (open-source news dashboard)';
+
+/**
+ * Response headers of a page after redirects (body not read), through the same
+ * SSRF guard as article fetches. Google News links are resolved to the
+ * publisher's page first. Null when nothing answered.
+ */
+export async function probeHeaders(raw: string, ms: number): Promise<{ url: string; ok: boolean; headers: Headers } | null> {
+  const start = /^https?:\/\/news\.google\.com\//.test(raw) ? await resolveGoogleNewsUrl(raw) : raw;
+  if (!start) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    let current = start;
+    for (let hop = 0; ; hop++) {
+      const u = await assertPublicUrl(current);
+      const res = await request(u, controller.signal, PROBE_UA);
+      await res.body?.cancel().catch(() => {});
+      const loc = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
+      if (!loc) return { url: u.href, ok: res.ok, headers: res.headers };
+      if (hop >= MAX_REDIRECTS) return null;
+      current = new URL(loc, current).toString();
+    }
   } catch {
     return null;
   } finally {

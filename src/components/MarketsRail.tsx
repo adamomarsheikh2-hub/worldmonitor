@@ -1,6 +1,6 @@
 // Right rail in Markets mode: stock lookup, live snapshot, today's biggest
 // index moves by country, and market news.
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useApp } from '../state/AppContext';
 import { useData } from '../state/DataContext';
 import { useWorld } from '../state/WorldContext';
@@ -9,6 +9,8 @@ import { useLang, type StringKey } from '../i18n';
 import { changeColor, fmtPct, fmtPrice, upDown } from '../services/markets';
 import { Sparkline } from './PriceChart';
 import { Flag } from './Flag';
+import { MarketSearch } from './MarketSearch';
+import { useCountryName, useTerm } from '../lib/terms';
 
 export function MarketsRail() {
   const { openStock, openPanel, openNews } = useApp();
@@ -16,7 +18,8 @@ export function MarketsRail() {
   const { byIso3 } = useWorld();
   const snap = useMarkets();
   const { t, cname, ago } = useLang();
-  const [ticker, setTicker] = useState('');
+  const term = useTerm();
+  const country = useCountryName();
 
   const movers = useMemo(
     () =>
@@ -34,17 +37,7 @@ export function MarketsRail() {
           <div className="rhd">
             <div className="rhl">{t('mk.lookup')}</div>
           </div>
-          <form
-            className="mk-lookup"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const s = ticker.trim().toUpperCase();
-              if (s) openStock(s);
-            }}
-          >
-            <input value={ticker} placeholder={t('mk.lookupPh')} onChange={(e) => setTicker(e.target.value)} />
-            <button type="submit">{t('mk.go')}</button>
-          </form>
+          <MarketSearch />
         </div>
 
         {snap.groups.map((g) => (
@@ -54,12 +47,12 @@ export function MarketsRail() {
               {g.key === 'indices' && snap.updatedAt && <div className="rhc">{ago(snap.updatedAt)}</div>}
             </div>
             {g.items.map((i) => (
-              <div className="mkrow" key={i.symbol} title={i.symbol}>
-                <span className="mkrow-n">{i.name}</span>
+              <button type="button" className="mkrow" key={i.symbol} title={i.symbol} onClick={() => openStock(i.symbol)}>
+                <span className="mkrow-n">{term(i.name)}</span>
                 <Sparkline values={i.spark} />
                 <span className="mkrow-p">{fmtPrice(i.price, '', i.digits ?? undefined)}</span>
                 <span className={`chg ${upDown(i.changePct)}`}>{fmtPct(i.changePct)}</span>
-              </div>
+              </button>
             ))}
           </div>
         ))}
@@ -90,11 +83,11 @@ export function MarketsRail() {
           {news.slice(0, 25).map((n) => (
             <div key={n.id} className="sigcard" onClick={() => openNews(n.id)}>
               <div className="sigtop">
-                <span className="sigcc">{n.country}</span>
+                <span className="sigcc">{country(n.country)}</span>
                 <span className="sigcat" style={{ color: 'var(--navy)' }}>
-                  {n.category}
+                  {term(n.category)}
                 </span>
-                <span className="sigtime">{n.time}</span>
+                <span className="sigtime">{n.publishedMs ? ago(n.publishedMs) : n.time}</span>
               </div>
               <div className="sighead">{n.headline}</div>
             </div>
@@ -108,11 +101,12 @@ export function MarketsRail() {
 /** Scrolling strip of the snapshot along the bottom of the globe in Markets mode. */
 export function TickerStrip() {
   const snap = useMarkets();
+  const term = useTerm();
   const items = snap.groups.flatMap((g) => g.items);
   if (!items.length) return null;
   const row = items.map((i) => (
     <span className="tk-item" key={i.symbol}>
-      <span className="tk-n">{i.name}</span>
+      <span className="tk-n">{term(i.name)}</span>
       <span>{fmtPrice(i.price, '', i.digits ?? undefined)}</span>
       <span className={`chg ${upDown(i.changePct)}`}>{fmtPct(i.changePct)}</span>
     </span>
