@@ -115,6 +115,8 @@ export interface Leader {
   wikidata: string;
   /** Acting / interim holder of the office. */
   acting?: boolean;
+  /** Head of state or of government. */
+  role?: 'hos' | 'hog';
 }
 
 export interface Chamber {
@@ -158,7 +160,7 @@ export interface CountryProfile {
     | (Partial<
     Record<
       'population' | 'gdp' | 'gdpGrowth' | 'gdpPerCapita' | 'inflation' | 'unemployment' | 'debt' | 'military',
-      { value: number; year: string }
+      { value: number; year: string; /** Source when not the World Bank (Eurostat, Wikidata). */ src?: string }
     >
   > & { failed?: string[] }) | null;
   /** The exchange-rate service didn't answer. */

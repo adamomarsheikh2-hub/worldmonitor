@@ -126,6 +126,8 @@ export interface Leader {
   wikidata: string;
   /** Holds the office in an acting / interim capacity. */
   acting?: boolean;
+  /** Head of state or of government: the UI's generic German role when Wikidata has no German title. */
+  role?: 'hos' | 'hog';
 }
 export interface Party {
   name: string;
@@ -163,6 +165,49 @@ const WIKIDATA_ISO3: Record<string, string> = { UNK: 'XKS' };
 // NLD is the Kingdom (Q29999) on Wikidata; the parliament is listed on the Netherlands (Q55).
 const LEGISLATURE_ITEM: Record<string, string> = { NLD: 'wd:Q55' };
 
+/**
+ * German office titles are gendered and Wikidata's labels are the male form, so a
+ * woman would read "Präsident Maltas". For a holder whose Wikidata sex (P21) is
+ * female, use the office's own German female form (P2521) when Wikidata has one,
+ * otherwise the regular feminine of the title's head noun (Präsident → Präsidentin,
+ * Französischer Staatspräsident → Französische Staatspräsidentin). Titles it
+ * can't inflect safely keep Wikidata's label. One extra query, only when needed.
+ */
+async function germanForWomen(pairs: [Leader | null, string | undefined][]): Promise<void> {
+  const todo = pairs.filter((p): p is [Leader, string | undefined] => !!p[0]?.wikidata && /^Q\d+$/.test(p[0].wikidata));
+  if (!todo.length) return;
+  const people = todo.map(([l]) => `wd:${l.wikidata}`).join(' ');
+  const offices = todo.map(([, o]) => (o ? `wd:${qid(o)}` : '')).filter(Boolean).join(' ');
+  const rows = await sparql(`
+    SELECT ?x ?female ?formDe WHERE {
+      { VALUES ?x { ${people} } ?x wdt:P21 wd:Q6581072 . BIND(true AS ?female) }
+      ${offices ? `UNION { VALUES ?x { ${offices} } ?x wdt:P2521 ?formDe . FILTER(LANG(?formDe) = "de") }` : ''}
+    }`);
+  if (!rows) return;
+  const women = new Set(rows.filter((r) => r.female).map((r) => qid(r.x?.value)));
+  const formDe = new Map(rows.filter((r) => r.formDe).map((r) => [qid(r.x?.value), r.formDe!.value]));
+  for (const [l, office] of todo) {
+    if (!women.has(l.wikidata)) continue;
+    const form = office ? formDe.get(qid(office)) : undefined;
+    const fem = form ?? (l.officeDe ? feminineDe(l.officeDe) : null);
+    if (fem) l.officeDe = fem;
+  }
+}
+
+// Head nouns of German office titles and their feminine forms (compounds too:
+// Bundespräsident, Ministerpräsident, Generalgouverneur).
+const FEM_NOUN = /(präsident|minister|kanzler|gouverneur|regierungschef|vorsitzender|premier|staatsrat)(?=\b|s\b)/i;
+export function feminineDe(title: string): string | null {
+  const words = title.split(' ');
+  const i = words.findIndex((w) => FEM_NOUN.test(w) && /^[A-ZÄÖÜ]/.test(w));
+  if (i < 0) return null;
+  // The noun: "Vorsitzender" → "Vorsitzende", otherwise + "in" (genitive -s dropped).
+  words[i] = words[i].replace(FEM_NOUN, (m) => (/vorsitzender$/i.test(m) ? m.slice(0, -1) : `${m}in`)).replace(/ins$/, 'in');
+  // An adjective right before it loses its masculine ending: "Französischer" → "Französische".
+  if (i > 0 && /^[A-ZÄÖÜ][a-zäöüß]+er$/.test(words[i - 1]) && /isch|lich|ig|al|ar|ier/.test(words[i - 1])) words[i - 1] = words[i - 1].slice(0, -1);
+  return words.join(' ');
+}
+
 async function fetchGovernment(iso3: string): Promise<Government | null> {
   const iso = WIKIDATA_ISO3[iso3] ?? iso3.replace(/[^A-Z]/g, '');
   const base = await sparql(`
@@ -197,6 +242,7 @@ async function fetchGovernment(iso3: string): Promise<Government | null> {
       ...label('officeDe', r[`${k}OfficeDe`]),
       photo: img(base.find((x) => x[k]?.value === r[k]?.value && x[`${k}Img`])?.[`${k}Img`]?.value),
       wikidata: qid(r[k]?.value),
+      role: k,
       ...(ACTING_LABEL.test(office) ? { acting: true } : {}),
     };
   };
@@ -212,7 +258,7 @@ async function fetchGovernment(iso3: string): Promise<Government | null> {
     const c = current?.[k];
     if (!c) return truthy(k);
     const office = offices[k]?.[`${k}OfficeLabel`]?.value ?? (k === 'hos' ? 'Head of state' : 'Head of government');
-    return { name: c.name, office, ...label('officeDe', offices[k]?.[`${k}OfficeDe`]), photo: c.photo, wikidata: c.id, ...(c.acting || ACTING_LABEL.test(office) ? { acting: true } : {}) };
+    return { name: c.name, office, ...label('officeDe', offices[k]?.[`${k}OfficeDe`]), photo: c.photo, wikidata: c.id, role: k, ...(c.acting || ACTING_LABEL.test(office) ? { acting: true } : {}) };
   };
 
   const capRow = base.find((r) => r.capCoord) ?? base.find((r) => r.capLabel);
@@ -234,11 +280,18 @@ async function fetchGovernment(iso3: string): Promise<Government | null> {
     legislature = { name, ...(legs.size === 1 ? label('nameDe', base.find((x) => x.legDe)?.legDe) : {}), chambers };
   }
 
+  const headOfState = leader('hos');
+  const headOfGovernment = leader('hog');
+  await germanForWomen([
+    [headOfState, offices.hos?.hosOffice?.value],
+    [headOfGovernment, offices.hog?.hogOffice?.value],
+  ]);
+
   const gov: Government = {
     system,
     ...(system.length ? { systemDe } : {}),
-    headOfState: leader('hos'),
-    headOfGovernment: leader('hog'),
+    headOfState,
+    headOfGovernment,
     capital,
     legislature,
     wikidata: qid(r0.c?.value),
@@ -627,7 +680,7 @@ const WB = {
   military: 'MS.MIL.XPND.GD.ZS',
 } as const;
 export type IndicatorKey = 'population' | 'gdp' | 'gdpGrowth' | 'gdpPerCapita' | 'inflation' | 'unemployment' | 'debt' | 'military';
-export type Indicators = Partial<Record<IndicatorKey, { value: number; year: string }>> & {
+export type Indicators = Partial<Record<IndicatorKey, { value: number; year: string; /** When not the World Bank. */ src?: string }>> & {
   /** Figures whose request failed just now: "not available right now", not "no data". */
   failed?: IndicatorKey[];
 };
@@ -651,10 +704,67 @@ export function getIndicators(iso3: string) {
           out[k] = { value: row.value, year: row.date };
       }),
     );
+    // Gaps the World Bank leaves: EU/EFTA government debt from Eurostat (general
+    // government, the EU's official measure), population and GDP from Wikidata
+    // (Taiwan and the Vatican are not in the World Bank's list).
+    const fill = await Promise.all([
+      !out.debt ? eurostatDebt(iso3) : null,
+      !out.population || !out.gdp ? wikidataFigures(iso3) : null,
+    ]);
+    if (fill[0]) out.debt = fill[0];
+    if (fill[1]?.population && !out.population) out.population = fill[1].population;
+    if (fill[1]?.gdp && !out.gdp) out.gdp = fill[1].gdp;
+    for (const k of ['debt', 'population', 'gdp'] as const) {
+      const i = failed.indexOf(k);
+      if (out[k] && i >= 0) failed.splice(i, 1);
+    }
     if (failed.length) {
       out.failed = failed;
       partial.add(out);
     }
     return out;
   });
+}
+
+// Eurostat uses ISO 3166 alpha-2 codes, except EL for Greece.
+const EUROSTAT_GEO: Record<string, string> = {
+  AUT: 'AT', BEL: 'BE', BGR: 'BG', HRV: 'HR', CYP: 'CY', CZE: 'CZ', DNK: 'DK', EST: 'EE', FIN: 'FI', FRA: 'FR', DEU: 'DE',
+  GRC: 'EL', HUN: 'HU', IRL: 'IE', ITA: 'IT', LVA: 'LV', LTU: 'LT', LUX: 'LU', MLT: 'MT', NLD: 'NL', POL: 'PL', PRT: 'PT',
+  ROU: 'RO', SVK: 'SK', SVN: 'SI', ESP: 'ES', SWE: 'SE', NOR: 'NO', ISL: 'IS', CHE: 'CH',
+};
+async function eurostatDebt(iso3: string): Promise<{ value: number; year: string; src: string } | null> {
+  const geo = EUROSTAT_GEO[iso3];
+  if (!geo) return null;
+  const j = await getJson<{ value?: Record<string, number>; dimension?: { time?: { category?: { index?: Record<string, number> } } } }>(
+    `https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/gov_10dd_edpt1?format=JSON&unit=PC_GDP&sector=S13&na_item=GD&geo=${geo}&lastTimePeriod=1`,
+    {},
+    10000,
+  );
+  const year = Object.keys(j?.dimension?.time?.category?.index ?? {})[0];
+  const value = j?.value?.['0'];
+  return year && typeof value === 'number' && Number(year) >= OLDEST() ? { value, year, src: 'Eurostat' } : null;
+}
+
+/** Latest population (P1082) and nominal GDP in US dollars (P2131) on Wikidata, with their dates. */
+async function wikidataFigures(iso3: string): Promise<Partial<Record<'population' | 'gdp', { value: number; year: string; src: string }>> | null> {
+  const iso = WIKIDATA_ISO3[iso3] ?? iso3.replace(/[^A-Z]/g, '');
+  const rows = await sparql(`
+    SELECT ?k ?v ?t WHERE {
+      ?c wdt:P298 "${iso}" .
+      { ?c p:P1082 ?s . ?s ps:P1082 ?v ; pq:P585 ?t ; wikibase:rank ?r . BIND("population" AS ?k) }
+      UNION
+      { ?c p:P2131 ?s . ?s psv:P2131 ?n ; pq:P585 ?t ; wikibase:rank ?r . ?n wikibase:quantityAmount ?v ; wikibase:quantityUnit wd:Q4917 . BIND("gdp" AS ?k) }
+      FILTER(?r != wikibase:DeprecatedRank)
+    }`);
+  if (!rows) return null;
+  const out: Partial<Record<'population' | 'gdp', { value: number; year: string; src: string }>> = {};
+  for (const k of ['population', 'gdp'] as const) {
+    const best = rows
+      .filter((r) => r.k?.value === k && r.v && r.t)
+      .map((r) => ({ value: Number(r.v!.value), year: r.t!.value.slice(0, 4) }))
+      .filter((r) => Number.isFinite(r.value) && r.value > 0 && Number(r.year) >= OLDEST())
+      .sort((a, b) => Number(b.year) - Number(a.year))[0];
+    if (best) out[k] = { ...best, src: 'Wikidata' };
+  }
+  return out;
 }

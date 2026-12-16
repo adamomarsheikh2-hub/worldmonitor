@@ -329,7 +329,7 @@ function useIndicator(p: CountryProfile) {
   const gap = useGap();
   return (k: IndicatorKey, show: (v: number) => string): { v: ReactNode; note?: string } => {
     const i = p.indicators?.[k];
-    if (i) return { v: show(i.value), note: i.year };
+    if (i) return { v: show(i.value), note: i.src ? `${i.year} · ${i.src}` : i.year };
     const failed = !p.indicators || !!p.indicators.failed?.includes(k);
     return { v: gap(tr(failed ? 'cp.wb' : 'cp.wbOf'), failed) };
   };
@@ -345,7 +345,10 @@ function useOffice() {
         ? tr('cp.headOfState')
         : l.office === 'Head of government'
           ? tr('cp.headOfGov')
-          : pick(lang, l.office, l.officeDe);
+          : lang === 'de' && !l.officeDe && l.role
+            ? // No German title on Wikidata: the generic role, not an English title.
+              tr(l.role === 'hos' ? 'cp.headOfState' : 'cp.headOfGov')
+            : pick(lang, l.office, l.officeDe);
     // Wikidata writes some English offices in lower case ("president of Germany").
     const shown = office.charAt(0).toUpperCase() + office.slice(1);
     return l.acting ? tr('cp.acting', { office: shown }) : shown;
