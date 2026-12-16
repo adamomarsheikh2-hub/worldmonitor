@@ -261,6 +261,10 @@ const STRINGS = {
     en: '≈ {perMonth} verified deaths/month (UCDP {from} – {to}: {located} in the country, {abroad} where its government fought abroad)',
     de: '≈ {perMonth} belegte Tote/Monat (UCDP {from} – {to}: {located} im Land, {abroad} bei Einsätzen der Regierung im Ausland)',
   },
+  'sc.m.acledRecent': {
+    en: '≈ {perMonth} recorded deaths/month (ACLED {from} – {to}: {total}; UCDP ≈ {ucdp}/month, which misses much gang violence)',
+    de: '≈ {perMonth} erfasste Tote/Monat (ACLED {from} – {to}: {total}; UCDP ≈ {ucdp}/Monat, erfasst Bandengewalt kaum)',
+  },
   'sc.m.ucdpYearly': { en: '≈ {perMonth} verified deaths/month (UCDP yearly ≈ {perYear})', de: '≈ {perMonth} belegte Tote/Monat (UCDP jährlich ≈ {perYear})' },
   'sc.m.ucdpUnknown': { en: 'Armed violence unknown (UCDP unavailable)', de: 'Bewaffnete Gewalt unbekannt (UCDP nicht verfügbar)' },
   'sc.m.history': { en: '{have} of 14 days of news history', de: '{have} von 14 Tagen Nachrichtenverlauf' },

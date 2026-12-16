@@ -48,6 +48,7 @@ import { TRACKED, BY_ISO3 } from '../world/countryIndex';
 import { kvGet, kvSet } from '../world/persist';
 import { baselineFor } from './baseline';
 import { historyFor, type RecentViolence } from './ucdp';
+import { acledRecent } from './acled';
 import { events, type DailyRow, type EventRow } from './events';
 import { activeAlert } from './gdacs';
 import { onEventsChanged } from './pipeline';
@@ -57,6 +58,7 @@ import { tokens } from './cluster';
 import { isRegion, tagMentions } from '../world/geotag';
 
 export const METHOD_VERSION = 'threat-v2';
+const ACLED_MIN = 10; // ACLED deaths per month before it can stand in for UCDP
 const EVERY_MS = 15 * 60 * 1000;
 export type LiveChannel = 'conflict' | 'recent' | 'hazard' | 'unrest' | 'news' | 'deesc' | 'floor';
 const K = 1; // escalation smoothing constant (weighted story units)
@@ -448,7 +450,15 @@ function scoreCountry(
   const base = baselineFor(iso3);
   const wgi = base.stability ? Math.max(0, Math.min(1, (0.6 - base.stability.pv) / 2.8)) : 0.5;
   const rv = recentViolence(iso3, now);
-  const perMonth = rv ? (rv.located + ABROAD_CREDIT * rv.abroad) / 3 : (base.conflict?.deathsPerYear ?? 0) / 12;
+  const ucdpPerMonth = rv ? (rv.located + ABROAD_CREDIT * rv.abroad) / 3 : (base.conflict?.deathsPerYear ?? 0) / 12;
+  // ACLED counts gang and cartel violence UCDP largely misses (Haiti, Mexico,
+  // Ecuador). The larger monthly figure is used, never the sum: both record many
+  // of the same events. The war floor below stays UCDP-only (its war threshold).
+  const acled = acledRecent(iso3, now);
+  // Below ACLED_MIN a month, isolated deaths (one riot, one shooting) would move a
+  // quiet country by several points on the log scale; UCDP's own threshold filters them.
+  const useAcled = !!acled && acled.perMonth >= ACLED_MIN && acled.perMonth > ucdpPerMonth;
+  const perMonth = useAcled ? acled!.perMonth : ucdpPerMonth;
   const c = Math.max(0, Math.min(1, Math.log10(1 + perMonth) / Math.log10(1 + UCDP_FULL_PER_MONTH)));
   // A new front UCDP can't have recorded yet: several distinct direct attacks,
   // carried by several outlets, are corroboration enough.
@@ -749,7 +759,9 @@ function scoreCountry(
           base.stability
             ? `Stability ${Math.round(100 * wgi)} (World Bank ${base.stability.year}, ${base.stability.pv.toFixed(2)})`
             : 'Stability unknown (no World Bank figure; median used)',
-          rv
+          useAcled
+            ? `armed violence ≈ ${Math.round(perMonth).toLocaleString('en')} deaths/month (ACLED ${acled!.from} – ${acled!.to}: ${acled!.total.toLocaleString('en')}; UCDP ≈ ${Math.round(ucdpPerMonth).toLocaleString('en')}/month)`
+            : rv
             ? `armed violence ≈ ${Math.round(perMonth).toLocaleString('en')} deaths/month (UCDP ${rv.from} – ${rv.to}: ${rv.located.toLocaleString('en')} in the country${rv.abroad ? `, ${rv.abroad.toLocaleString('en')} where its government fought abroad` : ''})`
             : base.conflict
               ? `armed violence ≈ ${Math.round(perMonth).toLocaleString('en')} deaths/month (UCDP yearly ≈ ${base.conflict.deathsPerYear.toLocaleString('en')})`
@@ -759,7 +771,9 @@ function scoreCountry(
           base.stability
             ? { k: 'stability', v: { score: Math.round(100 * wgi), year: base.stability.year, pv: Math.round(base.stability.pv * 100) / 100 } }
             : { k: 'stabilityUnknown' },
-          rv
+          useAcled
+            ? { k: 'acledRecent', v: { perMonth: Math.round(perMonth), from: acled!.from, to: acled!.to, total: acled!.total, ucdp: Math.round(ucdpPerMonth) } }
+            : rv
             ? { k: 'ucdpRecent', v: { perMonth: Math.round(perMonth), from: rv.from, to: rv.to, located: rv.located, abroad: rv.abroad } }
             : base.conflict
               ? { k: 'ucdpYearly', v: { perMonth: Math.round(perMonth), perYear: base.conflict.deathsPerYear } }

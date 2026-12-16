@@ -12,6 +12,7 @@ import { events, initEvents } from './scoring/events';
 import { seedPipeline } from './scoring/pipeline';
 import { loadBaselines } from './scoring/baseline';
 import { loadConflictHistory } from './scoring/ucdp';
+import { loadAcled } from './scoring/acled';
 import { restoreScores, runScoring, startScoring } from './scoring/scorer';
 import { startGdacs } from './scoring/gdacs';
 import { startTelegram } from './world/telegram';
@@ -270,6 +271,7 @@ async function boot() {
     restorePulses().catch((err) => console.error('[boot] sweep snapshot restore failed', err)),
     loadBaselines().catch((err) => console.error('[boot] baseline load failed', err)),
     loadConflictHistory().catch((err) => console.error('[boot] UCDP load failed', err)),
+    loadAcled().catch((err) => console.error('[boot] ACLED load failed', err)),
   ]);
   await restoreScores().catch((err) => console.error('[boot] score restore failed', err));
   app.listen(port, () => {
@@ -284,6 +286,7 @@ async function boot() {
     setInterval(() => {
       void loadBaselines().catch(() => {});
       void loadConflictHistory().catch(() => {});
+      void loadAcled().catch(() => {});
     }, 24 * 3600000);
     startTelegram();
     startBriefs();

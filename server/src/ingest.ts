@@ -20,7 +20,8 @@ import {
 import { cleanSource, fetchNewsStrict, isJunkHeadline } from './providers/googleNews';
 import { fetchPublisherFeeds, publisherFeedStatus, type PublisherItem } from './providers/rss';
 import { fetchEconomics } from './providers/worldbank';
-import { fetchInstability, GdeltRefused, type GdeltSignal } from './providers/gdelt';
+import type { GdeltSignal } from './providers/gdelt';
+import { gdeltEventsStatus, gdeltSignal, startGdeltEvents } from './providers/gdeltEvents';
 import { fetchPolicyEvents, type PolicyEvent } from './providers/policy';
 import { enrichNews, analysisEnabled, canEnrich } from './providers/analysis';
 import { llmInfo, llmRemaining } from './providers/llm';
@@ -44,6 +45,7 @@ import { scorerStatus } from './scoring/scorer';
 import { gdacsStatus } from './scoring/gdacs';
 import { baselineStatus } from './scoring/baseline';
 import { ucdpStatus } from './scoring/ucdp';
+import { acledStatus } from './scoring/acled';
 
 const PER_COUNTRY = 6;
 const TOTAL_CAP = 80;
@@ -383,47 +385,24 @@ async function enrichPending(): Promise<void> {
 }
 
 // ---- GDELT lane ---------------------------------------------------------------
-// GDELT asks for <= 1 request / 5s and often rate-limits, so it never blocks a
-// publish: it runs on its own after each ingest cycle and its readings feed the
-// Macro Stability sub-score on the next cycle.
+// GDELT's 15-minute event files (providers/gdeltEvents.ts) feed the Macro
+// Stability sub-score: a 24-hour reading per WFVI country, taken after each
+// ingest cycle and used on the next. The DOC API it replaced refused requests.
 const gdeltCache = new Map<string, GdeltSignal>();
-let gdeltRunning = false;
-let gdeltPausedUntil = 0;
-const GDELT_REFUSALS = 3; // in a row: it is limiting this address, so stop asking …
-const GDELT_PAUSE_MS = 3 * 60 * 60 * 1000; // … for this long
 
-async function refreshGdelt(): Promise<void> {
-  if (gdeltRunning || Date.now() < gdeltPausedUntil) return;
-  gdeltRunning = true;
+function refreshGdelt(): void {
   let ok = false;
-  let refused = 0;
-  let error: string | null = null;
-  try {
-    for (const c of COUNTRIES) {
-      try {
-        // Throttled inside the provider; the deadline keeps one hung download from stopping the lane for good.
-        const g = await withDeadline(fetchInstability(c.term), 40_000, 'GDELT');
-        refused = 0;
-        if (g) {
-          gdeltCache.set(c.name, g);
-          ok = true;
-        }
-      } catch (err) {
-        error = (err as Error).message;
-        refused = err instanceof GdeltRefused ? refused + 1 : 0;
-        if (refused >= GDELT_REFUSALS) {
-          gdeltPausedUntil = Date.now() + GDELT_PAUSE_MS;
-          console.warn(`[ingest] gdelt refuses requests (${error}); next try in ${GDELT_PAUSE_MS / 3600000} h`);
-          break;
-        }
-      }
-    }
-    status.gdelt.ok = ok;
-    status.gdelt.error = ok ? null : error;
-    if (ok) status.gdelt.lastOk = Date.now();
-  } finally {
-    gdeltRunning = false;
+  for (const c of COUNTRIES) {
+    const g = gdeltSignal(c.iso3);
+    if (g) {
+      gdeltCache.set(c.name, g);
+      ok = true;
+    } else gdeltCache.delete(c.name); // no fresh reading: WFVI uses its baseline
   }
+  const files = gdeltEventsStatus();
+  status.gdelt.ok = ok;
+  status.gdelt.error = ok ? null : (files.error ?? (files.files ? 'too few events for these countries' : 'no event files yet'));
+  if (ok) status.gdelt.lastOk = Date.now();
 }
 
 // ---- Per-country ingest --------------------------------------------------------
@@ -603,7 +582,7 @@ async function refresh(): Promise<void> {
     emit();
     schedulePersist();
     void enrichPending();
-    void refreshGdelt();
+    refreshGdelt();
   } finally {
     refreshing = false;
   }
@@ -680,6 +659,7 @@ export async function restoreIngest(): Promise<void> {
 
 export function startIngestion(): void {
   // Fast start first (seconds), then the full per-country ingest.
+  startGdeltEvents();
   void refreshPublishers();
   refresh().catch((err) => console.error('[ingest] initial refresh failed', err));
   const run = () => refresh().catch((err) => console.error('[ingest] scheduled refresh failed', err));
@@ -733,7 +713,7 @@ export function getStatus() {
     gdelt: status.gdelt,
     policy: status.policy,
     llm: { ...status.llm, ...llmInfo(), factExtraction: extractStatus() },
-    scoring: { ...scorerStatus(), pipeline: pipelineStatus(), gdacs: gdacsStatus(), baseline: baselineStatus(), ucdp: ucdpStatus() },
+    scoring: { ...scorerStatus(), pipeline: pipelineStatus(), gdacs: gdacsStatus(), baseline: baselineStatus(), ucdp: ucdpStatus(), acled: acledStatus() },
     updatedAt: cache.updatedAt,
     restoredAt,
     refreshing,

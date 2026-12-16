@@ -105,6 +105,8 @@ function isoOf(name: string): string | null {
   const iso = NAME_TO_ISO.get(norm(name));
   return iso && BY_ISO3[iso] ? iso : null;
 }
+/** Country name (as UCDP or ACLED write it) → ISO3 of a tracked country. */
+export const isoOfName = isoOf;
 
 // ---- tiny CSV + zip readers -------------------------------------------------------
 function parseCsv(text: string): string[][] {

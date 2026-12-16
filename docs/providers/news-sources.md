@@ -139,13 +139,5 @@ The Times of Israel and CGTN.
 
 ## GDELT: not a news fallback
 
-- **What it is used for:** only the "macro stability" part of the wealth-flight index (WFVI), as the tone of coverage for
-  15 countries, and its row in the health list. It supplies no headlines and does not touch the threat score.
-- **Why it fails:** its search API answers HTTP 429 "Please limit requests to one every 5 seconds" even when asked once every
-  15-27 seconds (4 of 4 requests from a desktop connection, each after 11-13 s). Our pace is therefore not the cause.
-  Railway shares its addresses with other customers, so it is probably treated the same or worse; that was not tested.
-- **Now:** the reason is kept in `/api/status` (`gdelt.error`), and after 3 refusals in a row we stop asking for 3 hours. WFVI
-  uses its structural baseline meanwhile, as before.
-- **As a fallback for news:** not recommended. The free files that do work (`data.gdeltproject.org/gdeltv2/lastupdate.txt`,
-  every 15 minutes) hold coded events and links but no headlines, and the coding is noisy. 17 publisher feeds, independent of
-  Google News, are the better fallback.
+GDELT feeds only the macro-stability part of the wealth-flight index (WFVI), now from its 15-minute event files: see
+`docs/providers/gdelt.md`. Its coded events hold links but no headlines, so it is not used for news.
